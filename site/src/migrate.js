@@ -1,0 +1,33 @@
+// DB 구조 변경(마이그레이션): 새 버전에서 표에 칸을 더하는 등 구조가 바뀌면, 이미 설치한 사이트의 DB 도 자동으로 따라오게 함.
+// 지금 DB 가 몇 번까지 적용됐는지는 settings 의 schema_version 에 적어 둠. 설치(/install) 때도 실행해서 번호를 맞춤
+// (비밀번호를 잊어 다시 설치하는 예전 DB 도 빠진 칸이 채워지도록).
+// 매 요청마다 읽는 설정값(loadSite)으로 번호만 비교하므로, 다 적용된 뒤에는 따로 DB 를 더 읽지 않음.
+//
+// 새 구조 변경을 넣을 때: 아래 MIGRATIONS 끝에 { v: 다음 번호, run } 을 더하고, app.js 의 SCHEMA(새 설치용)에도 같은 변경을 반영.
+// run 은 여러 번 실행돼도 결과가 같게 만들 것 (동시에 들어온 요청이 함께 실행할 수 있음).
+import { upsertStmt } from './lib.js';
+
+/** 칸 추가 (이미 있으면 그대로) */
+async function addColumn(env, table, column, type) {
+  try {
+    await env.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`).run();
+  } catch (e) {
+    if (!/duplicate column/i.test(String(e && e.message))) throw e;
+  }
+}
+
+const MIGRATIONS = [
+  // 1: 검색용 본문 칸 (본문 HTML 에서 태그를 뺀 글자. 예전 글은 검색할 때 조금씩 채움 — app.js 의 fillBodyText)
+  { v: 1, run: (env) => addColumn(env, 'posts', 'body_text', 'TEXT') },
+];
+
+export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;
+
+/** 이 DB 에 아직 적용하지 않은 구조 변경을 차례로 적용 */
+export async function migrate(env, from) {
+  for (const m of MIGRATIONS) {
+    if (m.v <= from) continue;
+    await m.run(env);
+    await upsertStmt(env, 'schema_version', String(m.v)).run();
+  }
+}

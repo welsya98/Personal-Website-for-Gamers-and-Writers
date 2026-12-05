@@ -5,7 +5,7 @@ import {
 
 const NAME_MAX = 20;
 const CONTENT_MAX = 2000;
-const PW_MIN = 4;
+const PW_MIN = 6;          // 새 댓글의 비밀번호 최소 길이 (예전 4자 댓글도 원래 비밀번호로 수정·삭제 가능)
 const RATE_LIMIT = 5;          // 같은 사람(IP)이 10분에 댓글 최대 5개
 const RATE_WINDOW_MIN = 10;
 const FAIL_LIMIT = 10;         // 비밀번호를 10분에 10번 틀리면 잠시 막음

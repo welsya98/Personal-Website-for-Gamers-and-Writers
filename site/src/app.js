@@ -1,5 +1,6 @@
 // 글러+겜덕후를 위한 무료 개인 홈페이지 — Cloudflare Pages Functions 버전 (D1 = 글·설정, R2 = 이미지)
-import { POSTS_PER_PAGE, MAX_UPLOAD_MB, THUMB_WIDTH, ASSET_VER, CANONICAL_HOST } from './config.js';
+import { THUMB_WIDTH, ASSET_VER, siteConfig } from './config.js';
+import { migrate, SCHEMA_VERSION } from './migrate.js';
 import {
   h, loadSite, findCat, categoryName, stars, mbSubstr, excerpt, plainText, firstImageSrc, renderContent,
   nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex,
@@ -21,9 +22,10 @@ import {
   unseenComments, notifyHtml, markCommentsSeen,
 } from './comments.js';
 
-// 글쓰기 편집기 TinyMCE 6.8.3 (MIT). 외부 CDN 대신 사이트 안(public/vendor/tinymce)에 둔 사본을 씀
+// 글쓰기 편집기 TinyMCE 6.8.4 (MIT). 외부 CDN 대신 사이트 안(public/vendor/tinymce)에 둔 사본을 씀
 // → CDN 이 해킹돼도 관리자 화면에서 남의 스크립트가 돌지 않음. 필요한 플러그인·스킨만 복사해 둠
-const TINYMCE = '/vendor/tinymce/tinymce.min.js';
+// 주소 끝의 ?v= 는 TinyMCE 버전: 사본을 새 버전으로 바꾸면 이 숫자도 바꿔야 브라우저가 예전 파일(30일 보관)을 버리고 새로 받음
+const TINYMCE = '/vendor/tinymce/tinymce.min.js?v=6.8.4';
 const MAX_CONTENT_BYTES = 1_900_000; // D1 한 칸 최대 2MB
 const MAX_CATEGORIES = 30;
 
@@ -144,19 +146,22 @@ export async function handle(request, env) {
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
   // pages.dev 주소(배포별 주소 포함)로 들어오면 대표 도메인으로 영구 이동 — 주소 뒷부분은 그대로 유지
-  if (CANONICAL_HOST && url.hostname.endsWith('.pages.dev')) {
+  const cfg = siteConfig(env); // config.js 기본값 + wrangler.toml [vars]
+  if (cfg.canonicalHost && url.hostname.endsWith('.pages.dev')) {
     return new Response(null, {
       status: 301,
-      headers: { Location: `https://${CANONICAL_HOST}${url.pathname}${url.search}`, 'Cache-Control': 'public, max-age=86400' },
+      headers: { Location: `https://${cfg.canonicalHost}${url.pathname}${url.search}`, 'Cache-Control': 'public, max-age=86400' },
     });
   }
 
-  const c = { request, env, url, site: null, session: { admin: false }, csrf: '' };
+  const c = { request, env, url, cfg, site: null, session: { admin: false }, csrf: '' };
   try {
     if (!env.DB) throw new HttpError(500, 'D1 데이터베이스가 연결되지 않았습니다. wrangler.toml(또는 Pages 설정)의 DB 바인딩을 확인하세요.');
     if (path.startsWith('/uploads/')) return await serveUpload(c, path);
 
     c.site = await loadSite(env);
+    // 새 버전에서 DB 구조가 바뀌었으면 이미 설치한 DB 에도 적용 (설치 전이면 /install 에서 함)
+    if (c.site.adminHash !== null && c.site.schemaVersion < SCHEMA_VERSION) await migrate(env, c.site.schemaVersion);
     c.assetVer = ASSET_VER;
     c.session = await readSession(request, c.site.secret);
     c.csrf = await csrfToken(c.session);
@@ -303,20 +308,7 @@ const POST_COLS = 'id, category, title, content, excerpt, thumb, game_title, pla
 
 // ---------- 검색용 본문 (posts.body_text) ----------
 // 본문 HTML 에서 태그를 걷어 낸 글자만 따로 저장해 두고 검색은 이것으로 함 (태그 이름·속성값이 검색에 걸리지 않게).
-// 이 칸이 생기기 전에 설치한 DB 는 처음 필요할 때 칸을 추가하고, 예전 글은 검색할 때마다 조금씩 채움
-let bodyTextReady = false;
-async function ensureBodyText(env) {
-  if (bodyTextReady) return;
-  try {
-    await env.DB.prepare('SELECT body_text FROM posts LIMIT 0').all();
-  } catch (e) {
-    if (!/no such column/i.test(String(e && e.message))) throw e;
-    try { await env.DB.prepare('ALTER TABLE posts ADD COLUMN body_text TEXT').run(); }
-    catch (e2) { if (!/duplicate column/i.test(String(e2 && e2.message))) throw e2; } // 다른 요청이 먼저 추가한 경우
-  }
-  bodyTextReady = true;
-}
-
+// 칸은 DB 구조 변경 1번(migrate.js)이 만들고, 예전 글은 검색할 때마다 조금씩 채움
 /** 검색용 본문이 아직 없는 예전 글을 몇 개씩 채움. 무료 요금제 CPU 한도(요청당 10ms) 안에 들도록
  *  본문 5만 자 이하인 글만 한 번에 3개씩. 그보다 긴 글은 본문 HTML 로 계속 찾아지고, 다시 저장하면 채워짐.
  *  다 채운 것을 확인하면 그 뒤로는 확인하지 않음 (새 글은 저장할 때 채우므로 다시 빌 일이 없음) */
@@ -372,7 +364,6 @@ async function listPage(c) {
   if (cat)  { where.push('category = ?');   params.push(cat); }
   if (game) { where.push('game_title = ?'); params.push(game); }
   if (q) {
-    await ensureBodyText(c.env);
     await fillBodyText(c.env);
     // 제목 + 검색용 본문(태그 뺀 글자). 아직 검색용 본문이 없는 예전 글은 본문 HTML 로 찾음.
     // LIKE 대신 instr 를 씀: D1 은 LIKE 패턴을 50바이트(한글 약 16자)까지만 받아서 긴 검색어는 오류가 남.
@@ -383,7 +374,7 @@ async function listPage(c) {
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
 
   const total = (await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM posts ${w}`).bind(...params).first()).n;
-  const per = POSTS_PER_PAGE;
+  const per = c.cfg.postsPerPage;
   const pages = Math.max(1, Math.ceil(total / per));
   pageNo = Math.min(pageNo, pages);
   // 글마다 조회수·댓글 수(삭제된 댓글 제외)도 함께.
@@ -424,7 +415,7 @@ async function listPage(c) {
     body += '<ul class="post-list">\n' + posts.map((r) => { const ex = previewOf(r); return `  <li class="post-item">
     <a class="item-link" href="/post?id=${r.id}${fromAllList ? '&list=all' : ''}">
       <div class="txt">
-        <span class="cat">${h(categoryName(c.site, r.category))}${r.series ? ` · ${h(r.series)}` : ''}</span>
+        <span class="cat">${h(categoryName(c.site, r.category))}${r.series && isNovelCat(c.site, r.category) ? ` · ${h(r.series)}` : ''}</span>
         <h2 class="title">${r.is_private ? '<span class="lock" title="비공개">🔒</span>' : ''}${q ? markQuery(r.title, q) : h(r.title)}${r.cmt_count ? `<span class="cmt-n" aria-label="댓글 ${r.cmt_count}개">${r.cmt_count}</span>` : ''}</h2>
         ${ex ? `<p class="ex">${ex}</p>` : ''}
         <span class="meta"><span>${h(fmtDate(r.created_at, false))}</span><span>Hit ${(parseInt(r.views, 10) || 0).toLocaleString('ko-KR')}</span></span>
@@ -632,7 +623,7 @@ const IMG_MODE_SELECT = `<label title="큰 스크린샷을 업로드 전에 브�
 function editorFormAttrs(c, draftKey) {
   return `data-csrf="${h(c.csrf)}"
       data-upload="/upload"
-      data-maxmb="${MAX_UPLOAD_MB}"
+      data-maxmb="${c.cfg.maxUploadMb}"
       data-thumb="${THUMB_WIDTH}"
       data-draft-key="${h(draftKey)}"
       data-content-css="/assets/entry.css?v=${ASSET_VER}"`;
@@ -791,7 +782,6 @@ async function writeSave(c) {
   data.body_text = fitSearchText(text, contentBytes);
   data.thumb = await findThumb(c.env, data.content);
   data.updated_at = nowKst();
-  await ensureBodyText(c.env); // 검색용 본문 칸이 없는 예전 DB 면 먼저 추가
   const cols = Object.keys(data);
   const vals = Object.values(data);
   let newId = id;
@@ -1034,7 +1024,7 @@ async function settingsForm(c, form = null, errors = [], saved = false) {
           onsubmit="return confirm(this.keep_this.value === '1' ? '이 기기를 뺀 다른 모든 기기에서 로그아웃할까요?' : '이 기기를 포함해 모든 기기에서 로그아웃할까요?');">
       <input type="hidden" name="csrf" value="${h(c.csrf)}">
       <input type="hidden" name="keep_this" value="1">
-      <a class="btn" href="/logout?t=${h(c.csrf)}&amp;next=%2F">이 브라우저에서만 로그아웃</a>
+      <a class="btn" href="/logout?t=${h(c.csrf)}">이 브라우저에서만 로그아웃</a>
       <button type="submit" class="btn" onclick="this.form.keep_this.value='1'">다른 모든 기기에서 로그아웃</button>
       <button type="submit" class="btn danger" onclick="this.form.keep_this.value='0'">이 기기 포함 모두 로그아웃</button>
     </form>
@@ -1155,9 +1145,14 @@ async function settingsSave(c) {
     stmts.push(c.env.DB.prepare('UPDATE series_info SET category = ? WHERE category = ?').bind(newKey, oldKey));
   }
   if (orphanKeys.length) {
-    stmts.push(c.env.DB.prepare(`UPDATE posts SET category = ? WHERE category IN (${orphanKeys.map(() => '?').join(', ')})`)
-      .bind(target, ...orphanKeys));
+    const inList = orphanKeys.map(() => '?').join(', ');
+    stmts.push(c.env.DB.prepare(`UPDATE posts SET category = ? WHERE category IN (${inList})`).bind(target, ...orphanKeys));
+    // 작품 정보(줄거리·표지)도 글과 함께 옮김. 옮길 카테고리에 같은 이름의 작품이 이미 있으면 그쪽 정보를 남김
+    stmts.push(c.env.DB.prepare(`UPDATE OR IGNORE series_info SET category = ? WHERE category IN (${inList})`).bind(target, ...orphanKeys));
   }
+  // 어느 카테고리에도 속하지 않는 작품 정보 정리 (남아 있으면 표지 사진이 '사용 중'으로 잡혀 사진 정리에서 지워지지 않음)
+  const keepKeys = cats.map((x) => x.key);
+  stmts.push(c.env.DB.prepare(`DELETE FROM series_info WHERE category NOT IN (${keepKeys.map(() => '?').join(', ')})`).bind(...keepKeys));
   await c.env.DB.batch(stmts);
   return redirect(`/settings?saved=1#${form.tab}`);
 }
@@ -1184,7 +1179,8 @@ async function uploadImage(c) {
   try { form = await c.request.formData(); } catch { return fail('파일이 서버에 도착하지 않았습니다.'); }
   const file = form.get('file');
   if (!file || typeof file === 'string') return fail('파일이 없습니다.');
-  if (file.size > MAX_UPLOAD_MB * 1024 * 1024) return fail(`이미지 1장은 최대 ${MAX_UPLOAD_MB}MB까지 올릴 수 있습니다.`);
+  const maxMb = c.cfg.maxUploadMb;
+  if (file.size > maxMb * 1024 * 1024) return fail(`이미지 1장은 최대 ${maxMb}MB까지 올릴 수 있습니다.`);
 
   const raw = new Uint8Array(await file.arrayBuffer());
   const type = sniffImage(raw);
@@ -1408,24 +1404,11 @@ async function logoutAllDevices(c) {
     { 'Set-Cookie': keepThis ? await makeSessionCookie(c.env, isSecure(c.request)) : clearSessionCookie(isSecure(c.request)) });
 }
 
+/** 이 브라우저에서만 로그아웃 (설정 → 관리 → 보안의 버튼). 보안 토큰이 맞을 때만, 끝나면 첫 페이지로 */
 async function logout(c) {
   const t = c.url.searchParams.get('t');
   if (c.session.admin && !(await csrfOk(c.session, t))) return redirect('/');
-  return redirect(await afterLogoutPage(c, safeNext(c.url.searchParams.get('next'))),
-    { 'Set-Cookie': clearSessionCookie(isSecure(c.request)) });
-}
-
-/** 로그아웃 후 돌아갈 곳: 보던 페이지. 단 관리자 전용 화면이나 비공개 글이면 첫 페이지로 */
-async function afterLogoutPage(c, next) {
-  const u = new URL(next, c.url.origin);
-  if (/^\/(write|settings|about\/edit|login|logout|install|upload|delete|comment)(\/|$)/.test(u.pathname)) return '/';
-  if (u.pathname === '/post') {
-    const row = await c.env.DB.prepare('SELECT is_private FROM posts WHERE id = ?')
-      .bind(parseInt(u.searchParams.get('id'), 10) || 0).first();
-    if (!row || row.is_private) return '/';
-  }
-  if (u.pathname === '/about' && !(c.site.profileEnabled && c.site.profileHasContent)) return '/';
-  return u.pathname + u.search;
+  return redirect('/', { 'Set-Cookie': clearSessionCookie(isSecure(c.request)) });
 }
 
 // ---------- 설치 (최초 1회: 테이블 생성 + 관리자 비밀번호) ----------
@@ -1436,6 +1419,7 @@ async function install(c) {
   await ensureCommentsTable(c.env);
   await c.env.DB.batch(LOGIN_FAILS_SQL.map((s) => c.env.DB.prepare(s)));
   await ensurePostImages(c.env);
+  await migrate(c.env, c.site.schemaVersion); // DB 구조 변경 번호 맞추기 (비밀번호를 잊어 다시 설치하는 예전 DB 도 빠진 칸을 채움)
 
   let installed = (await getSetting(c.env, 'admin_hash')) !== null;
   let justDone = false;
@@ -1466,7 +1450,7 @@ async function install(c) {
   <ul class="checklist">
     <li class="ok">D1 데이터베이스 연결 및 테이블 생성 완료</li>
     <li class="${r2ok ? 'ok' : 'ng'}">R2 이미지 저장소 ${r2ok ? '연결 확인' : '연결 안 됨 — BUCKET 바인딩을 확인하세요'}</li>
-    <li class="ok">이미지 1장 최대 ${MAX_UPLOAD_MB}MB · 썸네일 ${THUMB_WIDTH}px (브라우저에서 생성)</li>
+    <li class="ok">이미지 1장 최대 ${c.cfg.maxUploadMb}MB · 썸네일 ${THUMB_WIDTH}px (브라우저에서 생성)</li>
   </ul>
   ${installed
     ? `<p class="notice">${justDone ? '관리자 비밀번호가 설정되었습니다.' : '이미 설치되어 있습니다. (비밀번호를 바꾸려면 README의 “비밀번호를 잊었어요”를 보세요)'}</p>

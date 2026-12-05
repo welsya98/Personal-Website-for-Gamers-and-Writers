@@ -177,6 +177,8 @@ export async function seriesEdit(c, page, redirect, HttpError) {
   const exists = await db.prepare('SELECT COUNT(*) AS n FROM posts WHERE category = ? AND series = ?').bind(cat, series).first();
   if (!exists.n) throw new HttpError(404, '작품을 찾을 수 없습니다.');
   let err = '';
+  let draft = null;     // 다시 보여 줄 때 입력한 값 그대로
+  let mergeInto = '';   // 이미 있는 작품명으로 바꾸려 할 때 그 이름 (합치기 확인용)
 
   if (c.request.method === 'POST') {
     const f = await c.request.formData();
@@ -186,22 +188,31 @@ export async function seriesEdit(c, page, redirect, HttpError) {
     const synopsis = mbSubstr(String(f.get('synopsis') || '').replace(/\r\n/g, '\n').trim(), 2000);
     const coverIn = String(f.get('cover') || '').trim();
     const cover = /^\/uploads\/\d{4}\/\d{2}\/[\w-]+\.(jpg|png|gif|webp|avif)$/.test(coverIn) ? coverIn : null;
+    // 바꾼 이름의 작품이 이미 있으면 두 작품이 합쳐짐 → 확인을 받고, 합칠 때는 원래 있던 그 작품의 정보(줄거리·표지·상태)를 남김
+    const target = newName && newName !== series
+      ? await db.prepare('SELECT 1 AS x FROM posts WHERE category = ? AND series = ? LIMIT 1').bind(cat, newName).first() : null;
     if (!newName) err = '작품명을 입력하세요.';
-    else {
+    else if (target && f.get('merge') !== '1') {
+      err = `‘${newName}’ 작품이 이미 있습니다. 합치려면 아래 ‘합치기’에 체크하고 다시 저장하세요.`;
+      mergeInto = newName;
+      draft = { name: newName, status, synopsis, cover };
+    } else {
       const stmts = [];
       if (newName !== series) {
         stmts.push(db.prepare('UPDATE posts SET series = ? WHERE category = ? AND series = ?').bind(newName, cat, series));
         stmts.push(db.prepare('DELETE FROM series_info WHERE category = ? AND name = ?').bind(cat, series));
       }
-      stmts.push(db.prepare(`INSERT INTO series_info (category, name, synopsis, cover, status) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(category, name) DO UPDATE SET synopsis = excluded.synopsis, cover = excluded.cover, status = excluded.status`)
-        .bind(cat, newName, synopsis, cover, status));
+      if (!target) {
+        stmts.push(db.prepare(`INSERT INTO series_info (category, name, synopsis, cover, status) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(category, name) DO UPDATE SET synopsis = excluded.synopsis, cover = excluded.cover, status = excluded.status`)
+          .bind(cat, newName, synopsis, cover, status));
+      }
       await db.batch(stmts);
       return redirect(seriesUrl(cat, newName));
     }
   }
 
-  const i = (await db.prepare('SELECT * FROM series_info WHERE category = ? AND name = ?').bind(cat, series).first()) || {};
+  const i = draft || (await db.prepare('SELECT * FROM series_info WHERE category = ? AND name = ?').bind(cat, series).first()) || {};
   const status = i.status || '연재중';
   const body = `<div class="form-page settings-page">
   <h1>작품 정보 편집</h1>
@@ -209,8 +220,9 @@ export async function seriesEdit(c, page, redirect, HttpError) {
   <form method="post" class="stack" id="series-form" data-csrf="${h(c.csrf)}">
     <input type="hidden" name="csrf" value="${h(c.csrf)}">
     <label>작품명 <small>바꾸면 이 작품의 모든 회차에 함께 적용됩니다</small>
-      <input type="text" name="name" value="${h(series)}" maxlength="100" required>
+      <input type="text" name="name" value="${h(draft ? draft.name : series)}" maxlength="100" required>
     </label>
+    ${mergeInto ? `<label class="check"><input type="checkbox" name="merge" value="1"> ‘${h(mergeInto)}’ 작품과 합치기 <small>회차가 한 목차로 모이고, 작품 정보는 ‘${h(mergeInto)}’의 것이 남습니다</small></label>` : ''}
     <label>연재 상태
       <select name="status">${STATUSES.map((s) => `<option ${s === status ? 'selected' : ''}>${s}</option>`).join('')}</select>
     </label>

@@ -1,0 +1,386 @@
+// 전체 흐름 시험: 새로 설치한 사이트를 로컬에 띄우고, 브라우저로 관리자·방문자 역할을 번갈아 가며 거의 모든 기능을 눌러 봄.
+// 실행: tests 폴더에서 `npm run e2e` (site 폴더에서 `npm install` 을 먼저 해 두어야 함). 실패가 하나라도 있으면 종료 코드 1.
+// 로컬 시험 서버에는 Cloudflare 의 실제 한도(D1 한 줄 2MB, CPU 10ms, 메모리 128MB 등)가 걸려 있지 않다는 점에 주의.
+const { chromium, devices } = require('playwright');
+const { spawn, execFileSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const SITE = path.join(__dirname, '..', 'site');
+const FX = (name) => path.join(__dirname, 'fixtures', name);
+const PORT = Number(process.env.E2E_PORT || 8799);
+const B = `http://localhost:${PORT}`;
+const PW = 'e2e-admin-pass-1';
+const PW2 = 'e2e-admin-pass-2';
+const STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'site-e2e-'));
+const results = [];
+const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); };
+const pageErrors = [];
+// 시험이 일부러 만드는 오류 응답(설치 전 500, 잘못된 업로드 400, 비공개 글 404 등)과
+// 첫 페이지에 넣은 유튜브 플레이어가 스스로 남기는 권한 경고(Permissions policy violation)는 콘솔 오류로 세지 않음
+const watch = (p, who) => {
+  p.on('pageerror', (e) => pageErrors.push(`${who} ${p.url()} :: ${e.message}`));
+  p.on('console', (m) => { if (m.type() === 'error' && !/favicon|ERR_NAME|net::|fonts\.g|jsdelivr|Failed to load resource|Permissions policy violation/i.test(m.text())) pageErrors.push(`${who} console ${p.url()} :: ${m.text()}`); });
+};
+const text = async (p, sel) => (await p.locator(sel).first().innerText()).trim();
+const d1 = (sql) => execFileSync('npx', ['wrangler', 'd1', 'execute', 'site', '--local', '--persist-to', STATE, '--json', '--command', sql], { cwd: SITE, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+
+async function startServer() {
+  const srv = spawn('npx', ['wrangler', 'pages', 'dev', '--port', String(PORT), '--persist-to', STATE], { cwd: SITE, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  let log = '';
+  srv.stdout.on('data', (d) => { log += d; });
+  srv.stderr.on('data', (d) => { log += d; });
+  for (let i = 0; i < 90; i++) {
+    try { const r = await fetch(B + '/robots.txt'); if (r.status) return { srv, log: () => log }; } catch { /* 아직 안 뜸 */ }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  throw new Error('시험 서버가 뜨지 않았습니다:\n' + log);
+}
+
+(async () => {
+  const server = await startServer();
+  const b = await chromium.launch();
+  const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
+  const adminCtx = await b.newContext({ viewport: { width: 1300, height: 900 }, userAgent: UA });
+  const visCtx = await b.newContext({ viewport: { width: 1300, height: 900 }, userAgent: UA });
+  const A = await adminCtx.newPage(); watch(A, 'admin');
+  const V = await visCtx.newPage(); watch(V, 'visitor');
+
+  // ---------- 1. 설치 ----------
+  let r = await V.goto(B + '/');
+  check('설치 전 첫 페이지는 설치 안내', r.status() === 500 && (await V.content()).includes('/install'));
+  await V.goto(B + '/install');
+  await V.fill('input[name=password]', 'short'); await V.fill('input[name=password2]', 'short');
+  await V.evaluate(() => document.querySelectorAll('input[minlength]').forEach((i) => i.removeAttribute('minlength')));
+  await V.click('button[type=submit]');
+  check('설치: 8자 미만 거부', (await V.content()).includes('8자 이상'));
+  await V.fill('input[name=password]', PW); await V.fill('input[name=password2]', PW + 'x');
+  await V.click('button[type=submit]');
+  check('설치: 확인 불일치 거부', (await V.content()).includes('일치하지 않습니다'));
+  await V.fill('input[name=password]', PW); await V.fill('input[name=password2]', PW);
+  await V.click('button[type=submit]');
+  check('설치: 비밀번호 설정 완료', (await V.content()).includes('관리자 비밀번호가 설정되었습니다'));
+  r = await V.goto(B + '/install');
+  check('설치 후 /install 은 첫 페이지로', V.url() === B + '/');
+  r = await V.goto(B + '/');
+  check('설치 직후 첫 페이지 200', r.status() === 200);
+
+  // ---------- 2. 로그인 ----------
+  await A.goto(B + '/login');
+  await A.fill('input[name=password]', 'wrong-password'); await A.click('button[type=submit]');
+  check('로그인: 틀린 비밀번호 안내(남은 횟수)', (await A.content()).includes('4번 더 틀리면'));
+  await A.fill('input[name=password]', PW); await Promise.all([A.waitForNavigation(), A.click('button[type=submit]')]);
+  check('로그인 성공 → 글쓰기·설정 아이콘', await A.locator('a[aria-label="글쓰기"]').count() === 1 && await A.locator('a[aria-label="설정"]').count() === 1);
+  r = await V.goto(B + '/login?next=' + encodeURIComponent('//evil.example'));
+  check('로그인 next 외부 주소 차단', (await V.inputValue('input[name=next]')) === '/');
+
+  // ---------- 3. 설정 ----------
+  await A.goto(B + '/settings');
+  check('설정: 사이트 제목 칸은 비어 있음', (await A.inputValue('input[name=site_title]')) === '');
+  await A.fill('input[name=site_title]', '시험 사이트');
+  await A.fill('input[name=site_desc]', '자동 시험용 사이트');
+  await A.click('#tab-category');
+  await A.click('#cat-add'); await A.locator('.cat-row').last().locator('.cat-name').fill('연재 소설');
+  await A.locator('.cat-row').last().locator('.cat-novel').check();
+  await Promise.all([A.waitForNavigation(), A.click('[data-save-actions] button[type=submit]')]);
+  check('설정 저장', (await A.content()).includes('저장했습니다'));
+  const navNames = await A.$$eval('.gnb a', (as) => as.map((a) => a.childNodes[0].textContent.trim()));
+  check('메뉴: 전체·일기·게임 기록·연재 소설', JSON.stringify(navNames) === JSON.stringify(['전체', '일기', '게임 기록', '연재 소설']), navNames.join(','));
+  const cats = await A.$$eval('.gnb a', (as) => as.slice(1).map((a) => new URL(a.href).searchParams.get('cat')));
+  const [DIARY, GAME, NOVEL] = cats;
+  check('카테고리 주소는 코드형', cats.every((k) => /^c[0-9a-f]{8}$/.test(k)), cats.join(','));
+  check('헤더 사이트 이름 반영', (await text(A, '.site-title')) === '시험 사이트');
+
+  // ---------- 4. 글쓰기 (사진 업로드 포함) ----------
+  const csrf = async () => A.evaluate(() => (document.querySelector('[data-csrf]') || {}).dataset?.csrf || (document.querySelector('input[name=csrf]') || {}).value);
+  async function upload(file, type) {
+    return A.evaluate(async ([b64, type, token]) => {
+      const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const fd = new FormData(); fd.append('file', new Blob([bin], { type }), 'x');
+      const res = await fetch('/upload', { method: 'POST', headers: { 'X-CSRF-Token': token }, body: fd });
+      return { status: res.status, j: await res.json() };
+    }, [fs.readFileSync(file).toString('base64'), type, await csrf()]);
+  }
+  async function write(cat, fields, html) {
+    await A.goto(B + '/write?cat=' + cat);
+    await A.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+    await A.fill('input[name=title]', fields.title);
+    for (const [k, v] of Object.entries(fields)) if (k !== 'title' && k !== 'private') await A.fill(`[name=${k}]`, String(v));
+    if (fields.private) await A.check('input[name=is_private]');
+    await A.evaluate((h) => tinymce.get('editor-area').setContent(h), html);
+    await Promise.all([A.waitForNavigation(), A.click('.write-bar button[type=submit]')]);
+    return Number(new URL(A.url()).searchParams.get('id'));
+  }
+  await A.goto(B + '/write');
+  await A.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+  check('편집기 TinyMCE 6.8.4', (await A.evaluate(() => tinymce.majorVersion + '.' + tinymce.minorVersion)) === '6.8.4');
+  const up = await upload(FX('gps.jpg'), 'image/jpeg');
+  check('사진 업로드 (GPS 사진)', up.status === 200 && /^\/uploads\//.test(up.j.location), JSON.stringify(up.j));
+  const bad = await upload(path.join(__dirname, 'package.json'), 'image/jpeg');
+  check('사진 아닌 파일 거부', bad.status === 400, bad.j.error);
+  const served = await V.request.get(B + up.j.location);
+  const servedBody = await served.body();
+  check('업로드한 GPS 사진에서 위치 정보가 지워짐', servedBody.length > 0 && !Buffer.from(servedBody).equals(fs.readFileSync(FX('gps.jpg'))));
+  check('업로드 사진 응답 헤더(nosniff·CSP sandbox)', served.headers()['x-content-type-options'] === 'nosniff' && /sandbox/.test(served.headers()['content-security-policy'] || ''));
+
+  const gameId = await write(GAME, { title: '별의 잔향 엔딩 감상', game_title: '별의 잔향', platform: 'PC', playtime: '120시간' },
+    `<p>마지막 보스 앞에서 몇 번을 쓰러졌는지 모르겠다.</p><p><img src="${up.j.location}" alt=""></p><p><span style="color:red">빨간 메모</span></p>`);
+  check('게임 글 저장', gameId > 0);
+  await A.goto(B + '/post?id=' + gameId);
+  check('게임 정보 카드', (await A.content()).includes('<dt>게임</dt>') && (await A.content()).includes('120시간'));
+  const up2 = await upload(FX('clean.png'), 'image/png');
+  const privId = await write(DIARY, { title: '비밀 일기', private: true }, `<p>아무도 모르는 이야기</p><p><img src="${up2.j.location}"></p>`);
+  check('비공개 글 저장', privId > 0);
+  r = await V.goto(B + '/post?id=' + privId);
+  check('방문자: 비공개 글 404', r.status() === 404);
+  const pimg = await V.request.get(B + up2.j.location);
+  check('방문자: 비공개 글 사진 404', pimg.status() === 404);
+  const pimgA = await A.request.get(B + up2.j.location);
+  check('관리자: 비공개 글 사진 200', pimgA.status() === 200);
+
+  // 일기 12개 (목록 쪽수 넘김 시험)
+  for (let i = 1; i <= 11; i++) await write(DIARY, { title: `일기 ${i}번` }, `<p>평범한 하루 ${i}</p>`);
+
+  // 소설
+  const ep1 = await write(NOVEL, { title: '1화. 밤의 서가', series: '은빛 도서관' }, '<p>달빛이 창문을 넘어 서가 위로 쏟아졌다.</p><p>사서는 낡은 등불을 켰다.</p>');
+  const ep2 = await write(NOVEL, { title: '2화. 이름 없는 책', series: '은빛 도서관' }, '<p>이름 없는 책 한 권이 문을 두드렸다.</p>');
+  await A.goto(B + '/write?id=' + ep2);
+  check('소설 화수 자동 증가 (2화)', (await A.inputValue('input[name=episode]')) === '2');
+
+  // ---------- 5. 방문자 화면 ----------
+  await V.goto(B + '/list');
+  check('전체 목록 글 수 = 12 (게임 1 + 일기 11, 소설·비공개 제외)', (await text(V, '.list-head .count')) === '12');
+  check('목록 쪽수 넘김', await V.locator('.paging a').count() >= 2);
+  check('목록 날짜 2자리·Hit', /^\d{4}\. \d{2}\. \d{2}\.$/.test(await text(V, '.item-link .meta > span:first-child')) && /^Hit \d/.test(await text(V, '.item-link .meta > span:last-child')));
+  await V.goto(B + '/?cat=' + NOVEL);
+  check('소설 작품 목록', (await V.content()).includes('은빛 도서관'));
+  await V.goto(B + '/?cat=' + NOVEL + '&series=' + encodeURIComponent('은빛 도서관'));
+  check('소설 목차 2화', await V.locator('.nv-toc li').count() === 2);
+  const hitBefore = await text(V, `.nv-toc a[data-ep="${ep1}"] .nv-ep-meta > span:last-child`);
+  await V.goto(B + '/post?id=' + ep1);
+  check('회차 읽기: 글자 수·Hit', /자$/.test(await text(V, '.date-hit > span:nth-child(2)')));
+  await V.reload();
+  await V.goto(B + '/?cat=' + NOVEL + '&series=' + encodeURIComponent('은빛 도서관'));
+  const hitAfter = await text(V, `.nv-toc a[data-ep="${ep1}"] .nv-ep-meta > span:last-child`);
+  check('조회수: 방문자 1회만 증가 (새로고침 무시)', hitBefore === 'Hit 0' && hitAfter === 'Hit 1', `${hitBefore} → ${hitAfter}`);
+  check('이어서 읽기·읽던 곳 표시', await V.locator('[data-continue]:not([hidden])').count() === 1 && (await text(V, `.nv-toc a[data-ep="${ep1}"] .nv-m-last`)) === '읽던 곳');
+  await A.goto(B + '/post?id=' + ep2); await A.goto(B + '/?cat=' + NOVEL + '&series=' + encodeURIComponent('은빛 도서관'));
+  check('조회수: 관리자는 안 셈', (await text(A, `.nv-toc a[data-ep="${ep2}"] .nv-ep-meta > span:last-child`)) === 'Hit 0');
+
+  // ---------- 6. 검색 ----------
+  const search = async (p, q) => { await p.goto(B + '/list?q=' + encodeURIComponent(q)); return Number((await text(p, '.list-head .count')).replace(/,/g, '')); };
+  check('검색: 본문 단어', await search(V, '등불') === 1);
+  check('검색: 소설 회차 포함 + 작품명 표시', (await V.content()).includes('연재 소설 · 은빛 도서관'));
+  check('검색어 강조 <mark>', await V.locator('.item-link mark').count() >= 1);
+  check('검색: 태그 이름(span/color) 안 걸림', await search(V, 'span') === 0 && await search(V, 'color') === 0);
+  check('검색: 한글 30자 문장', await search(V, '달빛이 창문을 넘어 서가 위로 쏟아졌다') === 1);
+  check('검색: 특수문자 % _ 오류 없음', await search(V, '100%_') === 0);
+  check('검색: 방문자에겐 비공개 글 제외', await search(V, '아무도 모르는') === 0);
+  check('검색: 관리자에겐 비공개 글 포함', await search(A, '아무도 모르는') === 1);
+  check('검색: 게임명으로 모아 보기', (await V.goto(B + '/?game=' + encodeURIComponent('별의 잔향')), Number(await text(V, '.list-head .count')) === 1));
+
+  // ---------- 7. 댓글 ----------
+  await V.goto(B + '/post?id=' + gameId);
+  const vcomment = async (name, pw, content, secret = false) => {
+    await V.fill('.cmt-form input[name=name]', name); await V.fill('.cmt-form input[name=password]', pw); await V.fill('.cmt-form textarea', content);
+    if (secret) await V.check('.cmt-form input[name=secret]');
+    await Promise.all([V.waitForNavigation(), V.click('.cmt-form button[type=submit]')]);
+  };
+  await vcomment('별지기', 'pass1234', '저도 진엔딩 봤어요!');
+  check('댓글 작성', (await V.content()).includes('저도 진엔딩 봤어요!'));
+  check('댓글 비밀번호 칸 minlength=6 (브라우저에서 먼저 막음)', (await V.getAttribute('.cmt-form input[name=password]', 'minlength')) === '6');
+  await V.evaluate(() => document.querySelector('.cmt-form input[name=password]').removeAttribute('minlength')); // 서버 쪽 검사도 확인
+  await vcomment('짧은비번', 'abcde', '비밀번호 5자');
+  check('댓글 비밀번호 6자 미만 거부', (await V.content()).includes('6자 이상'));
+  await V.goto(B + '/post?id=' + gameId);
+  await vcomment('무명', 'pass1234', '사칭 시도');
+  check('관리자 이름 사칭 차단', (await V.content()).includes('그 이름은 쓸 수 없습니다'));
+  await V.goto(B + '/post?id=' + gameId);
+  await vcomment('비밀손님', 'secret99', '비밀 내용입니다', true);
+  await V.goto(B + '/post?id=' + gameId);
+  check('비밀 댓글: 방문자에겐 잠김', (await V.content()).includes('비밀 댓글입니다') && !(await V.content()).includes('비밀 내용입니다'));
+  const secretLi = V.locator('li.cmt[data-secret="1"]').first();
+  await secretLi.locator('[data-act=unlock]').click();
+  await secretLi.locator('form[data-for=unlock] input[type=password]').fill('wrongpw');
+  await secretLi.locator('form[data-for=unlock] button[type=submit]').click();
+  await V.waitForTimeout(1500);
+  check('비밀 댓글: 틀린 비밀번호', (await secretLi.locator('.cmt-msg').innerText()).includes('맞지 않습니다'));
+  await secretLi.locator('form[data-for=unlock] input[type=password]').fill('secret99');
+  await secretLi.locator('form[data-for=unlock] button[type=submit]').click();
+  await V.waitForTimeout(800);
+  check('비밀 댓글: 맞는 비밀번호로 열람', (await secretLi.innerText()).includes('비밀 내용입니다'));
+  // 수정
+  const firstLi = V.locator('li.cmt', { hasText: '저도 진엔딩 봤어요!' }).first();
+  await firstLi.locator('.cmt-btns [data-act=edit]').click();
+  await firstLi.locator('form[data-for=edit] textarea').fill('저도 진엔딩 봤어요! (수정)');
+  await firstLi.locator('form[data-for=edit] input[type=password]').fill('pass1234');
+  await Promise.all([V.waitForNavigation(), firstLi.locator('form[data-for=edit] button[type=submit]').click()]);
+  check('댓글 수정 + (수정됨)', (await V.content()).includes('(수정)') && (await V.content()).includes('(수정됨)'));
+  check('댓글 오류 문구 주입 무시 (?cerr=constructor)', (await V.goto(B + `/post?id=${gameId}&cerr=constructor`), await V.locator('.comments .error').count() === 0));
+  // 관리자: 알림 + 답글
+  await A.goto(B + '/list');
+  check('관리자 새 댓글 알림', await A.locator('#notify').count() === 1 && (await A.locator('#notify').innerText()).includes('새 댓글'));
+  await A.goto(B + '/post?id=' + gameId);
+  const aLi = A.locator('li.cmt', { hasText: '진엔딩 봤어요' }).first();
+  await aLi.locator('[data-act=reply]').click();
+  await aLi.locator('form[data-for=reply] textarea').fill('감사합니다!');
+  await Promise.all([A.waitForNavigation(), aLi.locator('form[data-for=reply] button[type=submit]').click()]);
+  check('관리자 답글 (작성자 배지)', (await A.content()).includes('감사합니다!') && await A.locator('.cmt-reply .cmt-badge').count() >= 1);
+  await A.locator('#notify [data-notify-read]').click().catch(() => {});
+  await A.waitForTimeout(500); await A.goto(B + '/list');
+  check('알림 모두 확인 후 사라짐', await A.locator('#notify').count() === 0);
+  // 방문자 삭제 (답글 달린 댓글 → 자리 남김)
+  await V.goto(B + '/post?id=' + gameId);
+  const delLi = V.locator('li.cmt', { hasText: '진엔딩 봤어요' }).first();
+  await delLi.locator('.cmt-btns [data-act=delete]').click();
+  await delLi.locator('form[data-for=delete] input[type=password]').fill('pass1234');
+  await Promise.all([V.waitForNavigation(), delLi.locator('form[data-for=delete] button[type=submit]').click()]);
+  check('답글 달린 댓글 삭제 → "삭제된 댓글입니다."', (await V.content()).includes('삭제된 댓글입니다') && (await V.content()).includes('감사합니다!'));
+  // 도배 제한
+  let limited = false;
+  for (let i = 0; i < 6 && !limited; i++) {
+    await V.goto(B + '/post?id=' + ep1);
+    await vcomment('도배' + i, 'pass1234', '도배 ' + i);
+    limited = (await V.content()).includes('너무 자주');
+  }
+  check('댓글 도배 제한 (10분 5개)', limited);
+
+  // ---------- 8. 프로필·첫 페이지·파비콘 ----------
+  await A.goto(B + '/about/edit');
+  await A.fill('[data-f=nickname]', '시험관리자'); await A.fill('[data-f=tagline]', '게임과 소설을 좋아함');
+  await A.fill('[data-tag-input]', 'RPG'); await A.click('[data-tag-add]');
+  await Promise.all([A.waitForNavigation(), A.click('#profile-form .actions button[type=submit]')]);
+  check('프로필 저장 → 닉네임·키워드', (await text(A, '.pf-name')) === '시험관리자' && (await A.content()).includes('#RPG'));
+  await V.goto(B + '/list');
+  check('방문자: 프로필 메뉴 표시', await V.locator('.profile-link').count() === 1);
+  await A.goto(B + '/home/edit');
+  await A.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+  await A.evaluate(() => tinymce.get('editor-area').setContent('<h2>어서 오세요</h2><p>#https://youtu.be/dQw4w9WgXcQ</p>'));
+  await Promise.all([A.waitForNavigation(), A.click('.write-bar button[type=submit]')]);
+  await V.goto(B + '/');
+  check('첫 페이지 내용 + 유튜브 넣기', (await V.content()).includes('어서 오세요') && await V.locator('iframe[src*="youtube-nocookie.com/embed/dQw4w9WgXcQ"]').count() === 1);
+  await A.goto(B + '/settings#design');
+  await A.click('#sub-favicon');
+  await A.setInputFiles('[data-fav-file]', FX('clean.png'));
+  await A.waitForFunction(() => /올렸습니다/.test(document.querySelector('[data-fav-status]').textContent), null, { timeout: 10000 });
+  await Promise.all([A.waitForNavigation(), A.click('[data-save-actions] button[type=submit]')]);
+  await V.goto(B + '/');
+  check('파비콘 적용', /\/uploads\/.+\.png/.test(await V.getAttribute('link[rel=icon]', 'href')));
+
+  // ---------- 9. 작품 정보 편집 (이름 바꾸기) ----------
+  await A.goto(B + `/series/edit?cat=${NOVEL}&series=` + encodeURIComponent('은빛 도서관'));
+  await A.fill('input[name=name]', '은빛 도서관의 사서'); await A.selectOption('select[name=status]', '완결');
+  await Promise.all([A.waitForNavigation(), A.click('#series-form button[type=submit]')]);
+  check('작품명 바꾸기 → 모든 회차 반영·완결 표시', (await A.content()).includes('은빛 도서관의 사서') && (await A.content()).includes('완결') && await A.locator('.nv-toc li').count() === 2);
+
+
+  // ---------- 9-2. 작품명 합치기: 이미 있는 작품명이면 확인을 받고, 합치면 원래 작품 정보 유지 ----------
+  const epX = await write(NOVEL, { title: '외전 1화', series: '외전' }, '<p>외전 이야기</p>');
+  await A.goto(B + `/series/edit?cat=${NOVEL}&series=` + encodeURIComponent('외전'));
+  await A.fill('textarea[name=synopsis]', '외전 줄거리');
+  await Promise.all([A.waitForNavigation(), A.click('#series-form button[type=submit]')]);
+  await A.goto(B + `/series/edit?cat=${NOVEL}&series=` + encodeURIComponent('외전'));
+  await A.fill('input[name=name]', '은빛 도서관의 사서');
+  await Promise.all([A.waitForNavigation(), A.click('#series-form button[type=submit]')]);
+  check('작품명 합치기: 이미 있는 작품이면 확인 요청', (await A.content()).includes('작품이 이미 있습니다') && await A.locator('input[name=merge]').count() === 1);
+  await A.check('input[name=merge]');
+  await Promise.all([A.waitForNavigation(), A.click('#series-form button[type=submit]')]);
+  check('작품명 합치기: 회차는 모이고 원래 작품 정보(완결) 유지', await A.locator('.nv-toc li').count() === 3 && (await text(A, '.nv-hero-meta .nv-status')) === '완결' && !(await A.content()).includes('외전 줄거리'));
+
+  // ---------- 10. 글 삭제 ----------
+  await A.goto(B + '/post?id=' + privId);
+  A.once('dialog', (d) => d.accept());
+  await Promise.all([A.waitForNavigation(), A.click('.admin-links .link-btn')]);
+  r = await A.goto(B + '/post?id=' + privId);
+  check('글 삭제', r.status() === 404);
+
+  // ---------- 11. 다크 모드·모바일 ----------
+  await V.goto(B + '/list'); await V.click('#theme-toggle');
+  check('다크 모드 전환', (await V.getAttribute('html', 'data-theme')) === 'dark');
+  const M = await (await b.newContext({ ...devices['iPhone 13'] })).newPage(); watch(M, 'mobile');
+  await M.goto(B + '/list'); await M.click('#side-toggle');
+  check('모바일 메뉴 서랍 열기', await M.evaluate(() => document.body.classList.contains('side-open')));
+
+  // ---------- 12. 보안 동작 ----------
+  const noCsrf = await A.request.post(B + '/settings', { form: { site_title: '해킹' } });
+  check('CSRF 없는 설정 저장 거부', noCsrf.status() === 400);
+  const visWrite = await V.request.get(B + '/write', { maxRedirects: 0 });
+  check('방문자 글쓰기 → 로그인으로', visWrite.status() === 302 || visWrite.status() === 303);
+  const visUpload = await V.request.post(B + '/upload', { multipart: { file: { name: 'a.jpg', mimeType: 'image/jpeg', buffer: fs.readFileSync(FX('gps.jpg')) } } });
+  check('방문자 업로드 거부', visUpload.status() === 403);
+  const badCookie = await V.request.get(B + '/', { headers: { Cookie: 'site_s=%E0%A4%A' } });
+  check('깨진 쿠키여도 정상', badCookie.status() === 200);
+
+
+  // ---------- 12-2. 소설 카테고리를 지우면 옮겨진 글에 작품명이 붙지 않음 ----------
+  await A.goto(B + '/settings#category');
+  A.once('dialog', (d) => d.accept());
+  await A.locator('.cat-row', { has: A.locator('.cat-name[value="연재 소설"]') }).locator('[data-act=del]').click();
+  await A.selectOption('#move-to', { label: '일기' });
+  await Promise.all([A.waitForNavigation(), A.click('[data-save-actions] button[type=submit]')]);
+  check('소설 카테고리 삭제 → 회차가 일기로 이동', (await A.goto(B + '/post?id=' + ep1), (await text(A, '.post-head a.cat')) === '일기'));
+  const labels = await (await A.goto(B + '/list?q=' + encodeURIComponent('화')), A.$$eval('.item-link .cat', (s) => s.map((x) => x.textContent.trim())));
+  check('옮겨진 회차에 작품명이 붙지 않음', labels.length > 0 && labels.every((x) => !x.includes(' · ')), labels.join(' | '));
+  const orphanInfo = d1("SELECT COUNT(*) AS n FROM series_info WHERE category NOT IN (SELECT json_extract(value, '$.key') FROM settings, json_each(settings.v) WHERE settings.k = 'categories')");
+  const movedInfo = d1("SELECT COUNT(*) AS n FROM series_info WHERE name = '은빛 도서관의 사서'");
+  check('카테고리 삭제 → 작품 정보도 함께 옮겨지고 고아로 남지 않음', /"n": 0/.test(orphanInfo) && /"n": 1/.test(movedInfo));
+
+  // ---------- 12-3. DB 구조 변경: 예전 DB(검색용 본문 칸 없음)도 자동으로 따라옴 ----------
+  d1("ALTER TABLE posts DROP COLUMN body_text; DELETE FROM settings WHERE k = 'schema_version'");
+  const cols0 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'body_text'");
+  r = await V.goto(B + '/list');
+  const cols1 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'body_text'");
+  const ver = d1("SELECT v FROM settings WHERE k = 'schema_version'");
+  check('DB 구조 변경: 빠진 칸 자동 추가·번호 기록', /"n": 0/.test(cols0) && /"n": 1/.test(cols1) && /"v": "1"/.test(ver) && r.status() === 200);
+  check('DB 구조 변경 뒤 검색 정상', await search(V, '등불') === 1);
+
+  // ---------- 13. 비밀번호 변경·다른 기기 로그아웃 ----------
+  const other = await (await b.newContext()).newPage();
+  await other.goto(B + '/login'); await other.fill('input[name=password]', PW); await Promise.all([other.waitForNavigation(), other.click('button[type=submit]')]);
+  check('두 번째 기기 로그인', await other.locator('a[aria-label="설정"]').count() === 1);
+  await A.goto(B + '/settings#manage'); await A.click('#sub-security');
+  await A.fill('#password input[name=current]', 'not-current'); await A.fill('#password input[name=password]', PW2); await A.fill('#password input[name=password2]', PW2);
+  await Promise.all([A.waitForNavigation(), A.click('#password button[type=submit]')]);
+  check('비밀번호 변경: 현재 비밀번호 틀림', (await A.content()).includes('현재 비밀번호가 올바르지 않습니다'));
+  await A.click('#sub-security').catch(() => {});
+  await A.fill('#password input[name=current]', PW); await A.fill('#password input[name=password]', PW2); await A.fill('#password input[name=password2]', PW2);
+  await Promise.all([A.waitForNavigation(), A.click('#password button[type=submit]')]);
+  check('비밀번호 변경 성공 (이 기기 유지)', (await A.content()).includes('비밀번호를 바꿨습니다') && await A.locator('a[aria-label="설정"]').count() === 1);
+  await other.goto(B + '/list');
+  check('다른 기기 로그인 끊김', await other.locator('a[aria-label="설정"]').count() === 0);
+  await other.goto(B + '/login'); await other.fill('input[name=password]', PW2); await Promise.all([other.waitForNavigation(), other.click('button[type=submit]')]);
+  check('새 비밀번호로 로그인', await other.locator('a[aria-label="설정"]').count() === 1);
+  // 로그아웃
+  await A.goto(B + '/settings#manage'); await A.click('#sub-security');
+  await Promise.all([A.waitForNavigation(), A.click('a.btn[href^="/logout"]')]);
+  check('이 브라우저 로그아웃 → 첫 페이지', A.url() === B + '/' && await A.locator('a[aria-label="관리자 로그인"]').count() === 1);
+
+  // ---------- 14. 사진 정리 화면 ----------
+  await other.goto(B + '/settings/images');
+  check('사진 정리 화면 열림', (await other.content()).includes('사진 정리'));
+
+  // ---------- 15. 휴대폰 화면 가로 넘침 (320px·390px) ----------
+  for (const d of ['iPhone SE', 'iPhone 13']) {
+    const mctx = await b.newContext({ ...devices[d] }); const mp = await mctx.newPage(); watch(mp, d);
+    await mp.goto(B + '/login'); await mp.fill('input[name=password]', PW2); await Promise.all([mp.waitForNavigation(), mp.click('button[type=submit]')]);
+    const over = [];
+    for (const u of ['/', '/list', '/list?q=' + encodeURIComponent('등불'), '/post?id=' + gameId, '/about', '/settings', '/write', '/about/edit', '/settings/images']) {
+      await mp.goto(B + u, { waitUntil: 'networkidle' });
+      const o = await mp.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      if (o > 0) over.push(`${u} +${o}px`);
+    }
+    check(`${d}: 화면 가로 넘침 없음`, over.length === 0, over.join(', '));
+    await mctx.close();
+  }
+
+  // ---------- 결과 ----------
+  const failed = results.filter((x) => !x.ok);
+  console.log(`\n총 ${results.length}개 중 통과 ${results.length - failed.length}, 실패 ${failed.length}`);
+  console.log('브라우저 오류:', pageErrors.length ? '\n  ' + pageErrors.join('\n  ') : '0');
+  const serverErrors = server.log().split('\n').filter((l) => /D1_ERROR|TypeError|ReferenceError|Uncaught/.test(l));
+  console.log('서버 오류:', serverErrors.length ? '\n  ' + serverErrors.join('\n  ') : '0');
+  await b.close();
+  try { process.kill(-server.srv.pid); } catch { /* 이미 꺼짐 */ }
+  fs.rmSync(STATE, { recursive: true, force: true });
+  process.exit(failed.length || pageErrors.length || serverErrors.length ? 1 : 0);
+})().catch((e) => { console.error('시험 스크립트 오류', e); process.exit(1); });

@@ -13,3 +13,12 @@ database_id = "여기에-본인의-database_id-를-붙여넣으세요"
 [[r2_buckets]]
 binding = "BUCKET"
 bucket_name = "site-images"
+
+# (선택) 사이트 설정. 여기 적은 값이 src/config.js 보다 우선합니다.
+# 이 파일은 새 버전으로 업데이트할 때 덮어쓰지 않으므로, 업데이트 뒤에도 설정이 그대로 남습니다.
+# 쓰려면 아래 줄 앞의 # 을 지우세요.
+# [vars]
+# CANONICAL_HOST = "myblog.com"   # 내 도메인 (pages.dev 주소로 온 방문자를 이 주소로 보냄)
+# POSTS_PER_PAGE = "10"           # 목록 한 페이지당 글 수
+# MAX_UPLOAD_MB = "20"            # 사진 1장 최대 용량(MB), 20 이하
+# SESSION_DAYS = "14"             # 로그인 유지 기간(일)

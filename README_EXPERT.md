@@ -500,7 +500,7 @@ public/assets/header/  헤더 왼쪽 위 모서리 그림 (transparent.png 라�
 public/assets/fonts/   마루부리 글꼴, nanum/(사이트 이름용 나눔손글씨 5종)
 public/_routes.json    /assets와 /vendor는 함수를 거치지 않음
 public/_headers        캐시 설정
-public/vendor/tinymce/ 편집기(TinyMCE 6.8.3) 사본
+public/vendor/tinymce/ 편집기(TinyMCE 6.8.4) 사본
 wrangler.toml          D1·R2 연결 설정 (database_id 는 본인 값으로)
 ```
 

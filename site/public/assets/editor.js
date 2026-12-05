@@ -204,6 +204,8 @@
   tinymce.init({
     selector: '#editor-area',
     promotion: false,
+    // 플러그인·스킨 파일 주소에도 버전을 붙임 (사본을 새 버전으로 바꾸면 브라우저가 예전 파일을 버리고 새로 받게)
+    cache_suffix: '?v=' + tinymce.majorVersion + '.' + tinymce.minorVersion,
     branding: false,
     skin: dark ? 'oxide-dark' : 'oxide',
     content_css: [

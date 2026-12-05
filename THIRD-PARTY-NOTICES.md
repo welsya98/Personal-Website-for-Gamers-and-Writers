@@ -4,7 +4,7 @@
 
 | 이름 | 쓰는 곳 | 라이선스 | 포함 방식 |
 |---|---|---|---|
-| [TinyMCE 6.8.3](https://www.tiny.cloud/) | 글쓰기 에디터 | MIT | `site/public/vendor/tinymce/` 에 파일 포함 (사이트 안에서 불러옴), 라이선스 전문은 [`site/public/vendor/tinymce/license.txt`](site/public/vendor/tinymce/license.txt) |
+| [TinyMCE 6.8.4](https://www.tiny.cloud/) | 글쓰기 에디터 | MIT | `site/public/vendor/tinymce/` 에 파일 포함 (사이트 안에서 불러옴), 라이선스 전문은 [`site/public/vendor/tinymce/license.txt`](site/public/vendor/tinymce/license.txt) |
 | 마루부리 (네이버) | 사이트·에디터 기본 글꼴, 사이트 이름 글꼴 선택지 | SIL Open Font License 1.1 — © NAVER Corporation | `site/public/assets/fonts/` 에 파일 포함, 라이선스 전문은 [`site/public/assets/fonts/OFL.txt`](site/public/assets/fonts/OFL.txt) |
 | [Pretendard](https://github.com/orioncactus/pretendard) | 사이트 이름(기본)·에디터의 고딕 글꼴 | SIL Open Font License 1.1 | CDN(jsDelivr)에서 불러옴 |
 | 나눔손글씨 5종 (네이버) — 느릿느릿체·배은혜체·손편지체·암스테르담·행복한 도비 | 사이트 이름 글꼴 선택지 | SIL Open Font License 1.1 — © NAVER Corporation | `site/public/assets/fonts/nanum/` 에 파일 포함 (64글자씩 나눈 웹폰트. 나눈 것도 OFL 의 '고친 판'이라 예약 글꼴 이름 'Nanum' 대신 글꼴 내부 이름을 `SiteHand …` 로 바꿈), 라이선스 전문은 [`site/public/assets/fonts/nanum/LICENSE.txt`](site/public/assets/fonts/nanum/LICENSE.txt) |

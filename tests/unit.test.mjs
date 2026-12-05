@@ -1,0 +1,73 @@
+// 단위 시험: 사진 메타데이터 지우기(strip.js), 설정 값(config.js), 글자 처리(lib.js)
+// 실행: tests 폴더에서 `node --test`
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { stripMetadata } from '../site/src/strip.js';
+import { siteConfig, POSTS_PER_PAGE, MAX_UPLOAD_MB, SESSION_DAYS } from '../site/src/config.js';
+import { plainText, excerpt, h, normColor } from '../site/src/lib.js';
+
+const fixture = (name) => new Uint8Array(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
+const sha = (b) => createHash('sha256').update(b).digest('hex');
+
+test('지울 정보가 없는 사진은 사본 없이 원본을 그대로 돌려줌', () => {
+  for (const [f, ext] of [['clean.jpg', 'jpg'], ['exif_nogps.jpg', 'jpg'], ['clean.png', 'png'], ['clean.webp', 'webp']]) {
+    const b = fixture(f);
+    assert.equal(stripMetadata(b, ext), b, f);
+  }
+});
+
+test('XMP(JPEG)·텍스트 청크(PNG)는 통째로 지움 → 깨끗한 사진과 같아짐', () => {
+  assert.equal(sha(stripMetadata(fixture('xmp.jpg'), 'jpg')), sha(fixture('clean.jpg')));
+  assert.equal(sha(stripMetadata(fixture('text.png'), 'png')), sha(fixture('clean.png')));
+});
+
+test('GPS 가 든 JPEG: 크기는 같고 GPS 부분만 0 으로 지움 (회전 정보 등은 남김)', () => {
+  const b = fixture('gps.jpg');
+  const out = stripMetadata(b, 'jpg');
+  assert.notEqual(out, b);
+  assert.equal(out.length, b.length);
+  // 검증해 둔 결과와 같아야 함 (Pillow 로 GPS 가 사라지고 사진이 정상으로 열리는 것을 확인한 결과)
+  assert.equal(sha(out).slice(0, 16), '5dd03e6720519384');
+});
+
+test('EXIF 가 든 WebP: EXIF 청크를 지우고 VP8X 플래그·RIFF 크기를 고침', () => {
+  const out = stripMetadata(fixture('exif.webp'), 'webp');
+  assert.equal(sha(out).slice(0, 16), '3662b339e321224f');
+  const riff = out[4] | (out[5] << 8) | (out[6] << 16) | (out[7] << 24);
+  assert.equal(riff, out.length - 8);
+  assert.ok(!Buffer.from(out).includes(Buffer.from('EXIF')));
+});
+
+test('구조가 이상한 파일은 손대지 않음', () => {
+  const junk = new Uint8Array([0xff, 0xd8, 0x00, 0x01, 0x02, 0x03]);
+  assert.equal(stripMetadata(junk, 'jpg'), junk);
+});
+
+test('siteConfig: 기본값, wrangler.toml [vars] 우선, 범위 제한', () => {
+  const d = siteConfig({});
+  assert.deepEqual(d, { canonicalHost: '', postsPerPage: POSTS_PER_PAGE, maxUploadMb: MAX_UPLOAD_MB, sessionDays: SESSION_DAYS });
+  const v = siteConfig({ CANONICAL_HOST: ' myblog.com ', POSTS_PER_PAGE: '5', MAX_UPLOAD_MB: '15', SESSION_DAYS: '30' });
+  assert.deepEqual(v, { canonicalHost: 'myblog.com', postsPerPage: 5, maxUploadMb: 15, sessionDays: 30 });
+  const clamp = siteConfig({ POSTS_PER_PAGE: '0', MAX_UPLOAD_MB: '100', SESSION_DAYS: 'abc' });
+  assert.equal(clamp.postsPerPage, 1);
+  assert.equal(clamp.maxUploadMb, 20); // Workers 메모리 한도 때문에 20MB 넘게는 안 됨
+  assert.equal(clamp.sessionDays, SESSION_DAYS);
+});
+
+test('plainText·excerpt: 태그·유튜브 표시를 빼고 글자만', () => {
+  assert.equal(plainText('<p>안녕&nbsp;<b>하세요</b></p><p>#https://youtu.be/abcdefghijk</p><span style="color:red">끝</span>'), '안녕 하세요 끝');
+  assert.equal(excerpt('가'.repeat(5), 3), '가가가…');
+  assert.equal(excerpt('짧음', 10), '짧음');
+});
+
+test('h: HTML 이스케이프', () => {
+  assert.equal(h(`<script>"x"&'y'</script>`), '&lt;script&gt;&quot;x&quot;&amp;&#039;y&#039;&lt;/script&gt;');
+});
+
+test('normColor: 색상 코드 정리', () => {
+  assert.equal(normColor('#7044C4'), '#7044c4');
+  assert.equal(normColor('74c'), '#7744cc');
+  assert.equal(normColor('red'), '');
+});

@@ -34,7 +34,25 @@ export const MAX_UPLOAD_MB = 20;
 export const THUMB_WIDTH = 480;
 
 // CSS·JS를 고쳤는데 반영이 안 되면 숫자를 올리세요.
-export const ASSET_VER = '73';
+export const ASSET_VER = '74';
 
 // 로그인 유지 기간(일)
 export const SESSION_DAYS = 14;
+
+/**
+ * 위 값 중 일부는 wrangler.toml 의 [vars] 로도 정할 수 있습니다 (그쪽이 우선).
+ * wrangler.toml 은 새 버전으로 업데이트할 때 덮어쓰지 않는 파일이라, 여기 적으면 업데이트 뒤에도 설정이 남습니다.
+ *   CANONICAL_HOST · POSTS_PER_PAGE · MAX_UPLOAD_MB(최대 20) · SESSION_DAYS
+ */
+export function siteConfig(env = {}) {
+  const num = (v, def, min, max) => {
+    const n = parseInt(v, 10);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
+  };
+  return {
+    canonicalHost: String(env.CANONICAL_HOST ?? CANONICAL_HOST).trim(),
+    postsPerPage: num(env.POSTS_PER_PAGE, POSTS_PER_PAGE, 1, 100),
+    maxUploadMb: num(env.MAX_UPLOAD_MB, MAX_UPLOAD_MB, 1, 20), // 20MB 넘게는 안 됨 (Workers 메모리 한도)
+    sessionDays: num(env.SESSION_DAYS, SESSION_DAYS, 1, 365),
+  };
+}

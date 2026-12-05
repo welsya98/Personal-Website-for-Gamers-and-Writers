@@ -1,5 +1,5 @@
 // 공통 함수: HTML 이스케이프, 날짜, 요약문, DB 설정값, 로그인(서명 쿠키), 비밀번호 해시
-import { DEFAULT_SITE, SESSION_DAYS } from './config.js';
+import { DEFAULT_SITE, siteConfig } from './config.js';
 
 const enc = new TextEncoder();
 
@@ -74,6 +74,8 @@ export async function loadSite(env) {
     categories,
     secret: s.secret || null,
     adminHash: s.admin_hash ?? null,
+    // DB 구조 변경 번호 (migrate.js). 없으면 0
+    schemaVersion: parseInt(s.schema_version, 10) || 0,
   };
 }
 
@@ -376,10 +378,11 @@ export async function readSession(request, secret) {
 
 export async function makeSessionCookie(env, secure) {
   const secret = await getSetting(env, 'secret');
-  const exp = Date.now() + SESSION_DAYS * 86400e3;
+  const days = siteConfig(env).sessionDays;
+  const exp = Date.now() + days * 86400e3;
   const nonce = randomHex(16);
   const sig = await hmacHex(secret, `${exp}.${nonce}`);
-  return `${COOKIE}=${exp}.${nonce}.${sig}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure ? '; Secure' : ''}`;
+  return `${COOKIE}=${exp}.${nonce}.${sig}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${days * 86400}${secure ? '; Secure' : ''}`;
 }
 
 export function clearSessionCookie(secure) {

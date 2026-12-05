@@ -1,0 +1,43 @@
+# 자동 시험: main 에 올리거나 끌어오기 요청(PR)을 열 때마다 단위 시험 + 브라우저 전체 흐름 시험을 돌림.
+# 결과는 저장소의 Actions 탭에서 볼 수 있음. 사이트 배포와는 관계없음.
+name: 자동 시험
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: true
+      WRANGLER_SEND_METRICS: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 사이트 도구 설치 (wrangler)
+        working-directory: site
+        run: npm ci
+
+      - name: 시험 도구 설치 (Playwright · Chromium)
+        working-directory: tests
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: 단위 시험
+        working-directory: tests
+        run: npm run unit
+
+      - name: 전체 흐름 시험
+        working-directory: tests
+        run: npm run e2e
