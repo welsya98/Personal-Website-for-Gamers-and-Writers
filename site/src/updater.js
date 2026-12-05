@@ -18,8 +18,10 @@ import { verifySignature, sha256Hex, compareVersions, checkManifest } from './re
 
 const JOB_KEY = 'update_job';
 const HISTORY_KEY = 'update_history';
-const CHUNK_BYTES = 512 * 1024; // 묶음 하나의 최대 크기 (이보다 큰 파일은 혼자 한 묶음)
-const CHUNK_FILES = 20;         // 묶음 하나의 최대 파일 수 (요청 하나당 외부 호출 50개 한도 안: 파일 받기 20 + 올리기 1)
+// 묶음 하나의 최대 크기 (이보다 큰 파일은 혼자 한 묶음)와 파일 수.
+// 실제 Cloudflare 에서 재 보니 요청 하나의 CPU 시간은 올리는 바이트 수와 파일 수(받기 요청 수)에 비례 → 무료 요금제 10ms 안팎이 되게 작게
+const CHUNK_BYTES = 96 * 1024;
+const CHUNK_FILES = 8;
 // 배포할 때 그대로 두는 연결: 일반 변수·비밀값(CF_API_TOKEN 등)·D1(글)·R2(사진)
 const KEEP_BINDINGS = ['plain_text', 'secret_text', 'd1', 'r2_bucket'];
 
@@ -102,7 +104,9 @@ async function cf(s, path, init = {}, bearer = s.token) {
   return j.result;
 }
 
+// base64 바꾸기: Cloudflare 내장 기능(빠름, CPU 를 거의 안 씀)을 쓰고, 없을 때만 직접 계산
 const toBase64 = (bytes) => {
+  if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(s);
@@ -172,7 +176,7 @@ async function doStart(c, s) {
   let cur = []; let bytes = 0;
   for (const a of need) {
     if (cur.length && (bytes + a.size > CHUNK_BYTES || cur.length >= CHUNK_FILES)) { chunks.push(cur); cur = []; bytes = 0; }
-    cur.push({ h: cfHash(a.sha256), p: a.path, s: a.sha256 });
+    cur.push([a.path, a.sha256]); // 작업 기록을 작게 (매 요청마다 읽고 씀)
     bytes += a.size;
   }
   if (cur.length) chunks.push(cur);
@@ -190,20 +194,20 @@ async function doUpload(c, s, body) {
   const i = Number(body.index);
   if (!Number.isInteger(i) || i < 0 || i >= job.chunks.length || i > job.next) throw new UpdateError('올릴 묶음 번호가 올바르지 않습니다.');
   const form = new FormData();
-  for (const f of job.chunks[i]) {
-    const url = `${s.raw}/${RELEASE_REPO}/${job.commit}/site/public${f.p.split('/').map(encodeURIComponent).join('/')}`;
+  for (const [path, sha] of job.chunks[i]) {
+    const url = `${s.raw}/${RELEASE_REPO}/${job.commit}/site/public${path.split('/').map(encodeURIComponent).join('/')}`;
     let res;
     try { res = await fetch(url, { headers: { 'User-Agent': 'site-updater' } }); } catch { throw new UpdateError('GitHub 에서 파일을 받지 못했습니다. 잠시 후 다시 시도하세요.'); }
-    if (!res.ok) throw new UpdateError(`GitHub 에서 파일을 받지 못했습니다 (${f.p}, 응답 ${res.status}). 잠시 후 다시 시도하세요.`);
+    if (!res.ok) throw new UpdateError(`GitHub 에서 파일을 받지 못했습니다 (${path}, 응답 ${res.status}). 잠시 후 다시 시도하세요.`);
     const bytes = new Uint8Array(await res.arrayBuffer());
-    if ((await sha256Hex(bytes)) !== f.s) throw new UpdateError(`받은 파일의 지문이 맞지 않아 중단했습니다 (${f.p}).`);
-    form.append(f.h, new Blob([toBase64(bytes)], { type: 'application/octet-stream' }), f.h);
+    if ((await sha256Hex(bytes)) !== sha) throw new UpdateError(`받은 파일의 지문이 맞지 않아 중단했습니다 (${path}).`);
+    form.append(cfHash(sha), new Blob([toBase64(bytes)], { type: 'application/octet-stream' }), cfHash(sha));
   }
   const r = await cf(s, `/accounts/${s.accountId}/workers/assets/upload?base64=true`, { method: 'POST', body: form }, job.jwt);
   job.next = Math.max(job.next, i + 1);
   if (r && r.jwt) job.completion = r.jwt; // 모든 파일을 받으면 Cloudflare 가 완료 표시를 줌
   await saveJob(c.env, job);
-  return { next: job.next, total: job.chunks.length };
+  return { next: job.next, total: job.chunks.length, files: job.chunks[i].length };
 }
 
 async function doDeploy(c, s) {
@@ -218,13 +222,13 @@ async function doDeploy(c, s) {
   const metadata = {
     main_module: 'worker.js',
     compatibility_date: job.compat,
-    assets: { jwt: job.completion },
+    // 정적 파일의 캐시 규칙(public/_headers)은 배포 정보 안에 글자로 넣음 (wrangler 와 같은 방식)
+    assets: { jwt: job.completion, config: job.headers ? { _headers: job.headers } : {} },
     keep_bindings: KEEP_BINDINGS,
   };
   const form = new FormData();
   form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
   form.append('worker.js', new Blob([code], { type: 'application/javascript+module' }), 'worker.js');
-  if (job.headers) form.append('_headers', new Blob([job.headers], { type: 'text/plain' }), '_headers');
   // 기록을 먼저 남김 (배포가 끝나면 이 요청을 처리하던 예전 코드는 곧 바뀜)
   const hist = await history(c.env);
   hist.unshift({ from: VERSION, to: job.version, at: Date.now() });

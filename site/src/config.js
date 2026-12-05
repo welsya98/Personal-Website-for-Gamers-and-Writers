@@ -35,7 +35,7 @@ export const MAX_UPLOAD_MB = 20;
 export const THUMB_WIDTH = 480;
 
 // CSS·JS를 고쳤는데 반영이 안 되면 숫자를 올리세요.
-export const ASSET_VER = '75';
+export const ASSET_VER = '76';
 
 // 로그인 유지 기간(일)
 export const SESSION_DAYS = 14;

@@ -117,7 +117,7 @@ const server = http.createServer(async (req, res) => {
       mock.deploy = {
         metadata: JSON.parse(await form.get('metadata').text()),
         code: Buffer.from(await worker.arrayBuffer()), codeType: worker.type,
-        headers: form.get('_headers') ? await form.get('_headers').text() : null,
+        extraParts: [...form.keys()].filter((k) => k !== 'metadata' && k !== 'worker.js'),
       };
       return ok(res, { id: 'site' });
     }
@@ -219,7 +219,7 @@ async function startSite() {
 
     mock.tamper = needAssets[0].path;
     x = await api('start');
-    check('설치 시작: 묶음 나누기 (512KB·20개 이하)', x.status === 200 && x.j.files === needAssets.length && x.j.chunks >= 3, JSON.stringify(x.j));
+    check('설치 시작: 묶음 나누기 (96KB·8개 이하)', x.status === 200 && x.j.files === needAssets.length && x.j.chunks >= 3, JSON.stringify(x.j));
     x = await api('upload', { index: 0 });
     check('GitHub 에서 받은 파일이 바뀌어 있으면 중단', x.status === 400 && /지문/.test(x.j.error), x.j.error);
     x = await api('deploy');
@@ -245,7 +245,7 @@ async function startSite() {
     check('배포: 정적 파일 완료 표시 사용', d.metadata.assets && d.metadata.assets.jwt === 'completion-jwt');
     check('배포: 호환 날짜·진입 파일', d.metadata.main_module === 'worker.js' && d.metadata.compatibility_date === manifest.compatibility_date);
     check('배포: DB·사진·비밀값 연결 유지', ['d1', 'r2_bucket', 'secret_text', 'plain_text'].every((k) => (d.metadata.keep_bindings || []).includes(k)));
-    check('배포: 캐시 규칙(_headers) 함께', d.headers === manifest.headers);
+    check('배포: 캐시 규칙(_headers)은 배포 정보 안에', d.metadata.assets && d.metadata.assets.config && d.metadata.assets.config._headers === manifest.headers && d.extraParts.length === 0);
     await A.waitForLoadState('load');
     await A.goto(B + '/settings/update');
     check('기록에 "2.0.0 → 9.9.9"', (await A.locator('.update-history').innerText()).includes('2.0.0 → ' + NEW));

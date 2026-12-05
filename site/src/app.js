@@ -161,6 +161,11 @@ export async function handle(request, env) {
     if (!env.DB) throw new HttpError(500, 'D1 데이터베이스가 연결되지 않았습니다. wrangler.toml 의 DB 바인딩을 확인하세요.');
     if (path.startsWith('/uploads/')) return await serveUpload(c, path);
 
+    // 업데이트 요청(파일 올리기 등)은 CPU 를 아끼려고 사이트 설정 전체를 읽지 않음: 로그인 확인에 필요한 값만
+    if (path.startsWith('/settings/update/')) {
+      c.session = await readSession(request, await getSetting(env, 'secret'));
+      return await updateApi(c, path.slice('/settings/update/'.length));
+    }
     c.site = await loadSite(env);
     // 새 버전에서 DB 구조가 바뀌었으면 이미 설치한 DB 에도 적용 (설치 전이면 /install 에서 함)
     if (c.site.adminHash !== null && c.site.schemaVersion < SCHEMA_VERSION) await migrate(env, c.site.schemaVersion);
@@ -169,18 +174,16 @@ export async function handle(request, env) {
     c.csrf = await csrfToken(c.session);
     // 왼쪽 메뉴의 카테고리별 글 수. 화면을 그리지 않는 주소(JSON·업로드·바로 다른 주소로 넘기는 것)는 건너뜀.
     // 못 읽어도(설치 전 등) 화면은 떠야 하므로 오류는 무시 → 숫자만 빠짐
-    if (!/^\/(notifications\/seen|upload|logout|comment|delete|settings\/logout-all|settings\/password|settings\/update\/\w+)$/.test(path)) {
+    if (!/^\/(notifications\/seen|upload|logout|comment|delete|settings\/logout-all|settings\/password)$/.test(path)) {
       c.side = await sideCounts(c).catch(() => null);
     }
     const m = request.method;
 
     // 관리자가 화면을 열 때: 확인하지 않은 방문자 댓글이 있으면 오른쪽 위 알림
-    if (c.session.admin && m === 'GET' && !/^\/(logout|install|upload|settings\/update\/)/.test(path)) {
+    if (c.session.admin && m === 'GET' && !/^\/(logout|install|upload)/.test(path)) {
       const n = await unseenComments(env);
       if (n) c.notify = notifyHtml(c, n);
     }
-
-    if (path.startsWith('/settings/update/')) return await updateApi(c, path.slice('/settings/update/'.length));
 
     switch (path) {
       case '/notifications/seen': return await markCommentsSeen(c);

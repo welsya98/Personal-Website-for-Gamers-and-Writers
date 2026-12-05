@@ -65,7 +65,7 @@
         info.innerHTML = '<p>최신 버전을 쓰고 있습니다. (최신: ' + esc(r.latest) + ')</p>';
         return;
       }
-      info.innerHTML = '<p class="notice">새 버전 <b>' + esc(r.latest) + '</b>이 나왔습니다.</p>' + notesHtml(r.notes);
+      info.innerHTML = '<p class="notice">새 버전이 나왔습니다: <b>' + esc(r.latest) + '</b></p>' + notesHtml(r.notes);
       runBtn.dataset.version = r.latest;
       if (r.missing && r.missing.length) {
         info.insertAdjacentHTML('beforeend', '<p class="hint">설치하려면 아래 "업데이트 설정"을 먼저 마쳐 주세요.</p>');
