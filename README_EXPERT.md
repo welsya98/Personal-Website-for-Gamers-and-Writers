@@ -80,7 +80,7 @@
 | 준비물 | 설명 |
 |---|---|
 | **Cloudflare 계정** (무료) | [dash.cloudflare.com](https://dash.cloudflare.com/sign-up)에 가입합니다. |
-| **결제 카드** | 처음 사진 저장소(R2)를 생성할 때 Cloudflare가 카드 등록을 요구합니다. **무료 한도 안에서는 돈이 나가지 않습니다**. ([12. 무료 한도](#12-무료-한도) 참고) |
+| **결제 카드** | 처음 사진 저장소(R2)를 생성할 때 Cloudflare가 카드 등록을 요구합니다. **무료 한도 안에서는 돈이 나가지 않습니다**. ([11. 무료 한도](#11-무료-한도) 참고) |
 | **Node.js** (LTS 버전) | 명령어 도구(`npm`, `npx`)를 쓰기 위해 필요합니다. [nodejs.org](https://nodejs.org/)에서 **LTS**라고 적힌 버전을 받아 설치하세요. 설치 옵션은 모두 기본값(다음 → 다음 클릭)으로 두면 됩니다. |
 | **이 프로젝트 파일** | `Code` → `Download ZIP` 후 압축 해제한 폴더 내부의 `site` 폴더 |
 <br>
@@ -131,7 +131,7 @@ npm install
 ```
 Cloudflare 명령어 도구(wrangler)가 설치됩니다. 1~2분 정도 소요될 수 있습니다.
 
-> Windows에서 `npm.ps1 파일을 로드할 수 없습니다`라는 빨간 글씨가 나오면 [10. 문제 해결 · 자주 묻는 질문](#10-문제-해결--자주-묻는-질문)의 첫 항목을 보세요.
+> Windows에서 `npm.ps1 파일을 로드할 수 없습니다`라는 빨간 글씨가 나오면 [9. 문제 해결 · 자주 묻는 질문](#9-문제-해결--자주-묻는-질문)의 첫 항목을 보세요.
 
 <br>
 
@@ -194,7 +194,7 @@ npx wrangler deploy
 
 <br>
 
-### 3-10. 향후 업데이트 지원을 위하여 Cloudflare 설정 (선택 사항/강력 권장)
+### 3-10. 향후 업데이트 지원을 위하여 Cloudflare 설정
 1. [Cloudflare 대시보드](https://dash.cloudflare.com/)의 왼쪽 메뉴에서 **컴퓨트** → **Workers 및 Pages**로 들어갑니다.
 2. 화면 우측(모바일에서는 하단) **계정 세부 정보**의 Account ID를 복사합니다. (영문·숫자 32자리입니다)
 3. `site` 폴더의 `wrangler.toml` 파일을 메모장으로 열어, 맨 아래 `CF_ACCOUNT_ID = ""`에 복사한 ID를 붙여넣고 저장합니다. 예시는 아래와 같습니다.
@@ -348,9 +348,14 @@ npx wrangler deploy
    # CANONICAL_HOST = "myblog.com"   # 내 도메인 (workers.dev 주소로 온 방문자를 이 주소로 보냄)
    # CF_WORKER_NAME = "site"         # 내 도메인을 쓸 때: 맨 위 name 과 같은 값 (원버튼 업데이트용)
    ```
+   결과물의 예시는 아래와 같습니다.
+   ```toml
+   CANONICAL_HOST = "연결할 도메인"   # 내 도메인 (workers.dev 주소로 온 방문자를 이 주소로 보냄)
+   CF_WORKER_NAME = "맨 위 name 과 같은 값"   # 내 도메인을 쓸 때: 맨 위 name과 같은 값 (원버튼 업데이트용)
+   ```
    - ⚠️ `CANONICAL_HOST`는 workers.dev 주소로 들어온 방문자를 연결한 도메인으로 자동 이동 시켜 줍니다. 실제로 연결한 도메인만을 적으세요. 잘못 적으면 사이트가 엉뚱한 주소로 넘어갑니다.
    - `CF_WORKER_NAME`에는 `wrangler.toml` 맨 위의 name과 같은 값을 입력해 주세요. 연결한 도메인에서 원버튼 업데이트 기능이 작동하기 위해 꼭 필요합니다.
-3. 터미널에서 `npx wrangler deploy` 명령어를 실행합니다.
+4. 터미널에서 `npx wrangler deploy` 명령어를 실행합니다.
 <br>
 
 </details>
@@ -470,7 +475,7 @@ npx wrangler d1 execute site --remote --command "DELETE FROM settings WHERE k='a
 <br>
 
 ### 업데이트 설정에 ✕ 표시가 있어요
-- **Cloudflare API 토큰**: 원버튼 업데이트 설정하기의 토큰 넣기 단계를 다시 해 보세요.
+- **Cloudflare API 토큰**: [3-12. 사이트에 토큰 넣기] 단계를 다시 시도해 보세요.
 - **Cloudflare 계정 ID**: `wrangler.toml`의 `CF_ACCOUNT_ID`를 확인하고 `npx wrangler deploy`를 실행하세요.
 - **이 사이트의 Worker 이름**: 내 도메인 주소로 관리자 페이지에 들어갔을 때 나옵니다. `wrangler.toml`의 `# CF_WORKER_NAME = "site"` 줄 맨 앞의 `#`을 지우고(`site` 자리에는 `wrangler.toml` 맨 위 `name` 값) `npx wrangler deploy`를 실행하세요.
 <br>
@@ -492,7 +497,7 @@ npx wrangler d1 execute site --remote --command "DELETE FROM settings WHERE k='a
 
 ### 사이트를 완전히 지우고 싶어요
 Cloudflare 대시보드에서 **Workers 및 Pages**의 `site`, **스토리지 및 데이터베이스** 메뉴의 하위 항목인 **D1 SQLite**의 `site`, **R2 객체 스토리지**의 `site-images`를 차례로 삭제하면 됩니다. (이 작업은 되돌릴 수 없습니다)<br>
-업데이트용 API 토큰을 만들었다면 **내 프로필** → **API 토큰**에서 해당 토큰도 삭제하세요.
+업데이트용 API 토큰을 만들었다면 **프로필 아이콘 클릭** → **설정** → **계정 API 토큰**에서 해당 토큰도 삭제하세요.
 
 <br>
 
@@ -517,7 +522,7 @@ Cloudflare 대시보드에서 **Workers 및 Pages**의 `site`, **스토리지 �
 - 글쓰기 편집기(TinyMCE)는 외부 CDN 대신 사이트 내의 사본을 불러옵니다. 외부 서버가 해킹되어도 관리자 화면에서 타인의 코드가 실행되지 않습니다. 사이트 화면에서 외부로부터 불러오는 글꼴 중 Pretendard에는 파일 지문 검사(SRI)를 걸어, 파일이 바뀌면 브라우저가 쓰지 않습니다. (Noto Serif KR은 그 글꼴을 사용한 페이지에서만 Google Fonts에서 불러오므로, 그 밖의 페이지에서는 방문자 접속 정보가 구글로 가지 않습니다)
 - 방문자 IP는 저장하지 않고 해시값만 남깁니다.
 - **원버튼 업데이트**
-  - 새 버전 정보(`update.json`)는 배포자의 PC에서만 만들 수 있는 서명(Ed25519)이 맞을 때만 받아들입니다. 서명 확인 열쇠는 사이트 코드 안에 들어 있어, GitHub 계정이 털려도 가짜 버전은 설치되지 않습니다.
+  - 새 버전 정보(`update.json`)는 제작자의 PC에서만 만들 수 있는 서명(Ed25519)이 맞을 때만 받아들입니다. 서명 확인 열쇠는 사이트 코드 안에 들어 있어, GitHub 계정이 털려도 가짜 버전은 설치되지 않습니다.
   - 받아 온 파일은 하나하나 지문(SHA-256)이 서명된 목록과 같을 때만 올립니다. 경로에 `..` 같은 장난이 있는 목록은 거부합니다.
   - 업데이트용 API 토큰은 Cloudflare의 비밀값으로 저장되어 화면·코드·저장소 어디에도 나타나지 않습니다. 권한은 **Workers 스크립트 편집 하나만** 주세요. 토큰이 새어 나갔다고 의심되면 Cloudflare에서 바로 삭제하고 새로 만들어 다시 넣으세요.
   - 업데이트는 관리자만, 보안 토큰(CSRF)과 함께 요청할 수 있습니다.
