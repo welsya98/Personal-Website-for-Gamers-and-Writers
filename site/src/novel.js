@@ -81,7 +81,7 @@ ${loose.length ? `<section class="nv-loose"><h2>작품명이 없는 글</h2><ul>
 export async function seriesPage(c, cat, series, page) {
   const vis = c.session.admin ? '' : 'AND is_private = 0';
   const { results: eps } = await c.env.DB.prepare(
-    `SELECT id, title, episode, char_count, created_at, is_private FROM posts
+    `SELECT id, title, episode, char_count, created_at, is_private, views FROM posts
      WHERE category = ? AND series = ? ${vis} ORDER BY episode ASC, created_at ASC, id ASC`).bind(cat, series).all();
   if (!eps.length) {
     return page(c, { title: series, activeCat: cat }, `<p class="empty">작품을 찾을 수 없습니다. <a href="/?cat=${h(encodeURIComponent(cat))}">작품 목록</a></p>`, 404);
@@ -91,9 +91,11 @@ export async function seriesPage(c, cat, series, page) {
   const total = eps.reduce((a, e) => a + (e.char_count || 0), 0);
   const first = eps[0];
 
+  // 목차 오른쪽 정보: 읽던 곳 | 날짜 | 글자 수 | 조회수 를 칸마다 너비를 고정해, 글자 길이가 달라도 화마다 가로 위치가 같게.
+  // 읽던 곳 칸은 비워 두고 novel.js(브라우저)가 그 화에만 채움
   const toc = eps.map((e) => `<li><a href="/post?id=${e.id}" data-ep="${e.id}">
       <span class="nv-ep-title">${e.is_private ? '🔒 ' : ''}${h(e.title)}</span>
-      <span class="nv-ep-meta">${h(fmtDate(e.created_at, false))} · ${num(e.char_count)}자</span>
+      <span class="nv-ep-meta"><span class="nv-m-last"></span><span class="nv-m-date">${h(fmtDate(e.created_at, false))}</span><span>${num(e.char_count)}자</span><span>Hit ${num(e.views)}</span></span>
     </a></li>`).join('');
 
   const adminTools = c.session.admin ? `<p class="nv-admin">

@@ -172,7 +172,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
-.item-link .meta { font-size: 13px; color: var(--sub); }
+.item-link .meta { display: flex; align-items: center; font-size: 13px; color: var(--sub); font-variant-numeric: tabular-nums; }
+.item-link .meta .m-date { width: 6.7em; } /* 날짜 칸 너비 고정 → 날짜 길이가 달라도 조회수 위치가 글마다 같음 */
 .item-link .thumb {
   flex: none;
   width: 150px;
@@ -212,6 +213,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
   overflow-wrap: anywhere;
 }
 .post-meta { display: flex; align-items: center; gap: 14px; font-size: 14px; color: var(--sub); flex-wrap: wrap; }
+/* 날짜 | (글자 수) | 조회수 — 칸 사이 회색 세로선 (글 보기 제목 아래, 글 목록) */
+.date-hit { display: inline-flex; align-items: center; font-variant-numeric: tabular-nums; }
+.date-hit > * + *, .item-link .meta > * + * { border-left: 1px solid var(--line); padding-left: .5em; line-height: 1.1; }
+.date-hit > * + * { margin-left: .5em; } /* 글 목록은 날짜 칸 너비가 고정이라 왼쪽 여백 없이 */
 .admin-links { display: inline-flex; gap: 10px; align-items: center; }
 .admin-links form { display: inline; margin: 0; }
 .admin-links a, .link-btn { color: var(--sub); text-decoration: none; background: none; border: 0; padding: 0; cursor: pointer; font-size: 14px; }
@@ -659,11 +664,15 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .nv-toc a:hover { background: var(--soft); }
 .nv-ep-title { color: var(--text-strong); font-size: 15.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nv-ep-meta { font-size: 12px; color: var(--sub); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 읽던 곳 | 날짜 | 글자 수 | 조회수 — 칸 너비를 고정해 화마다 가로 위치가 같게, 칸 사이는 회색 세로선 */
+.nv-toc .nv-ep-meta { display: grid; grid-template-columns: 4.4em 7.7em 5.8em 6.4em; align-items: center; }
+.nv-ep-meta > span { text-align: center; line-height: 1.1; }
+.nv-ep-meta > span + span { border-left: 1px solid var(--line); }
+.nv-ep-meta > .nv-m-last:empty + span { border-left-color: transparent; } /* 읽던 곳이 없는 줄은 첫 세로선을 숨김 */
 .nv-toc a.last-read { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-/* "읽던 곳"만 강조색, 뒤의 구분점은 날짜와 같은 회색 (표시는 novel.js 가 넣음) */
-.nv-last { color: #e8553e; font-weight: 600; } /* "읽던 곳"만 붉은색 (줄 배경은 포인트 색을 연하게 섞은 색 유지) */
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .nv-last { color: #ff7a63; } }
-:root[data-theme="dark"] .nv-last { color: #ff7a63; }
+.nv-m-last { color: #e8553e; font-weight: 600; } /* "읽던 곳"만 붉은색 (줄 배경은 포인트 색을 연하게 섞은 색 유지, 글씨는 novel.js 가 넣음) */
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .nv-m-last { color: #ff7a63; } }
+:root[data-theme="dark"] .nv-m-last { color: #ff7a63; }
 
 /* 회차 읽기 */
 .nv-read .post-head { margin-bottom: 36px; }
@@ -699,10 +708,16 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
   .nv-hero-cover { width: 140px; }
   .nv-hero h1 { font-size: 24px; }
   .nv-toc a { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  /* 휴대폰 목차: 날짜 | 글자 수 | 조회수 | 읽던 곳 (읽던 곳 칸만 맨 뒤로 옮김) */
+  .nv-toc .nv-ep-meta { grid-template-columns: 7.7em 5.8em 6.4em 4.4em; }
+  .nv-ep-meta > .nv-m-last { order: 1; border-left: 1px solid var(--line); }
+  .nv-ep-meta > .nv-m-last:empty, .nv-ep-meta > .nv-m-date { border-left-color: transparent; }
   .nv-entry { --nv-size: 17px; }
   .nv-nav { grid-template-columns: 1fr 1fr; }
   .nv-nav .nv-toc-btn { grid-column: 1 / -1; grid-row: 2; }
-  .nv-font { margin-left: 0; }
+  /* 휴대폰: 글자 크기 버튼은 날짜·글자 수·조회수(관리자는 수정·삭제까지) 아래 줄로 내려 오른쪽 끝에 */
+  .nv-read .post-meta::after { content: ''; flex-basis: 100%; order: 1; }
+  .nv-font { order: 2; }
 }
 
 /* 폼이 화면 밖으로 삐져나가지 않게: 입력칸 기본 너비(글자 수 기준)가 크게 잡혀도 칸 안에 맞춤

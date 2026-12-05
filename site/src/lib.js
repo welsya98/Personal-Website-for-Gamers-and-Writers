@@ -225,7 +225,7 @@ export function nowKst() {
 export function fmtDate(dt, withTime = true) {
   const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(String(dt));
   if (!m) return String(dt);
-  const d = `${m[1]}. ${+m[2]}. ${+m[3]}.`;
+  const d = `${m[1]}. ${m[2]}. ${m[3]}.`; // 월·일은 두 자리 (2026. 12. 02.)
   return withTime ? `${d} ${m[4]}:${m[5]}` : d;
 }
 

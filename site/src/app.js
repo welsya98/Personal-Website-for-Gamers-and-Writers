@@ -321,8 +321,8 @@ async function listPage(c) {
   const per = POSTS_PER_PAGE;
   const pages = Math.max(1, Math.ceil(total / per));
   pageNo = Math.min(pageNo, pages);
-  // 글마다 댓글 수(삭제된 댓글 제외)도 함께
-  const { results: posts } = await c.env.DB.prepare(`SELECT id, category, title, excerpt, thumb, game_title, platform, is_private, created_at,
+  // 글마다 조회수·댓글 수(삭제된 댓글 제외)도 함께
+  const { results: posts } = await c.env.DB.prepare(`SELECT id, category, title, excerpt, thumb, game_title, platform, is_private, created_at, views,
        (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = posts.id AND cm.is_deleted = 0) AS cmt_count
      FROM posts ${w} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`).bind(...params, per, (pageNo - 1) * per).all();
 
@@ -352,7 +352,7 @@ async function listPage(c) {
         <span class="cat">${h(categoryName(c.site, r.category))}</span>
         <h2 class="title">${r.is_private ? '<span class="lock" title="비공개">🔒</span>' : ''}${h(r.title)}${r.cmt_count ? `<span class="cmt-n" aria-label="댓글 ${r.cmt_count}개">${r.cmt_count}</span>` : ''}</h2>
         ${r.excerpt !== '' ? `<p class="ex">${h(r.excerpt)}</p>` : ''}
-        <span class="meta">${h(fmtDate(r.created_at, false))}</span>
+        <span class="meta"><span class="m-date">${h(fmtDate(r.created_at, false))}</span><span>Hit ${(parseInt(r.views, 10) || 0).toLocaleString('ko-KR')}</span></span>
       </div>
       ${r.thumb ? `<img class="thumb" src="${h(r.thumb)}" alt="" loading="lazy" decoding="async">` : ''}
     </a>
@@ -444,7 +444,7 @@ async function postPage(c) {
     ${np.head}
     <h1 class="post-title">${post.is_private ? '<span class="lock" title="비공개">🔒</span>' : ''}${h(post.title)}</h1>
     <div class="post-meta">
-      <span class="date-hit"><time datetime="${h(isoKst(post.created_at))}">${h(fmtDate(post.created_at))}</time>, Hit ${views.toLocaleString('ko-KR')} · ${np.chars.toLocaleString('ko-KR')}자</span>${adminLinks}
+      <span class="date-hit"><time datetime="${h(isoKst(post.created_at))}">${h(fmtDate(post.created_at))}</time><span>${np.chars.toLocaleString('ko-KR')}자</span><span>Hit ${views.toLocaleString('ko-KR')}</span></span>${adminLinks}
       ${np.fontTools}
     </div>
   </header>
@@ -477,7 +477,7 @@ ${await renderComments(c, post, `/post?id=${post.id}`)}`;
     <a class="cat" href="${h(catUrl)}">${h(catName)}</a>
     <h1 class="post-title">${post.is_private ? '<span class="lock" title="비공개">🔒</span>' : ''}${h(post.title)}</h1>
     <div class="post-meta">
-      <span class="date-hit"><time datetime="${h(isoKst(post.created_at))}">${h(fmtDate(post.created_at))}</time>, Hit ${views.toLocaleString('ko-KR')}</span>${adminLinks}
+      <span class="date-hit"><time datetime="${h(isoKst(post.created_at))}">${h(fmtDate(post.created_at))}</time><span>Hit ${views.toLocaleString('ko-KR')}</span></span>${adminLinks}
     </div>
   </header>
   ${card}

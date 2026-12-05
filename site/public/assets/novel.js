@@ -36,6 +36,7 @@
   if (series) {
     var saved = null;
     try { saved = JSON.parse(get('nv:' + series.dataset.seriesKey) || 'null'); } catch (e) {}
+    if (!saved || !/^\d+$/.test(String(saved.id))) saved = null; // 저장값이 망가졌으면(숫자가 아니면) 무시
     var btn = series.querySelector('[data-continue]');
     var item = saved && series.querySelector('.nv-toc a[data-ep="' + saved.id + '"]');
     if (btn && item) {
@@ -44,14 +45,8 @@
       if (saved.title) btn.title = saved.title; // 마우스를 올리면 어느 화인지 제목으로 보여줌
       btn.hidden = false;
       item.classList.add('last-read');
-      var meta = item.querySelector('.nv-ep-meta');
-      if (meta) {
-        var mark = document.createElement('span');
-        mark.className = 'nv-last';
-        mark.textContent = '읽던 곳';
-        meta.insertBefore(document.createTextNode(' · '), meta.firstChild);
-        meta.insertBefore(mark, meta.firstChild);
-      }
+      var slot = item.querySelector('.nv-m-last'); // 목차 줄마다 비워 둔 '읽던 곳' 칸
+      if (slot) slot.textContent = '읽던 곳';
     }
   }
 
