@@ -1,6 +1,8 @@
 // 글러+겜덕후를 위한 무료 개인 홈페이지 — Cloudflare Workers 버전 (D1 = 글·설정, R2 = 이미지, 진입점은 src/worker.js)
 import { THUMB_WIDTH, ASSET_VER, siteConfig } from './config.js';
 import { migrate, SCHEMA_VERSION } from './migrate.js';
+import { updateApi, updatePage } from './updater.js';
+import { VERSION } from './version.js';
 import {
   h, loadSite, findCat, categoryName, stars, mbSubstr, excerpt, plainText, firstImageSrc, renderContent,
   nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex,
@@ -167,16 +169,18 @@ export async function handle(request, env) {
     c.csrf = await csrfToken(c.session);
     // 왼쪽 메뉴의 카테고리별 글 수. 화면을 그리지 않는 주소(JSON·업로드·바로 다른 주소로 넘기는 것)는 건너뜀.
     // 못 읽어도(설치 전 등) 화면은 떠야 하므로 오류는 무시 → 숫자만 빠짐
-    if (!/^\/(notifications\/seen|upload|logout|comment|delete|settings\/logout-all|settings\/password)$/.test(path)) {
+    if (!/^\/(notifications\/seen|upload|logout|comment|delete|settings\/logout-all|settings\/password|settings\/update\/\w+)$/.test(path)) {
       c.side = await sideCounts(c).catch(() => null);
     }
     const m = request.method;
 
     // 관리자가 화면을 열 때: 확인하지 않은 방문자 댓글이 있으면 오른쪽 위 알림
-    if (c.session.admin && m === 'GET' && !/^\/(logout|install|upload)/.test(path)) {
+    if (c.session.admin && m === 'GET' && !/^\/(logout|install|upload|settings\/update\/)/.test(path)) {
       const n = await unseenComments(env);
       if (n) c.notify = notifyHtml(c, n);
     }
+
+    if (path.startsWith('/settings/update/')) return await updateApi(c, path.slice('/settings/update/'.length));
 
     switch (path) {
       case '/notifications/seen': return await markCommentsSeen(c);
@@ -195,6 +199,7 @@ export async function handle(request, env) {
       case '/settings/logout-all': return await logoutAllDevices(c);
       case '/settings/password': return await changePassword(c);
       case '/settings/images': return await cleanImages(c);
+      case '/settings/update': requireAdmin(c); return await updatePage(c, page);
       case '/series/edit': return await seriesEdit(c, page, redirect, HttpError);
       case '/login':      return await login(c);
       case '/logout':     return await logout(c);
@@ -838,7 +843,7 @@ const SETTINGS_TABS = [['design', '디자인'], ['profile', '프로필'], ['cate
 // 설정 → 디자인 탭의 소분류
 const DESIGN_SUBS = [['sitename', '사이트 이름'], ['corner', '모서리 장식'], ['favicon', '파비콘'], ['accent', '포인트 색상']];
 // 설정 → 관리 탭의 소분류
-const MANAGE_SUBS = [['images', '사진 정리'], ['security', '보안']];
+const MANAGE_SUBS = [['images', '사진 정리'], ['security', '보안'], ['update', '업데이트']];
 
 async function settingsForm(c, form = null, errors = [], saved = false) {
   requireAdmin(c);
@@ -1012,6 +1017,14 @@ async function settingsForm(c, form = null, errors = [], saved = false) {
     <h2 class="nojs-only">사진 정리</h2>
     <p class="hint">글을 지우거나 본문에서 뺀 사진도 저장소(R2)에는 남아 있습니다. 어느 글·프로필 페이지에서도 쓰지 않는 사진을 찾아 지울 수 있습니다.</p>
     <p><a class="btn" href="/settings/images">안 쓰는 사진 찾기</a></p>
+  </section>
+  </div>
+
+  <div class="sub-panel" id="subpanel-update" role="tabpanel" aria-labelledby="sub-update" data-subpanel="update">
+  <section class="set-group" id="update">
+    <h2 class="nojs-only">업데이트</h2>
+    <p class="hint">지금 버전: <b>${h(VERSION)}</b>. 새 버전이 나왔는지 확인하고, 버튼 하나로 설치할 수 있습니다. 글·사진·설정은 그대로 남습니다.</p>
+    <p><a class="btn" href="/settings/update">업데이트 확인</a></p>
   </section>
   </div>
 

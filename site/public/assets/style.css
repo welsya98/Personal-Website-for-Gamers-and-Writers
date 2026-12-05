@@ -885,3 +885,10 @@ article.post > .entry:not(.nv-entry), article.post > .game-card { max-width: 760
 .home-tools { display: flex; justify-content: flex-end; margin: 0 0 12px; }
 .page-home .empty { text-align: center; }
 .home-edit-title { font-size: 20px; margin: 0 0 6px; }
+
+/* 업데이트 화면 */
+.update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.update-progress { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.update-progress > span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+.update-notes pre { white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 14px; background: var(--soft); padding: 12px 14px; border-radius: 6px; margin: 8px 0; }
+.update-history { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.8; }

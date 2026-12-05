@@ -124,3 +124,15 @@ test('업데이트 파일 목록: 만들기 → 형식 확인 → 지문 일치'
   assert.notEqual(checkManifest({ ...m, version: '2.0' }), '');
   assert.notEqual(checkManifest({ ...m, worker: { ...m.worker, sha256: 'xyz' } }), '');
 });
+
+test('업데이트 설정: workers.dev 주소에서 Worker 이름 알아내기, 빠진 설정 알려 주기', async () => {
+  const { updateSetup } = await import('../site/src/updater.js');
+  const u = (host) => new URL(`https://${host}/settings/update`);
+  const full = { CF_API_TOKEN: 't', CF_ACCOUNT_ID: '0123456789abcdef0123456789abcdef', RELEASE_PUBLIC_KEY: 'k' };
+  assert.equal(updateSetup(full, u('my-blog.someone.workers.dev')).script, 'my-blog');
+  assert.deepEqual(updateSetup(full, u('my-blog.someone.workers.dev')).missing, []);
+  assert.deepEqual(updateSetup(full, u('myblog.com')).missing, ['script']); // 내 도메인이면 이름을 따로 적어야 함
+  assert.equal(updateSetup({ ...full, CF_WORKER_NAME: 'site' }, u('myblog.com')).script, 'site');
+  assert.deepEqual(updateSetup({ RELEASE_PUBLIC_KEY: 'k', CF_ACCOUNT_ID: 'abc' }, u('a.b.workers.dev')).missing, ['token', 'accountId']);
+  assert.ok(updateSetup({}, u('a.b.workers.dev')).cfApi.startsWith('https://api.cloudflare.com/'));
+});

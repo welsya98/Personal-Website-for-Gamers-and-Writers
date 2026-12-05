@@ -28,7 +28,7 @@ export const titleFontOf = (v) => (TITLE_FONTS.some(([k]) => k === v) ? v : 'pre
 export async function loadSite(env) {
   let s = {};
   try {
-    const { results } = await env.DB.prepare("SELECT k, v FROM settings WHERE k <> 'home_html'").all();
+    const { results } = await env.DB.prepare("SELECT k, v FROM settings WHERE k NOT IN ('home_html', 'update_job', 'update_history')").all(); // 업데이트 작업 기록은 매 요청마다 읽을 필요 없음
     s = Object.fromEntries(results.map((r) => [r.k, r.v]));
   } catch (e) {
     if (!/no such table/i.test(String(e && e.message))) throw e; // 설치 전

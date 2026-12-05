@@ -41,3 +41,7 @@ jobs:
       - name: 전체 흐름 시험
         working-directory: tests
         run: npm run e2e
+
+      - name: 원버튼 업데이트 시험 (가짜 GitHub·Cloudflare)
+        working-directory: tests
+        run: npm run update-e2e

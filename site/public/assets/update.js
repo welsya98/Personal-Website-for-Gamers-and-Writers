@@ -1,0 +1,157 @@
+/* 업데이트 화면: 새 버전 확인 → 파일 올리기(묶음마다 요청 하나) → 배포 → 새 버전이 도는지 확인 */
+(function () {
+  'use strict';
+  var root = document.getElementById('update-page');
+  if (!root) return;
+  var csrf = root.dataset.csrf;
+  var info = root.querySelector('[data-update-info]');
+  var runBtn = root.querySelector('[data-update-run]');
+  var status = root.querySelector('[data-update-status]');
+  var bar = root.querySelector('[data-update-progress]');
+  var rollBtn = root.querySelector('[data-update-rollback]');
+  var busy = false;
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[ch];
+    });
+  }
+  function say(text) { status.textContent = text; }
+  function progress(done, total) {
+    bar.hidden = false;
+    bar.firstElementChild.style.width = (total ? Math.round(done / total * 100) : 100) + '%';
+  }
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  // 서버에 요청. 잠깐의 실패(연결 끊김·혼잡)는 몇 번 다시 시도
+  function call(action, body, tries) {
+    tries = tries || 3;
+    return fetch('/settings/update/' + action, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify(body || {}),
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (j) {
+        if (res.ok) return j;
+        var err = new Error(j.error || ('서버 응답 ' + res.status));
+        err.retry = res.status >= 500 || res.status === 429;
+        throw err;
+      });
+    }, function () {
+      var err = new Error('사이트에 연결하지 못했습니다.');
+      err.retry = true;
+      throw err;
+    }).catch(function (err) {
+      if (err.retry && tries > 1) return wait(2000 * (4 - tries)).then(function () { return call(action, body, tries - 1); });
+      throw err;
+    });
+  }
+
+  function notesHtml(n) {
+    if (!n || !n.body) return '';
+    return '<details class="update-notes"><summary>바뀐 점 보기</summary><pre>' + esc(n.body) + '</pre>' +
+      (/^https:\/\/github\.com\//.test(n.url) ? '<p><a href="' + esc(n.url) + '" target="_blank" rel="noopener">GitHub 에서 보기</a></p>' : '') +
+      '</details>';
+  }
+
+  function check() {
+    call('check').then(function (r) {
+      if (r.missing && r.missing.indexOf('publicKey') >= 0) {
+        info.innerHTML = '<p class="hint">이 버전에는 배포자 서명 확인 열쇠가 없어 새 버전을 확인할 수 없습니다.</p>';
+        return;
+      }
+      if (!r.latest) { info.innerHTML = '<p class="hint">아직 공개된 새 버전이 없습니다.</p>'; return; }
+      if (!r.newer) {
+        info.innerHTML = '<p>최신 버전을 쓰고 있습니다. (최신: ' + esc(r.latest) + ')</p>';
+        return;
+      }
+      info.innerHTML = '<p class="notice">새 버전 <b>' + esc(r.latest) + '</b>이 나왔습니다.</p>' + notesHtml(r.notes);
+      runBtn.dataset.version = r.latest;
+      if (r.missing && r.missing.length) {
+        info.insertAdjacentHTML('beforeend', '<p class="hint">설치하려면 아래 "업데이트 설정"을 먼저 마쳐 주세요.</p>');
+        return;
+      }
+      runBtn.hidden = false;
+    }).catch(function (e) {
+      info.innerHTML = '<p class="error">' + esc(e.message) + '</p>';
+    });
+  }
+
+  // 배포한 뒤 새 코드가 실제로 돌기 시작했는지 확인 (보통 몇 초, 길면 1분 정도)
+  function waitVersion(v, left) {
+    return fetch('/settings/update/version', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { return j.version === v; }, function () { return false; })
+      .then(function (ok) {
+        if (ok) return true;
+        if (left <= 0) return false;
+        return wait(3000).then(function () { return waitVersion(v, left - 1); });
+      });
+  }
+
+  function run() {
+    var v = runBtn.dataset.version;
+    if (busy || !confirm('버전 ' + v + '(으)로 업데이트할까요?\n\n몇 분 걸릴 수 있습니다. 끝날 때까지 이 창을 닫지 마세요.')) return;
+    busy = true;
+    runBtn.disabled = true;
+    if (rollBtn) rollBtn.disabled = true;
+    window.addEventListener('beforeunload', guard);
+    say('준비하는 중…');
+    progress(0, 1);
+    call('start').then(function (r) {
+      var total = r.chunks;
+      var i = 0;
+      function next() {
+        if (i >= total) return Promise.resolve();
+        say('파일 올리는 중… (' + (i + 1) + ' / ' + total + ')');
+        return call('upload', { index: i }, 5).then(function () { i += 1; progress(i, total + 1); return next(); });
+      }
+      return next();
+    }).then(function () {
+      say('배포하는 중…');
+      return call('deploy', {}, 1);
+    }).then(function (r) {
+      progress(1, 1);
+      say('새 버전이 적용되기를 기다리는 중…');
+      return waitVersion(r.deployed, 40).then(function (ok) {
+        window.removeEventListener('beforeunload', guard);
+        if (ok) {
+          say('업데이트를 마쳤습니다. 잠시 뒤 새로고침합니다.');
+          setTimeout(function () { location.reload(); }, 1500);
+        } else {
+          busy = false;
+          say('배포는 끝났지만 새 버전이 아직 보이지 않습니다. 1~2분 뒤 이 페이지를 새로고침해 보세요.');
+        }
+      });
+    }).catch(function (e) {
+      window.removeEventListener('beforeunload', guard);
+      busy = false;
+      runBtn.disabled = false;
+      if (rollBtn) rollBtn.disabled = false;
+      bar.hidden = true;
+      say('');
+      alert('업데이트하지 못했습니다.\n\n' + e.message);
+    });
+  }
+  function guard(e) { e.preventDefault(); e.returnValue = ''; }
+
+  runBtn.addEventListener('click', run);
+  if (rollBtn) {
+    rollBtn.addEventListener('click', function () {
+      if (busy || !confirm('직전 배포로 되돌릴까요?\n\n글·사진·설정은 그대로입니다.')) return;
+      busy = true;
+      rollBtn.disabled = true;
+      say('되돌리는 중…');
+      call('rollback', {}, 1).then(function () {
+        say('되돌렸습니다. 잠시 뒤 새로고침합니다.');
+        setTimeout(function () { location.reload(); }, 5000);
+      }).catch(function (e) {
+        busy = false;
+        rollBtn.disabled = false;
+        say('');
+        alert('되돌리지 못했습니다.\n\n' + e.message);
+      });
+    });
+  }
+  check();
+})();

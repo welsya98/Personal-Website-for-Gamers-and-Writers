@@ -3,9 +3,10 @@
   "private": true,
   "description": "사이트 자동 시험 (단위 시험 + 브라우저로 전체 흐름 시험). 사이트를 쓰는 데는 필요 없습니다.",
   "scripts": {
-    "test": "node --test && node e2e.cjs",
+    "test": "node --test && node e2e.cjs && node update-e2e.cjs",
     "unit": "node --test",
-    "e2e": "node e2e.cjs"
+    "e2e": "node e2e.cjs",
+    "update-e2e": "node update-e2e.cjs"
   },
   "devDependencies": {
     "playwright": "1.63.0"
