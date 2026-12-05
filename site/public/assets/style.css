@@ -173,7 +173,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
   overflow-wrap: anywhere;
 }
 .item-link .meta { display: flex; align-items: center; font-size: 13px; color: var(--sub); font-variant-numeric: tabular-nums; }
-.item-link .meta .m-date { width: 6.7em; } /* 날짜 칸 너비 고정 → 날짜 길이가 달라도 조회수 위치가 글마다 같음 */
 .item-link .thumb {
   flex: none;
   width: 150px;
@@ -215,8 +214,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .post-meta { display: flex; align-items: center; gap: 14px; font-size: 14px; color: var(--sub); flex-wrap: wrap; }
 /* 날짜 | (글자 수) | 조회수 — 칸 사이 회색 세로선 (글 보기 제목 아래, 글 목록) */
 .date-hit { display: inline-flex; align-items: center; font-variant-numeric: tabular-nums; }
-.date-hit > * + *, .item-link .meta > * + * { border-left: 1px solid var(--line); padding-left: .5em; line-height: 1.1; }
-.date-hit > * + * { margin-left: .5em; } /* 글 목록은 날짜 칸 너비가 고정이라 왼쪽 여백 없이 */
+/* 날짜는 늘 같은 길이(2026. 12. 05.)라 칸 너비를 따로 고정하지 않아도 조회수 위치가 글마다 같음 */
+.date-hit > * + *, .item-link .meta > * + * { border-left: 1px solid var(--line); margin-left: .5em; padding-left: .5em; line-height: 1.1; }
 .admin-links { display: inline-flex; gap: 10px; align-items: center; }
 .admin-links form { display: inline; margin: 0; }
 .admin-links a, .link-btn { color: var(--sub); text-decoration: none; background: none; border: 0; padding: 0; cursor: pointer; font-size: 14px; }

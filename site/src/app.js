@@ -352,7 +352,7 @@ async function listPage(c) {
         <span class="cat">${h(categoryName(c.site, r.category))}</span>
         <h2 class="title">${r.is_private ? '<span class="lock" title="비공개">🔒</span>' : ''}${h(r.title)}${r.cmt_count ? `<span class="cmt-n" aria-label="댓글 ${r.cmt_count}개">${r.cmt_count}</span>` : ''}</h2>
         ${r.excerpt !== '' ? `<p class="ex">${h(r.excerpt)}</p>` : ''}
-        <span class="meta"><span class="m-date">${h(fmtDate(r.created_at, false))}</span><span>Hit ${(parseInt(r.views, 10) || 0).toLocaleString('ko-KR')}</span></span>
+        <span class="meta"><span>${h(fmtDate(r.created_at, false))}</span><span>Hit ${(parseInt(r.views, 10) || 0).toLocaleString('ko-KR')}</span></span>
       </div>
       ${r.thumb ? `<img class="thumb" src="${h(r.thumb)}" alt="" loading="lazy" decoding="async">` : ''}
     </a>
