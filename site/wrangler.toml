@@ -29,5 +29,5 @@ bucket_name = "site-images"
 # MAX_UPLOAD_MB = "20"            # 사진 1장 최대 용량(MB), 20 이하
 # SESSION_DAYS = "14"             # 로그인 유지 기간(일)
 
-# 원버튼 업데이트용 Cloudflare 계정 ID (리드미의 "원버튼 업데이트 설정하기" 참고). 따옴표 사이에 붙여넣으세요.
+# 원버튼 업데이트용 Cloudflare 계정 ID (설치 가이드 3-10 참고). 따옴표 사이에 붙여넣으세요.
 CF_ACCOUNT_ID = ""

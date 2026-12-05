@@ -25,6 +25,9 @@ const CHUNK_FILES = 8;
 // 배포할 때 그대로 두는 연결: 일반 변수·비밀값(CF_API_TOKEN 등)·D1(글)·R2(사진)
 const KEEP_BINDINGS = ['plain_text', 'secret_text', 'd1', 'r2_bucket'];
 
+// 업데이트 설정 안내 (초보자용 설치 가이드의 3-10 항목)
+const GUIDE_URL = `https://github.com/${RELEASE_REPO}/blob/main/README_SIMPLE.md#3-10-향후-업데이트-지원을-위하여-cloudflare-설정`;
+
 class UpdateError extends Error {}
 
 /** 이 사이트의 업데이트 설정 (환경 변수에서). 주소들은 자동 시험에서 가짜 서버로 바꿀 때만 씀 */
@@ -305,8 +308,8 @@ export async function updatePage(c, page) {
       ${step(!s.missing.includes('accountId'), 'Cloudflare 계정 ID (변수 <code>CF_ACCOUNT_ID</code>)' + why('accountId'))}
       ${step(!s.missing.includes('script'), `이 사이트의 Worker 이름${s.script ? `: <code>${h(s.script)}</code>` : ' (변수 <code>CF_WORKER_NAME</code>)'}` + why('script'))}
     </ul>
-    ${ready ? '' : `<p class="hint">설정 방법은 <a href="https://github.com/${RELEASE_REPO}#readme" target="_blank" rel="noopener">설치 가이드</a>의
-      <b>원버튼 업데이트 설정하기</b>를 따라 하세요. 계정 ID는 <code>wrangler.toml</code>에, API 토큰은 <code>npx wrangler secret put CF_API_TOKEN</code>으로 넣습니다.
+    ${ready ? '' : `<p class="hint">설정 방법은 <a href="${GUIDE_URL}" target="_blank" rel="noopener">설치 가이드</a>의
+      <b>3-10 ~ 3-13</b>(업데이트 설정)을 따라 하세요. 계정 ID는 <code>wrangler.toml</code>에, API 토큰은 <code>npx wrangler secret put CF_API_TOKEN</code>으로 넣습니다.
       토큰에는 <b>"Workers Scripts: 편집" 권한 하나만</b> 주세요.<br>
       설정을 바꾼 뒤에는 <code>npx wrangler deploy</code>를 실행하고, 끝나면 이 페이지를 새로고침하세요.</p>`}
   </section>
