@@ -1,0 +1,5 @@
+/* 마루 부리 (네이버) — 사이트 기본 글꼴. 원본 OTF를 WOFF2로 변환한 파일입니다. */
+@font-face { font-family: 'MaruBuri'; font-weight: 300; font-style: normal; font-display: swap; src: url('MaruBuri-Light.woff2') format('woff2'); }
+@font-face { font-family: 'MaruBuri'; font-weight: 400; font-style: normal; font-display: swap; src: url('MaruBuri-Regular.woff2') format('woff2'); }
+@font-face { font-family: 'MaruBuri'; font-weight: 600; font-style: normal; font-display: swap; src: url('MaruBuri-SemiBold.woff2') format('woff2'); }
+@font-face { font-family: 'MaruBuri'; font-weight: 700; font-style: normal; font-display: swap; src: url('MaruBuri-Bold.woff2') format('woff2'); }

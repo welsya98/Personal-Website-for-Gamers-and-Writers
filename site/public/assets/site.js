@@ -1,0 +1,195 @@
+/* 공통: 다크 모드, 검색창, 메뉴 서랍(1200px 미만), 이미지 라이트박스 */
+(function () {
+  'use strict';
+  var root = document.documentElement;
+
+  // ---------- 다크 모드 ----------
+  var themeBtn = document.getElementById('theme-toggle');
+  if (themeBtn) themeBtn.addEventListener('click', function () {
+    var cur = root.getAttribute('data-theme') ||
+      (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    var next = cur === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('theme', next); } catch (e) {}
+  });
+
+  // ---------- 검색 ----------
+  var searchBtn = document.getElementById('search-toggle');
+  var searchBar = document.querySelector('.search-bar');
+  if (searchBtn && searchBar) {
+    if (searchBar.querySelector('input').value) searchBar.hidden = false;
+    var syncSearch = function () { searchBtn.setAttribute('aria-expanded', String(!searchBar.hidden)); };
+    syncSearch();
+    searchBtn.addEventListener('click', function () {
+      searchBar.hidden = !searchBar.hidden;
+      syncSearch();
+      if (!searchBar.hidden) searchBar.querySelector('input').focus();
+    });
+  }
+
+  // ---------- 메뉴 서랍 (1200px 미만: ☰ 를 누르면 맨 위 줄 바로 아래에서 왼쪽 서랍이 열림) ----------
+  var sideBtn = document.getElementById('side-toggle');
+  var side = document.querySelector('.side');
+  var dim = document.querySelector('.side-dim');
+  if (sideBtn && side && dim) {
+    // 서랍·어두운 막은 맨 위 줄(.side)의 아래 끝에서 시작 → 스크롤 위치에 따라 그 높이를 잼
+    var measureTop = function () {
+      document.body.style.setProperty('--drawer-top', Math.max(0, side.getBoundingClientRect().bottom) + 'px');
+    };
+    var setOpen = function (open) {
+      if (open) measureTop();
+      document.body.classList.toggle('side-open', open);
+      dim.hidden = !open;
+      sideBtn.setAttribute('aria-expanded', String(open));
+      sideBtn.setAttribute('aria-label', open ? '메뉴 닫기' : '메뉴 열기');
+    };
+    sideBtn.addEventListener('click', function () { setOpen(!document.body.classList.contains('side-open')); });
+    dim.addEventListener('click', function () { setOpen(false); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && document.body.classList.contains('side-open')) setOpen(false); });
+    // 연 채로 스크롤하면 맨 위 줄 위치가 바뀌므로 서랍 시작 높이를 다시 잼
+    window.addEventListener('scroll', function () {
+      if (document.body.classList.contains('side-open')) measureTop();
+    }, { passive: true });
+    // 서랍을 연 채 화면을 넓히면(1200px 이상) 닫힘 상태로 정리
+    window.matchMedia('(min-width: 1200px)').addEventListener('change', function (m) { if (m.matches) setOpen(false); });
+  }
+
+  // ---------- 색 입력칸 (설정·프로필 편집): 색 고르기 ↔ 색상 코드 맞추기, 기본값으로 ----------
+  function normHex(v) {
+    var s = String(v || '').trim().replace(/^#/, '').toLowerCase();
+    if (/^[0-9a-f]{3}$/.test(s)) s = s.replace(/(.)/g, '$1$1');
+    return /^[0-9a-f]{6}$/.test(s) ? '#' + s : '';
+  }
+  function syncPreview() {
+    var prev = document.querySelector('[data-pf-preview]');
+    if (!prev) return;
+    var soft = normHex((document.querySelector('[data-pf-color="soft"]') || {}).value);
+    var ink = normHex((document.querySelector('[data-pf-color="ink"]') || {}).value);
+    if (soft) prev.style.setProperty('--pf-soft', soft);
+    if (ink) prev.style.setProperty('--pf-ink', ink);
+  }
+  document.querySelectorAll('[data-color-field]').forEach(function (box) {
+    var pick = box.querySelector('[data-color-pick]');
+    var code = box.querySelector('[data-color-code]');
+    var set = function (hex) { pick.value = hex; code.value = hex.toUpperCase(); code.classList.remove('bad'); syncPreview(); };
+    pick.addEventListener('input', function () { set(pick.value); });
+    code.addEventListener('input', function () {
+      var hex = normHex(code.value);
+      code.classList.toggle('bad', !hex && code.value.trim() !== '');
+      if (hex) { pick.value = hex; syncPreview(); }
+    });
+    code.addEventListener('blur', function () { var hex = normHex(code.value); if (hex) set(hex); });
+    box.querySelector('[data-color-reset]').addEventListener('click', function () { set(box.dataset.default); });
+  });
+  // 잘못된 색상 코드가 있으면 저장하지 않고 알려 줌
+  document.querySelectorAll('form').forEach(function (f) {
+    if (!f.querySelector('[data-color-field]')) return;
+    f.addEventListener('submit', function (e) {
+      var bad = f.querySelector('[data-color-code].bad');
+      if (bad) { e.preventDefault(); e.stopImmediatePropagation(); bad.dispatchEvent(new Event('invalid')); bad.focus(); alert('색상 코드는 #7044C4 처럼 # 뒤에 6자리(0~9, A~F)로 입력해 주세요.'); }
+    }, true);
+  });
+
+  // ---------- 맨 위로 버튼 (아래로 어느 정도 내려가면 오른쪽 아래에 나타남) ----------
+  var topBtn = document.createElement('button');
+  topBtn.type = 'button';
+  topBtn.className = 'to-top';
+  topBtn.setAttribute('aria-label', '맨 위로');
+  topBtn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>';
+  document.body.appendChild(topBtn);
+  var ticking = false;
+  function syncTop() {
+    ticking = false;
+    topBtn.classList.toggle('show', window.scrollY > Math.max(600, window.innerHeight));
+  }
+  window.addEventListener('scroll', function () { if (!ticking) { ticking = true; requestAnimationFrame(syncTop); } }, { passive: true });
+  topBtn.addEventListener('click', function () {
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+  });
+  syncTop();
+
+  // ---------- 라이트박스 (본문 이미지 클릭 → 크게 보기, ←/→ 또는 스와이프로 넘기기) ----------
+  var entry = document.querySelector('.entry');
+  if (!entry) return;
+
+  var box, boxImg, counter, list = [], idx = 0, zoomed = false;
+
+  function build() {
+    box = document.createElement('div');
+    box.className = 'lightbox';
+    box.innerHTML =
+      '<button type="button" class="lb-close" aria-label="닫기">×</button>' +
+      '<button type="button" class="lb-prev" aria-label="이전 이미지">‹</button>' +
+      '<div class="lb-stage"><img alt=""></div>' +
+      '<button type="button" class="lb-next" aria-label="다음 이미지">›</button>' +
+      '<span class="lb-count"></span>';
+    document.body.appendChild(box);
+    boxImg = box.querySelector('img');
+    counter = box.querySelector('.lb-count');
+
+    box.addEventListener('click', function (e) {
+      if (e.target === boxImg) { zoomed = !zoomed; box.classList.toggle('zoomed', zoomed); return; }
+      if (e.target.closest('.lb-prev')) return go(-1);
+      if (e.target.closest('.lb-next')) return go(1);
+      close();
+    });
+
+    var sx = 0, sy = 0;
+    box.addEventListener('touchstart', function (e) {
+      if (e.touches.length !== 1) return;
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+    }, { passive: true });
+    box.addEventListener('touchend', function (e) {
+      if (zoomed || !e.changedTouches.length) return;
+      var dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? 1 : -1);
+    });
+  }
+
+  function show() {
+    var img = list[idx];
+    boxImg.src = img.currentSrc || img.src;
+    counter.textContent = list.length > 1 ? (idx + 1) + ' / ' + list.length : '';
+    box.classList.toggle('single', list.length < 2);
+    zoomed = false;
+    box.classList.remove('zoomed');
+  }
+  function go(d) { idx = (idx + d + list.length) % list.length; show(); }
+
+  /** 접힌(닫힌) 접기 영역 안에 있는 이미지인지 (펼쳐 둔 영역의 이미지는 넘기기에 포함) */
+  function inClosedFold(img) {
+    for (var d = img.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) {
+      if (!d.open) return true;
+    }
+    return false;
+  }
+
+  function open(img) {
+    if (!box) build();
+    list = Array.prototype.filter.call(entry.querySelectorAll('img'), function (i) {
+      return !i.closest('a') && (i === img || !inClosedFold(i));
+    });
+    idx = Math.max(0, list.indexOf(img));
+    show();
+    box.classList.add('open');
+    document.body.style.overflow = 'hidden';
+  }
+  function close() {
+    box.classList.remove('open');
+    document.body.style.overflow = '';
+    boxImg.removeAttribute('src');
+  }
+
+  entry.addEventListener('click', function (e) {
+    var img = e.target.closest('img');
+    if (!img || img.closest('a')) return;
+    open(img);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (!box || !box.classList.contains('open')) return;
+    if (e.key === 'Escape') close();
+    else if (e.key === 'ArrowLeft') go(-1);
+    else if (e.key === 'ArrowRight') go(1);
+  });
+})();

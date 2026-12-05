@@ -1,0 +1,382 @@
+// 방문자 댓글: 이름 + 비밀번호로 작성·수정·삭제, 비밀 댓글은 비밀번호로 열람, 관리자만 답글
+import {
+  h, mbSubstr, nowKst, fmtDate, hashPassword, verifyPassword, csrfOk, sameOrigin, baseHeaders, ipHash,
+} from './lib.js';
+
+const NAME_MAX = 20;
+const CONTENT_MAX = 2000;
+const PW_MIN = 4;
+const RATE_LIMIT = 5;          // 같은 사람(IP)이 10분에 댓글 최대 5개
+const RATE_WINDOW_MIN = 10;
+const FAIL_LIMIT = 10;         // 비밀번호를 10분에 10번 틀리면 잠시 막음
+const DELETED_TEXT = '삭제된 댓글입니다.'; // 답글이 달린 댓글을 지웠을 때만 표시
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS comments (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id    INTEGER NOT NULL,
+    parent_id  INTEGER,
+    name       TEXT    NOT NULL,
+    pw_hash    TEXT,
+    content    TEXT    NOT NULL,
+    is_secret  INTEGER NOT NULL DEFAULT 0,
+    is_admin   INTEGER NOT NULL DEFAULT 0,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    ip_hash    TEXT,
+    created_at TEXT    NOT NULL,
+    updated_at TEXT
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_comments_post ON comments (post_id, id)',
+  'CREATE INDEX IF NOT EXISTS idx_comments_ip ON comments (ip_hash, created_at)',
+  'CREATE TABLE IF NOT EXISTS comment_fails (ip_hash TEXT NOT NULL, created_at TEXT NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS idx_comment_fails ON comment_fails (ip_hash, created_at)',
+];
+
+/** 설치(/install) 때 한 번 실행 */
+export async function ensureCommentsTable(env) {
+  await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
+}
+
+const ERRORS = {
+  pw: '비밀번호가 맞지 않습니다.',
+  empty: '이름·비밀번호·내용을 모두 입력해 주세요.',
+  pwshort: `비밀번호는 ${PW_MIN}자 이상으로 정해 주세요.`,
+  name: '그 이름은 쓸 수 없습니다.',
+  rate: `댓글을 너무 자주 작성했습니다. ${RATE_WINDOW_MIN}분 뒤에 다시 시도해 주세요.`,
+  locked: `비밀번호를 여러 번 틀렸습니다. ${RATE_WINDOW_MIN}분 뒤에 다시 시도해 주세요.`,
+  gone: '댓글을 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.',
+  denied: '권한이 없습니다.',
+};
+
+/** 관리자 닉네임 = 프로필 편집의 "닉네임" (없으면 '무명' — lib.js 의 loadSite 에서 정함) */
+function adminName(c) {
+  return c.site.adminNick;
+}
+
+function textToHtml(s) {
+  return h(s).replace(/\r?\n/g, '<br>');
+}
+
+// ---------- 목록 + 작성 폼 ----------
+/**
+ * @param {object} c       요청 컨텍스트
+ * @param {object} post    글
+ * @param {string} back    처리 후 돌아올 주소 (/post?id=..&list=all 등)
+ */
+export async function renderComments(c, post, back) {
+  const admin = c.session.admin;
+  const { results: rows } = await c.env.DB.prepare(
+    'SELECT id, parent_id, name, content, is_secret, is_admin, is_deleted, created_at, updated_at FROM comments WHERE post_id = ? ORDER BY id'
+  ).bind(post.id).all();
+
+  // 삭제된 답글은 표시하지 않고, 삭제된 댓글은 답글이 남아 있을 때만 "삭제된 댓글입니다."로 자리를 남김
+  const replies = {};
+  for (const r of rows) if (r.parent_id && !r.is_deleted) (replies[r.parent_id] = replies[r.parent_id] || []).push(r);
+  const top = rows.filter((r) => !r.parent_id && (!r.is_deleted || (replies[r.id] || []).length));
+
+  const err = ERRORS[c.url.searchParams.get('cerr')];
+  const hidden = `<input type="hidden" name="post_id" value="${post.id}">
+        <input type="hidden" name="back" value="${h(back)}">
+        ${admin ? `<input type="hidden" name="csrf" value="${h(c.csrf)}">` : ''}`;
+  const pwInput = '<input type="password" name="password" placeholder="작성할 때 정한 비밀번호" required autocomplete="off">';
+
+  const item = (r, parent) => {
+    if (r.is_deleted) {
+      return `<li class="cmt cmt-deleted${parent ? ' cmt-reply' : ''}" id="c${r.id}">
+      <div class="cmt-head"><span class="cmt-name">${h(r.is_admin ? adminName(c) : r.name)}</span><span class="cmt-date">${h(fmtDate(r.created_at))}</span></div>
+      <div class="cmt-text">${DELETED_TEXT}</div>
+    </li>`;
+    }
+
+    // 비밀 댓글(또는 비밀 댓글에 단 답글): 관리자는 바로, 작성자는 비밀번호로 열람
+    const secret = !!(r.is_secret || (parent && parent.is_secret));
+    const canRead = !secret || admin;
+    const body = canRead
+      ? `<div class="cmt-text">${textToHtml(r.content)}</div>`
+      : '<div class="cmt-text cmt-locked">🔒 비밀 댓글입니다.</div>';
+    const edited = r.updated_at ? ' <span class="cmt-edited">(수정됨)</span>' : '';
+
+    // 방문자 비밀 댓글: [보기] → 비밀번호 확인 후 내용·답글이 열리고 [수정]이 나타남
+    const lockedOwn = secret && !admin && !r.is_admin && !parent;
+    const btns = [];
+    if (r.is_admin) {
+      if (admin) btns.push('<button type="button" data-act="edit">수정</button>', '<button type="button" data-act="delete">삭제</button>');
+    } else if (admin) {
+      btns.push('<button type="button" data-act="delete">삭제</button>');
+    } else {
+      if (lockedOwn) btns.push('<button type="button" data-act="unlock">보기</button>', '<button type="button" data-act="edit" hidden>수정</button>');
+      else btns.push('<button type="button" data-act="edit">수정</button>');
+      btns.push('<button type="button" data-act="delete">삭제</button>');
+    }
+    if (admin && !parent) btns.push('<button type="button" data-act="reply">답글</button>');
+
+    const hasEdit = btns.some((b) => b.includes('"edit"'));
+    const needPw = !admin;
+    const unlockForm = lockedOwn ? `
+        <form class="cmt-inline" data-for="unlock" method="post" action="/comment" hidden>
+          ${hidden}<input type="hidden" name="action" value="unlock"><input type="hidden" name="id" value="${r.id}">
+          <div class="cmt-row">${pwInput}<button type="submit" class="btn sm primary">확인</button></div>
+          <p class="cmt-msg" aria-live="polite"></p>
+        </form>` : '';
+    const editForm = hasEdit ? `
+        <form class="cmt-inline" data-for="edit" method="post" action="/comment" hidden>
+          ${hidden}<input type="hidden" name="action" value="edit"><input type="hidden" name="id" value="${r.id}">
+          <textarea name="content" required maxlength="${CONTENT_MAX}" rows="3">${canRead ? h(r.content) : ''}</textarea>
+          <div class="cmt-row">
+            ${needPw ? pwInput : ''}
+            <button type="submit" class="btn sm primary">수정 완료</button>
+          </div>
+        </form>` : '';
+    const delForm = `
+        <form class="cmt-inline" data-for="delete" method="post" action="/comment" hidden>
+          ${hidden}<input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="${r.id}">
+          <div class="cmt-row">
+            ${needPw ? pwInput : '<span class="hint">이 댓글을 삭제할까요?</span>'}
+            <button type="submit" class="btn sm danger">삭제</button>
+          </div>
+        </form>`;
+    const replyForm = admin && !parent ? `
+        <form class="cmt-inline" data-for="reply" method="post" action="/comment" hidden>
+          ${hidden}<input type="hidden" name="action" value="reply"><input type="hidden" name="id" value="${r.id}">
+          <textarea name="content" required maxlength="${CONTENT_MAX}" rows="3" placeholder="답글을 입력하세요${r.is_secret ? ' (비밀 댓글의 답글은 댓글 작성자와 관리자만 볼 수 있습니다)' : ''}"></textarea>
+          <div class="cmt-row"><button type="submit" class="btn sm primary">답글 등록</button></div>
+        </form>` : '';
+
+    return `<li class="cmt${parent ? ' cmt-reply' : ''}${r.is_admin ? ' cmt-admin' : ''}" id="c${r.id}"${secret ? ' data-secret="1"' : ''}>
+      <div class="cmt-head">
+        <span class="cmt-name">${h(r.is_admin ? adminName(c) : r.name)}</span>${r.is_admin ? '<span class="cmt-badge">작성자</span>' : ''}${secret ? `<span class="cmt-badge lock"${canRead ? '' : ' hidden'}>비밀</span>` : ''}
+        <span class="cmt-date">${h(fmtDate(r.created_at))}${edited}</span>
+        ${btns.length ? `<span class="cmt-btns">${btns.join('')}</span>` : ''}
+      </div>
+      ${body}${unlockForm}${editForm}${delForm}${replyForm}
+    </li>`;
+  };
+
+  const list = top.map((t) => item(t, null) + (replies[t.id] || []).map((r) => item(r, t)).join('')).join('');
+  const count = rows.filter((r) => !r.is_deleted).length;
+
+  const form = `<form class="cmt-form" method="post" action="/comment">
+      ${hidden}<input type="hidden" name="action" value="create">
+      <input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+      ${admin ? `<p class="hint">${h(adminName(c))}(관리자)로 작성됩니다.</p>` : `<div class="cmt-row">
+        <input type="text" name="name" placeholder="이름" required maxlength="${NAME_MAX}" autocomplete="nickname">
+        <input type="password" name="password" placeholder="비밀번호" title="댓글 수정·삭제, 비밀 댓글 열람에 씁니다 (${PW_MIN}자 이상)" required minlength="${PW_MIN}" autocomplete="new-password">
+      </div>`}
+      <textarea name="content" placeholder="댓글을 남겨 주세요" required maxlength="${CONTENT_MAX}" rows="4"></textarea>
+      <div class="cmt-row cmt-submit">
+        ${admin ? '' : '<label class="check"><input type="checkbox" name="secret" value="1"> 비밀 댓글</label>'}
+        <button type="submit" class="btn primary sm">댓글 등록</button>
+      </div>
+    </form>`;
+
+  return `<section class="comments" id="comments">
+  <h2 class="cmt-title">댓글 <span class="count">${count}</span></h2>
+  ${err ? `<p class="error">${h(err)}</p>` : ''}
+  ${list ? `<ul class="cmt-list">${list}</ul>` : '<p class="cmt-empty">첫 댓글을 남겨 주세요.</p>'}
+  ${form}
+</section>`;
+}
+
+// ---------- 작성 / 열람 / 수정 / 삭제 / 답글 처리 ----------
+
+function minutesAgo(min) {
+  return new Date(Date.now() + 9 * 3600e3 - min * 60e3).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+function safeBack(back, postId) {
+  return typeof back === 'string' && /^\/post\?id=\d+(&list=all)?$/.test(back) ? back : `/post?id=${postId}`;
+}
+
+function go(url, hash, errCode) {
+  const u = errCode ? `${url}&cerr=${errCode}` : url;
+  return new Response(null, { status: 303, headers: baseHeaders({ Location: u + (hash ?? '#comments'), 'Cache-Control': 'no-store' }) });
+}
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status, headers: baseHeaders({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }),
+  });
+}
+
+export async function handleComment(c) {
+  if (c.request.method !== 'POST') return go('/', '');
+  const f = await c.request.formData();
+  const admin = c.session.admin;
+  const postId = parseInt(f.get('post_id'), 10) || 0;
+  const back = safeBack(String(f.get('back') || ''), postId);
+  const action = String(f.get('action') || '');
+  const id = parseInt(f.get('id'), 10) || 0;
+  const content = mbSubstr(String(f.get('content') ?? '').replace(/\r\n/g, '\n').trim(), CONTENT_MAX);
+  const isJson = action === 'unlock';
+  const fail = (code, hash) => (isJson ? json({ error: ERRORS[code] || code }, 400) : go(back, hash ?? '#comments', code));
+
+  // 다른 사이트에서 보낸 요청 차단 / 관리자는 보안 토큰까지 확인
+  if (!sameOrigin(c.request)) return fail('denied');
+  if (admin && !(await csrfOk(c.session, f.get('csrf')))) return fail('denied');
+
+  // 글이 있고, 방문자가 볼 수 있는 글인지
+  const post = await c.env.DB.prepare('SELECT id, is_private FROM posts WHERE id = ?').bind(postId).first();
+  if (!post || (post.is_private && !admin)) return isJson ? fail('gone') : go('/', '');
+
+  const db = c.env.DB;
+  const now = nowKst();
+  const ip = await ipHash(c.request, c.site.secret, 'comment');
+
+  if (action === 'create') {
+    if (f.get('website')) return go(back); // 스팸 로봇용 숨은 칸에 값이 있으면 조용히 무시
+    if (!content) return fail('empty');
+    if (admin) {
+      const r = await db.prepare(
+        'INSERT INTO comments (post_id, name, content, is_admin, created_at) VALUES (?, ?, ?, 1, ?)'
+      ).bind(postId, adminName(c), content, now).run();
+      return go(back, '#c' + r.meta.last_row_id);
+    }
+    const name = mbSubstr(String(f.get('name') ?? '').trim().replace(/\s+/g, ' '), NAME_MAX);
+    const pw = String(f.get('password') ?? '');
+    if (!name || !pw) return fail('empty');
+    if (Array.from(pw).length < PW_MIN) return fail('pwshort');
+    if ([adminName(c), '관리자', '운영자', 'admin'].some((x) => x.toLowerCase() === name.toLowerCase())) return fail('name');
+
+    const recent = await db.prepare(
+      'SELECT COUNT(*) AS n FROM comments WHERE ip_hash = ? AND created_at >= ?').bind(ip, minutesAgo(RATE_WINDOW_MIN)).first();
+    if (recent.n >= RATE_LIMIT) return fail('rate');
+
+    const r = await db.prepare(
+      'INSERT INTO comments (post_id, name, pw_hash, content, is_secret, ip_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).bind(postId, name, await hashPassword(pw), content, f.get('secret') ? 1 : 0, ip, now).run();
+    return go(back, '#c' + r.meta.last_row_id);
+  }
+
+  const cm = await db.prepare(
+    'SELECT * FROM comments WHERE id = ? AND post_id = ? AND is_deleted = 0').bind(id, postId).first();
+  if (!cm) return fail('gone');
+  const here = '#c' + id;
+
+  // 방문자 비밀번호 확인 (틀린 횟수 제한 + 틀리면 1초 지연으로 무작위 대입 방지)
+  const checkPw = async () => {
+    const fails = await db.prepare(
+      'SELECT COUNT(*) AS n FROM comment_fails WHERE ip_hash = ? AND created_at >= ?').bind(ip, minutesAgo(RATE_WINDOW_MIN)).first();
+    if (fails.n >= FAIL_LIMIT) return 'locked';
+    if (!cm.is_admin && cm.pw_hash && await verifyPassword(String(f.get('password') ?? ''), cm.pw_hash)) return 'ok';
+    await db.batch([
+      db.prepare('INSERT INTO comment_fails (ip_hash, created_at) VALUES (?, ?)').bind(ip, now),
+      db.prepare('DELETE FROM comment_fails WHERE created_at < ?').bind(minutesAgo(60)),
+    ]);
+    await new Promise((r) => setTimeout(r, 1000));
+    return 'pw';
+  };
+
+  if (action === 'unlock') {
+    // 비밀 댓글 작성자가 비밀번호로 내용과 거기 달린 관리자 답글을 열람
+    if (cm.parent_id || cm.is_admin) return fail('denied');
+    const res = await checkPw();
+    if (res !== 'ok') return fail(res);
+    const { results: reps } = await db.prepare(
+      'SELECT id, content FROM comments WHERE parent_id = ? AND is_deleted = 0 ORDER BY id').bind(id).all();
+    return json({ id, content: cm.content, replies: reps });
+  }
+
+  if (action === 'edit') {
+    if (!content) return fail('empty', here);
+    if (admin) {
+      if (!cm.is_admin) return fail('denied', here);
+    } else {
+      const res = await checkPw();
+      if (res !== 'ok') return fail(res, here);
+    }
+    await db.prepare('UPDATE comments SET content = ?, updated_at = ? WHERE id = ?').bind(content, now, id).run();
+    return go(back, here);
+  }
+
+  if (action === 'delete') {
+    if (!admin) {
+      const res = await checkPw();
+      if (res !== 'ok') return fail(res, here);
+    }
+    if (cm.parent_id) {
+      // 답글: 깔끔하게 삭제. 원 댓글이 이미 "삭제된 댓글"이고 남은 답글이 없으면 원 댓글 자리도 정리
+      await db.batch([
+        db.prepare('DELETE FROM comments WHERE id = ?').bind(id),
+        db.prepare(`DELETE FROM comments WHERE id = ? AND is_deleted = 1
+                    AND NOT EXISTS (SELECT 1 FROM comments WHERE parent_id = ? AND is_deleted = 0)`).bind(cm.parent_id, cm.parent_id),
+      ]);
+      return go(back);
+    }
+    const hasReplies = await db.prepare('SELECT 1 AS x FROM comments WHERE parent_id = ? AND is_deleted = 0 LIMIT 1').bind(id).first();
+    if (hasReplies) {
+      // 답글이 달린 댓글: 답글이 함께 사라지지 않도록 자리만 남기고 내용은 지움 → "삭제된 댓글입니다."
+      await db.prepare("UPDATE comments SET is_deleted = 1, content = '', pw_hash = NULL, updated_at = ? WHERE id = ?").bind(now, id).run();
+      return go(back, here);
+    }
+    await db.prepare('DELETE FROM comments WHERE id = ?').bind(id).run();
+    return go(back);
+  }
+
+  if (action === 'reply') {
+    if (!admin) return fail('denied', here);
+    if (cm.parent_id) return fail('denied', here); // 답글에는 답글 불가 (한 단계만)
+    if (!content) return fail('empty', here);
+    const r = await db.prepare(
+      'INSERT INTO comments (post_id, parent_id, name, content, is_admin, created_at) VALUES (?, ?, ?, ?, 1, ?)'
+    ).bind(postId, id, adminName(c), content, now).run();
+    return go(back, '#c' + r.meta.last_row_id);
+  }
+
+  return go(back);
+}
+
+// ---------- 관리자 알림: 아직 확인하지 않은 방문자 댓글 ----------
+const SEEN_KEY = 'cmt_seen_id';
+const NOTIFY_SHOW = 5;
+
+/** 관리자가 페이지를 열 때마다 확인. 새 댓글이 없으면 null */
+export async function unseenComments(env) {
+  const seenRow = await env.DB.prepare('SELECT v FROM settings WHERE k = ?').bind(SEEN_KEY).first();
+  const seen = parseInt(seenRow && seenRow.v, 10) || 0;
+  const where = 'c.is_admin = 0 AND c.is_deleted = 0 AND c.id > ?';
+  const [cnt, list] = await env.DB.batch([
+    env.DB.prepare(`SELECT COUNT(*) AS n, MAX(c.id) AS maxId FROM comments c JOIN posts p ON p.id = c.post_id WHERE ${where}`).bind(seen),
+    env.DB.prepare(`SELECT c.id, c.post_id, c.name, c.content, c.is_secret, c.parent_id, c.created_at, p.title
+                    FROM comments c JOIN posts p ON p.id = c.post_id WHERE ${where} ORDER BY c.id DESC LIMIT ?`).bind(seen, NOTIFY_SHOW),
+  ]);
+  const n = cnt.results[0].n;
+  return n ? { count: n, maxId: cnt.results[0].maxId, items: list.results } : null;
+}
+
+/** 알림 팝업 HTML (오른쪽 위) */
+export function notifyHtml(c, n) {
+  const items = n.items.map((r) => {
+    const text = mbSubstr(String(r.content).replace(/\s+/g, ' '), 40);
+    return `<li><a href="/post?id=${r.post_id}#c${r.id}" data-notify-go>
+        <span class="nt-post">${h(mbSubstr(r.title, 24))}</span>
+        <span class="nt-body"><b>${h(r.name)}</b>${r.is_secret ? ' 🔒' : ''} ${h(text)}</span>
+        <span class="nt-date">${h(fmtDate(r.created_at))}</span>
+      </a></li>`;
+  }).join('');
+  return `<aside class="notify" id="notify" role="status" data-upto="${n.maxId}" data-csrf="${h(c.csrf)}">
+  <div class="nt-head">
+    <strong>새 댓글 ${n.count}개</strong>
+    <button type="button" class="nt-close" data-notify-close aria-label="닫기">×</button>
+  </div>
+  <ul class="nt-list">${items}</ul>
+  ${n.count > n.items.length ? `<p class="nt-more">외 ${n.count - n.items.length}개</p>` : ''}
+  <button type="button" class="btn sm nt-read" data-notify-read>모두 확인</button>
+</aside>`;
+}
+
+/** 확인 처리: 이 번호까지의 댓글은 다시 알리지 않음 */
+export async function markCommentsSeen(c) {
+  if (!c.session.admin || c.request.method !== 'POST') return new Response(null, { status: 403, headers: baseHeaders() });
+  const f = await c.request.formData();
+  if (!(await csrfOk(c.session, f.get('csrf')))) return new Response(null, { status: 400, headers: baseHeaders() });
+  const upto = parseInt(f.get('upto'), 10) || 0;
+  await c.env.DB.prepare(`INSERT INTO settings (k, v) VALUES (?, ?)
+      ON CONFLICT(k) DO UPDATE SET v = CASE WHEN CAST(v AS INTEGER) < CAST(excluded.v AS INTEGER) THEN excluded.v ELSE v END`)
+    .bind(SEEN_KEY, String(upto)).run();
+  return new Response(null, { status: 204, headers: baseHeaders({ 'Cache-Control': 'no-store' }) });
+}
+
+/** 글을 지울 때 그 글의 댓글도 정리 (글이 없으면 댓글을 볼 곳이 없으므로) */
+export async function deleteCommentsOf(env, postId) {
+  await env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(postId).run();
+}

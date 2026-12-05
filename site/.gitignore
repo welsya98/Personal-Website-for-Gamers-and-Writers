@@ -1,0 +1,7 @@
+﻿node_modules/
+.wrangler/
+# DB 백업 파일에는 관리자 비밀번호 해시가 들어 있으므로 절대 올리지 않음
+*.sql
+backups/
+.dev.vars
+

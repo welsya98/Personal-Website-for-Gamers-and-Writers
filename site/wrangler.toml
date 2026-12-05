@@ -1,0 +1,15 @@
+# Cloudflare Pages 설정
+name = "site"
+pages_build_output_dir = "./public"
+compatibility_date = "2026-11-01"
+
+# 글·설정 저장 (D1). `npx wrangler d1 create site` 실행 후 나온 database_id 를 아래에 붙여넣으세요.
+[[d1_databases]]
+binding = "DB"
+database_name = "site"
+database_id = "여기에-본인의-database_id-를-붙여넣으세요"
+
+# 이미지 저장 (R2). `npx wrangler r2 bucket create site-images` 로 만듭니다.
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "site-images"

@@ -1,0 +1,422 @@
+/* 글쓰기 에디터: TinyMCE 6 + HTML 직접 편집 + 대용량 스크린샷 일괄 업로드 */
+(function () {
+  'use strict';
+  var form = document.getElementById('write-form');
+  if (!form || !window.tinymce) return;
+
+  var CSRF = form.dataset.csrf;
+  var UPLOAD_URL = form.dataset.upload;
+  var MAX_MB = parseInt(form.dataset.maxmb, 10) || 40;
+  var modeSel = document.getElementById('img-mode');
+  var statusEl = document.getElementById('upload-status');
+  var htmlArea = document.getElementById('html-source');
+  var contentField = document.getElementById('content-field');
+  var htmlMode = false;
+  var pending = 0;
+
+  // ---------- 게임 정보 입력란 표시 ----------
+  // (프로필 페이지 편집처럼 카테고리가 없는 화면에서는 건너뜀)
+  var cat = document.getElementById('category');
+  var gameFields = document.getElementById('game-fields');
+  if (cat && gameFields) {
+    var gameCats = [];
+    try { gameCats = JSON.parse(form.dataset.gameCats || '[]'); } catch (e) {}
+    var novelCats = [];
+    try { novelCats = JSON.parse(form.dataset.novelCats || '[]'); } catch (e) {}
+    var novelFields = document.getElementById('novel-fields');
+    var syncGame = function () {
+      gameFields.hidden = gameCats.indexOf(cat.value) < 0;
+      var isNovel = novelCats.indexOf(cat.value) >= 0;
+      if (novelFields) novelFields.hidden = !isNovel;
+      // 소설 카테고리면 에디터 안에서도 들여쓰기를 보여줌
+      var ed = window.tinymce && tinymce.get('editor-area');
+      if (ed && ed.getBody()) ed.getBody().classList.toggle('nv-indent', isNovel);
+    };
+    window.siteSyncCategory = syncGame;
+    cat.addEventListener('change', syncGame);
+    syncGame();
+  }
+
+  // ---------- 이미지 처리 옵션 기억 ----------
+  try { var saved = localStorage.getItem('imgMode'); if (saved) modeSel.value = saved; } catch (e) {}
+  modeSel.addEventListener('change', function () { try { localStorage.setItem('imgMode', modeSel.value); } catch (e) {} });
+
+  function setStatus(t) { statusEl.textContent = t || ''; }
+
+  function canvasToBlob(c, type, q) {
+    return new Promise(function (r) { c.toBlob(r, type, q); });
+  }
+
+  var THUMB_W = parseInt(form.dataset.thumb, 10) || 480;
+
+  /** canvas → WebP (미지원 브라우저는 흰 배경 JPEG) */
+  async function encode(c, q) {
+    var blob = await canvasToBlob(c, 'image/webp', q);
+    if (!blob || blob.type !== 'image/webp') {
+      // WebP 인코딩 미지원 브라우저(구형 Safari) → JPEG
+      var ctx = c.getContext('2d');
+      ctx.globalCompositeOperation = 'destination-over';
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      blob = await canvasToBlob(c, 'image/jpeg', q);
+    }
+    return blob;
+  }
+
+  /** 목록용 썸네일: 가로 THUMB_W, 세로는 최대 1.5배 (세로로 긴 캡처는 윗부분만) */
+  async function makeThumb(bmp) {
+    var w = bmp.width, h = bmp.height;
+    if (w <= THUMB_W) return null;
+    var tw = THUMB_W, th = Math.round(h * tw / w), sh = h;
+    if (th > tw * 1.5) { th = Math.round(tw * 1.5); sh = Math.round(th * w / tw); }
+    var c = document.createElement('canvas');
+    c.width = tw; c.height = th;
+    var ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; // 투명 부분은 흰 배경
+    ctx.fillRect(0, 0, tw, th);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bmp, 0, 0, w, sh, 0, 0, tw, th);
+    // 썸네일은 JPEG: 카카오톡 등 링크 미리보기가 WebP를 못 읽는 경우가 있어서 (용량 차이는 작음)
+    return canvasToBlob(c, 'image/jpeg', 0.82);
+  }
+
+  /** 업로드 전 브라우저에서 변환: PNG 스크린샷(10~20MB) → WebP(1~3MB) + 썸네일 생성 */
+  async function prepareImage(file) {
+    var mode = modeSel.value;
+    var bmp;
+    try { bmp = await createImageBitmap(file); } catch (e) { return { file: file }; }
+    var origW = bmp.width, origH = bmp.height;
+    var out = { file: file, width: origW, height: origH, thumb: null };
+    try { out.thumb = await makeThumb(bmp); } catch (e) {}
+
+    if (mode !== 'original' && file.type !== 'image/gif' && file.type !== 'image/svg+xml') {
+      var w = origW, h = origH;
+      var max = parseInt(mode, 10) || 0;
+      if (max && w > max) { h = Math.round(h * max / w); w = max; }
+      var c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+      var blob = await encode(c, 0.9);
+      // 해상도를 줄이지 않았는데 변환본이 더 크면 원본 사용
+      if (blob && !(w === origW && blob.size >= file.size)) {
+        var ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+        var base = (file.name || 'image').replace(/\.[^.]+$/, '');
+        out.file = new File([blob], base + '.' + ext, { type: blob.type });
+        out.width = w; out.height = h;
+      }
+    }
+    if (bmp.close) bmp.close();
+    return out;
+  }
+
+  /** 1장 업로드 (진행률 콜백) */
+  function upload(prep, onProgress) {
+    var file = prep.file;
+    return new Promise(function (resolve, reject) {
+      if (file.size > MAX_MB * 1024 * 1024) {
+        return reject(new Error(file.name + ': ' + MAX_MB + 'MB 초과'));
+      }
+      var fd = new FormData();
+      fd.append('file', file, file.name);
+      if (prep.width) { fd.append('width', prep.width); fd.append('height', prep.height); }
+      if (prep.thumb) fd.append('thumb', prep.thumb, 'thumb.' + (prep.thumb.type === 'image/webp' ? 'webp' : 'jpg'));
+      var x = new XMLHttpRequest();
+      x.open('POST', UPLOAD_URL);
+      x.setRequestHeader('X-CSRF-Token', CSRF);
+      x.upload.onprogress = function (e) {
+        if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total * 100);
+      };
+      x.onload = function () {
+        var j;
+        try { j = JSON.parse(x.responseText); } catch (e) {
+          return reject(new Error('서버 응답 오류 (' + x.status + ')' + (x.status === 413 ? ' — 파일이 서버 한도보다 큽니다' : '')));
+        }
+        if (x.status >= 200 && x.status < 300 && j.location) resolve(j);
+        else reject(new Error(j.error || '업로드 실패'));
+      };
+      x.onerror = function () { reject(new Error('네트워크 오류')); };
+      x.send(fd);
+    });
+  }
+
+  async function processAndUpload(file, onProgress) {
+    pending++;
+    try {
+      var f = await prepareImage(file);
+      return await upload(f, onProgress);
+    } finally {
+      pending--;
+    }
+  }
+
+  // ---------- 여러 장 일괄 업로드 ----------
+  var picker = document.createElement('input');
+  picker.type = 'file';
+  picker.accept = 'image/*';
+  picker.multiple = true;
+  picker.hidden = true;
+  document.body.appendChild(picker);
+
+  async function insertFiles(editor, fileList) {
+    var files = Array.prototype.filter.call(fileList, function (f) { return /^image\//.test(f.type); });
+    if (!files.length) return;
+    // 파일명 순 정렬 (스크린샷 촬영 순서 유지)
+    files.sort(function (a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true }); });
+
+    var n = editor.notificationManager.open({ text: '이미지 준비 중… 0/' + files.length, type: 'info', progressBar: true, closeButton: false });
+    var ok = 0, fails = [];
+    for (var i = 0; i < files.length; i++) {
+      var idx = i;
+      n.text('이미지 업로드 중… ' + (i + 1) + '/' + files.length);
+      setStatus('업로드 ' + (i + 1) + '/' + files.length);
+      try {
+        var j = await processAndUpload(files[i], function (p) {
+          n.progressBar.value(Math.round((idx + p / 100) / files.length * 100));
+        });
+        var dims = j.width ? ' width="' + j.width + '" height="' + j.height + '"' : '';
+        editor.insertContent('<p><img src="' + j.location + '"' + dims + ' alt=""></p>');
+        ok++;
+      } catch (e) {
+        fails.push(e.message);
+      }
+    }
+    n.close();
+    setStatus('');
+    editor.notificationManager.open({
+      text: ok + '장 업로드 완료' + (fails.length ? ' · 실패 ' + fails.length + '장: ' + fails.join(' / ') : ''),
+      type: fails.length ? 'warning' : 'success',
+      timeout: fails.length ? 0 : 3000,
+      closeButton: true
+    });
+  }
+
+  // ---------- 글자 굵기 ----------
+  var WEIGHTS = [['얇게', '300'], ['보통', '400'], ['중간', '500'], ['약간 굵게', '600'], ['굵게', '700'], ['아주 굵게', '800']];
+  var weightFormats = {};
+  WEIGHTS.forEach(function (w) { weightFormats['fw' + w[1]] = { inline: 'span', styles: { 'font-weight': w[1] } }; });
+
+  var dark = document.documentElement.getAttribute('data-theme') === 'dark' ||
+    (!document.documentElement.getAttribute('data-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+  // 휴대폰(화면 폭 767px 이하): 에디터 높이 방식을 다르게 (아래 height 참고)
+  var phone = window.matchMedia('(max-width: 767px)').matches;
+
+  tinymce.init({
+    selector: '#editor-area',
+    promotion: false,
+    branding: false,
+    skin: dark ? 'oxide-dark' : 'oxide',
+    content_css: [
+      '/assets/fonts/maruburi.css',
+      'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css',
+      'https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;700&display=swap',
+      form.dataset.contentCss
+    ],
+    body_class: 'entry' + (dark ? ' is-dark' : ''),
+    content_style: 'body{max-width:760px;margin:28px auto;padding:0 20px}',
+    plugins: (phone ? 'autoresize ' : '') + 'autosave code link lists advlist image media table charmap wordcount fullscreen searchreplace quickbars accordion',
+    menubar: false,
+    toolbar_mode: 'sliding',
+    toolbar_sticky: true,
+    toolbar: 'undo redo | blocks fontfamily fontsize fontweight lineheight | bold italic underline strikethrough forecolor backcolor | ' +
+             'alignjustify alignleft aligncenter alignright | bullist numlist blockquote hr fold | multiupload image media link table | ' +
+             'removeformat searchreplace restoredraft | fullscreen',
+    quickbars_selection_toolbar: 'bold italic fontsize fontweight forecolor | link blockquote',
+    quickbars_insert_toolbar: false,
+    block_formats: '본문=p; 제목 1=h2; 제목 2=h3; 제목 3=h4; 코드=pre',
+    font_size_formats: '12px 13px 14px 15px 16px 17px 18px 20px 22px 24px 28px 32px 40px',
+    font_family_formats: '기본(마루 부리)=MaruBuri,serif; 고딕(Pretendard)=Pretendard Variable,Pretendard,sans-serif; 명조(Noto Serif KR)=Noto Serif KR,serif; 고정폭=Consolas,monospace',
+    line_height_formats: '1.4 1.6 1.8 2 2.2',
+    formats: weightFormats,
+    // 에디터 높이
+    //  - PC: 화면 높이에 맞춰 고정 (420~720px). 글이 길면 에디터 안에 스크롤바, 아래 모서리를 끌어 높이 조절
+    //  - 휴대폰: 글 길이에 맞춰 에디터가 늘어남 (키보드가 올라와도 스크롤이 겹치지 않도록)
+    height: phone ? undefined : Math.max(420, Math.min(720, window.innerHeight - 200)),
+    min_height: phone ? 520 : 320,
+    autoresize_bottom_margin: 60,
+    resize: !phone,
+    // 마크다운식 자동 서식. 기본값에서 "# 제목" 규칙만 뺌:
+    // 줄 맨 앞의 #이 제목(h1~h6)으로 바뀌어 사라지면 "#유튜브주소"(영상 넣기)를 쓸 수 없기 때문
+    text_patterns: [
+      { start: '*', end: '*', format: 'italic' },
+      { start: '**', end: '**', format: 'bold' },
+      { start: '1. ', cmd: 'InsertOrderedList' },
+      { start: '* ', cmd: 'InsertUnorderedList' },
+      { start: '- ', cmd: 'InsertUnorderedList' }
+    ],
+    // HTML을 거의 그대로 보존 (관리자만 글을 쓰므로)
+    valid_elements: '*[*]',
+    valid_children: '+body[style],+div[style]',
+    extended_valid_elements: 'script[*],style[*],iframe[*]',
+    convert_urls: false,
+    image_dimensions: true,
+    image_advtab: true,
+    image_caption: true,
+    automatic_uploads: true,
+    paste_data_images: true,
+    images_file_types: 'jpg,jpeg,png,gif,webp,avif',
+    images_upload_handler: function (blobInfo, progress) {
+      var b = blobInfo.blob();
+      var file = new File([b], blobInfo.filename(), { type: b.type });
+      return processAndUpload(file, progress)
+        .then(function (j) { return j.location; })
+        .catch(function (e) { return Promise.reject({ message: e.message, remove: true }); });
+    },
+    autosave_ask_before_unload: true,
+    autosave_interval: '20s',
+    autosave_retention: '1440m',
+    autosave_prefix: form.dataset.draftKey + '-',
+    mobile: { toolbar_mode: 'sliding' },
+
+    setup: function (editor) {
+      editor.on('init', function () { if (window.siteSyncCategory) window.siteSyncCategory(); });
+      // 메모장 등에서 복사한 긴 일반 텍스트를 붙여 넣으면 줄마다 <div>로 들어옴.
+      // <div>는 문단(<p>)이 아니라 소설 들여쓰기·문단 간격이 안 먹으므로, 에디터에 들어가기 직전에 맨 바깥 <div>를 <p>로 바꿈
+      editor.on('PastePostProcess', function (e) {
+        var doc = e.node.ownerDocument;
+        Array.prototype.slice.call(e.node.children).forEach(function (el) {
+          if (el.nodeName !== 'DIV' || el.attributes.length) return; // 접기·영상 등 속성이 있는 블록은 그대로
+          var para = doc.createElement('p');
+          while (el.firstChild) para.appendChild(el.firstChild);
+          el.parentNode.replaceChild(para, el);
+        });
+      });
+      // ---------- 접기/펼치기 (<details><summary>) ----------
+      // 선택한 내용이 있으면 그 내용을 접는 영역 안에 넣고, 없으면 빈 영역을 만듭니다.
+      editor.ui.registry.addButton('fold', {
+        icon: 'accordion',
+        text: '접기',
+        tooltip: '접기/펼치기 영역 넣기 (스포일러, 긴 공략 등)',
+        onAction: function () {
+          // 선택한 문단이 있으면 → 그 문단들을 접는 영역의 "내용"으로 감쌈
+          var body = editor.getBody();
+          var tops = [];
+          if (!editor.selection.isCollapsed()) {
+            editor.selection.getSelectedBlocks().forEach(function (b) {
+              while (b && b.parentNode !== body) b = b.parentNode;
+              if (b && tops.indexOf(b) < 0 && b.nodeName !== 'DETAILS') tops.push(b);
+            });
+          }
+          if (tops.length) {
+            editor.undoManager.transact(function () {
+              var d = editor.dom.create('details', { 'class': 'mce-accordion', open: 'open' });
+              var s = editor.dom.create('summary', {}, '제목 (누르면 펼쳐집니다)');
+              d.appendChild(s);
+              body.insertBefore(d, tops[0]);
+              tops.forEach(function (b) { d.appendChild(b); });
+              editor.selection.select(s, true);
+            });
+            editor.nodeChanged();
+            return;
+          }
+          // 선택이 없으면 → 빈 영역 삽입
+          var before = body.querySelectorAll('details').length;
+          editor.execCommand('InsertAccordion');
+          var all = editor.getBody().querySelectorAll('details');
+          if (all.length <= before) return;
+          // 새로 생긴 영역: 영문 안내 문구를 한글로 바꾸고 제목 칸을 선택
+          var d = editor.selection.getNode().closest('details') || all[all.length - 1];
+          var sum = d.querySelector('summary');
+          if (sum && /^Accordion summary/i.test(sum.textContent)) sum.textContent = '제목 (누르면 펼쳐집니다)';
+          d.querySelectorAll('p').forEach(function (p) {
+            if (/^Accordion body/i.test(p.textContent)) p.textContent = '여기에 접어 둘 내용을 쓰세요.';
+          });
+          if (sum) editor.selection.select(sum, true);
+          editor.undoManager.add();
+        }
+      });
+      // 글에는 항상 "접힌 상태"로 저장하고, 편집 화면에서는 모두 펼쳐서 보여줌
+      editor.on('PreProcess', function (e) {
+        Array.prototype.forEach.call(e.node.querySelectorAll('details'), function (d) { d.removeAttribute('open'); });
+      });
+      editor.on('SetContent', function () {
+        Array.prototype.forEach.call(editor.getBody().querySelectorAll('details'), function (d) { d.setAttribute('open', 'open'); });
+      });
+      editor.ui.registry.addContextToolbar('fold-tools', {
+        predicate: function (node) { return !!(node.closest && node.closest('details')); },
+        items: 'accordiontoggle accordionremove',
+        position: 'node',
+        scope: 'node'
+      });
+
+      editor.ui.registry.addButton('multiupload', {
+        icon: 'gallery',
+        text: '사진 여러 장',
+        tooltip: '이미지 여러 장 한번에 올리기',
+        onAction: function () {
+          picker.onchange = function () {
+            var files = picker.files;
+            insertFiles(editor, files).finally(function () { picker.value = ''; });
+          };
+          picker.click();
+        }
+      });
+
+      editor.ui.registry.addMenuButton('fontweight', {
+        text: '굵기',
+        tooltip: '글자 굵기',
+        fetch: function (cb) {
+          cb(WEIGHTS.map(function (w) {
+            return {
+              type: 'menuitem',
+              text: w[0] + ' (' + w[1] + ')',
+              onAction: function () {
+                WEIGHTS.forEach(function (x) { editor.formatter.remove('fw' + x[1]); });
+                editor.formatter.apply('fw' + w[1]);
+              }
+            };
+          }));
+        }
+      });
+    }
+  });
+
+  // ---------- 기본 편집 / HTML 탭 ----------
+  var tabs = document.querySelectorAll('.editor-tabs [data-mode]');
+  function setMode(mode) {
+    var editor = tinymce.get('editor-area');
+    if (!editor) return;
+    if (mode === 'html' && !htmlMode) {
+      htmlArea.value = editor.getContent();
+      editor.getContainer().style.display = 'none';
+      htmlArea.hidden = false;
+      htmlArea.focus();
+      htmlMode = true;
+    } else if (mode === 'visual' && htmlMode) {
+      editor.setContent(htmlArea.value);
+      htmlArea.hidden = true;
+      editor.getContainer().style.display = '';
+      htmlMode = false;
+    }
+    tabs.forEach(function (t) { t.classList.toggle('on', t.dataset.mode === mode); });
+  }
+  tabs.forEach(function (t) { t.addEventListener('click', function () { setMode(t.dataset.mode); }); });
+
+  // HTML 편집창에서 Tab 키 = 들여쓰기
+  htmlArea.addEventListener('keydown', function (e) {
+    if (e.key !== 'Tab') return;
+    e.preventDefault();
+    var s = htmlArea.selectionStart, en = htmlArea.selectionEnd;
+    htmlArea.setRangeText('  ', s, en, 'end');
+  });
+
+  // ---------- 저장 ----------
+  form.addEventListener('submit', function (e) {
+    var editor = tinymce.get('editor-area');
+    if (pending > 0) {
+      e.preventDefault();
+      alert('이미지 업로드가 끝난 뒤 저장해 주세요.');
+      return;
+    }
+    if (!editor) return; // 에디터 로드 실패 시 기존 내용 유지
+    if (/<img[^>]+src="(blob:|data:)/i.test(htmlMode ? htmlArea.value : editor.getContent())) {
+      e.preventDefault();
+      alert('아직 업로드 중인 이미지가 있습니다. 잠시 후 다시 저장해 주세요.');
+      return;
+    }
+    // HTML 탭에서 저장하면 입력한 소스를 그대로 저장
+    contentField.value = htmlMode ? htmlArea.value : editor.getContent();
+    editor.setDirty(false);
+    if (editor.plugins.autosave) editor.plugins.autosave.removeDraft(false);
+  });
+})();

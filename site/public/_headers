@@ -1,0 +1,12 @@
+/assets/*
+  Cache-Control: public, max-age=2592000
+  X-Content-Type-Options: nosniff
+
+/assets/fonts/*.woff2
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+# 편집기(TinyMCE) 파일: 버전이 고정돼 있어 오래 캐시
+/vendor/*
+  Cache-Control: public, max-age=2592000
+  X-Content-Type-Options: nosniff

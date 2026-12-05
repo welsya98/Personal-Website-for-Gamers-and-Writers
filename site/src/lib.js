@@ -1,0 +1,395 @@
+// 공통 함수: HTML 이스케이프, 날짜, 요약문, DB 설정값, 로그인(서명 쿠키), 비밀번호 해시
+import { DEFAULT_SITE, SESSION_DAYS } from './config.js';
+
+const enc = new TextEncoder();
+
+// ---------- 문자열 ----------
+const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' };
+export function h(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
+}
+
+// ---------- 사이트 설정 (settings 테이블, 없으면 config.js 기본값) ----------
+// 헤더 안 사이트 이름 글꼴 (설정 → 디자인 → 사이트 이름). [값, 설정 화면 이름]
+// 나눔손글씨는 public/assets/fonts/nanum/<값>.css (64글자씩 나눈 웹폰트 → 화면에 쓰인 글자 조각만 받음)
+export const TITLE_FONTS = [
+  ['pretendard', '프리텐다드 (기본)'],
+  ['maruburi', '마루 부리'],
+  ['neuris', '나눔손글씨 느릿느릿체'],
+  ['baeeunhye', '나눔손글씨 배은혜체'],
+  ['sonpyeonji', '나눔손글씨 손편지체'],
+  ['amsterdam', '나눔손글씨 암스테르담'],
+  ['dobi', '나눔손글씨 행복한 도비'],
+];
+export const HAND_FONTS = TITLE_FONTS.slice(2).map(([k]) => k);
+export const titleFontOf = (v) => (TITLE_FONTS.some(([k]) => k === v) ? v : 'pretendard');
+
+/** 매 요청마다 한 번 읽음. home_html(첫 페이지 내용)은 용량이 클 수 있어 제외 (첫 페이지에서만 따로 읽음) */
+export async function loadSite(env) {
+  let s = {};
+  try {
+    const { results } = await env.DB.prepare("SELECT k, v FROM settings WHERE k <> 'home_html'").all();
+    s = Object.fromEntries(results.map((r) => [r.k, r.v]));
+  } catch (e) {
+    if (!/no such table/i.test(String(e && e.message))) throw e; // 설치 전
+  }
+  let categories = DEFAULT_SITE.categories;
+  try {
+    const parsed = JSON.parse(s.categories || 'null');
+    if (Array.isArray(parsed) && parsed.length) categories = parsed;
+  } catch { /* 기본값 사용 */ }
+  // 프로필 편집 내용 (닉네임·사진·꾸미기 색을 꺼내 씀). 없거나 깨졌으면 빈 값
+  let pf = {};
+  try { pf = JSON.parse(s.profile_data || 'null') || {}; } catch { /* 없음 */ }
+  return {
+    title: s.site_title || DEFAULT_SITE.title,
+    titleSaved: !!s.site_title, // 사이트 제목을 직접 저장했는지 (설정 화면 입력란을 비워 둘지 정할 때 씀)
+    desc: s.site_desc ?? DEFAULT_SITE.desc,
+    allLabel: s.all_label || DEFAULT_SITE.allLabel,
+    profileLabel: s.profile_label || DEFAULT_SITE.profileLabel,
+    profileEnabled: s.profile_enabled == null ? DEFAULT_SITE.profileEnabled : s.profile_enabled === '1',
+    profileHasContent: s.profile_has_content === '1',
+    // 관리자 닉네임: 프로필 편집의 "닉네임" → 없으면 '무명' (댓글 작성자 이름 등에 사용).
+    // 예전에는 메뉴 이름('소개')을 대신 썼는데, 댓글에 '소개'라고 나오는 게 어색해서 바꿈
+    adminNick: String(pf.nickname || '').trim() || '무명',
+    // 프로필 편집에서 올린 프로필 사진 + 그 테두리 색 (왼쪽 메뉴의 프로필 버튼 위에 표시, 사진이 없으면 '')
+    adminPhoto: /^\/uploads\/\d{4}\/\d{2}\/[\w-]+\.(jpg|png|gif|webp|avif)$/.test(String(pf.photo || '')) ? String(pf.photo) : '',
+    adminPhotoRing: normColor((pf.colors || {}).soft) || DEFAULT_PF_SOFT,
+    // 사이트 포인트 색 (#rrggbb, 없으면 '' = 기본 보라 #7044c4)
+    accentColor: /^#[0-9a-f]{6}$/i.test(s.accent_color || '') ? s.accent_color.toLowerCase() : '',
+    // 파비콘(브라우저 탭 아이콘): 설정 → 디자인에서 올린 PNG. 비어 있으면 아이콘 없음
+    favicon: /^\/uploads\/\d{4}\/\d{2}\/[\w-]+\.png$/.test(s.favicon || '') ? s.favicon : '',
+    // 헤더 안 사이트 이름 정렬: left(기본, 본문·메뉴 왼쪽 끝에 맞춤) / center / right
+    titleAlign: ['center', 'right'].includes(s.title_align) ? s.title_align : 'left',
+    // 헤더 안 사이트 이름 글꼴 (TITLE_FONTS 중 하나, 기본 프리텐다드)
+    titleFont: titleFontOf(s.title_font),
+    // 사이트 이름 굵게 (기본 켬)
+    titleBold: s.title_bold !== '0',
+    // 사이트 이름 밑 물결 밑줄 (기본 끔)
+    titleWave: s.title_wave === '1',
+    // 물결 밑줄 색: accent(포인트 색, 기본) / text(사이트 이름 글자색)
+    titleWaveColor: s.title_wave_color === 'text' ? 'text' : 'accent',
+    categories,
+    secret: s.secret || null,
+    adminHash: s.admin_hash ?? null,
+  };
+}
+
+/**
+ * 설정 화면의 소분류 탭 줄 (디자인·관리 탭이 같이 씀. 동작은 settings.js).
+ * subs: [[이름, 표시 글자], …]  open: 처음 열 소분류(실행 직후 등 — 없으면 마지막에 보던 것)
+ * 자바스크립트가 꺼져 있으면 탭 줄은 숨은 채로 모든 소분류가 차례로 보임
+ */
+export function subTabs(subs, label, open = '') {
+  return `<nav class="set-subtabs" role="tablist" aria-label="${h(label)}" data-subtabs ${open ? `data-sub-open="${h(open)}"` : ''} hidden>
+      ${subs.map(([k, name], i) => `<button type="button" role="tab" id="sub-${k}" aria-controls="subpanel-${k}" data-sub="${k}" aria-selected="${i === 0}" ${i ? 'tabindex="-1"' : ''}>${name}</button>`).join('')}
+    </nav>`;
+}
+
+export function findCat(site, key) {
+  return site.categories.find((x) => x.key === key) || null;
+}
+
+// 기본 색 (설정에서 바꾸지 않았을 때)
+export const DEFAULT_ACCENT = '#7044c4';     // 사이트 포인트 색
+export const DEFAULT_PF_SOFT = '#efe8fb';    // 프로필: 프로필 사진 테두리·키워드 배경
+export const DEFAULT_PF_INK = '#5a2ead';     // 프로필: 키워드 글씨
+
+/** 색 입력칸: 색 고르기 + 색상 코드(#RRGGBB) 직접 입력 + 기본값으로 */
+export function colorField(name, value, def, label = '') {
+  const v = normColor(value) || def;
+  return `<div class="color-field" data-color-field data-default="${def}">
+    ${label ? `<span class="color-label">${h(label)}</span>` : ''}
+    <input type="color" value="${v}" data-color-pick aria-label="${h(label || '색')} 고르기">
+    <input type="text" ${name.startsWith('data-') ? name : `name="${name}"`} value="${v.toUpperCase()}" maxlength="7" spellcheck="false" autocomplete="off" data-color-code aria-label="${h(label || '색')} 코드" placeholder="${def.toUpperCase()}">
+    <button type="button" class="btn sm" data-color-reset>기본값 ${def.toUpperCase()}</button>
+  </div>`;
+}
+
+/** 색상 코드 검사·정리: '#7044C4' / '7044c4' / '#74c' → '#7744cc', 아니면 '' */
+export function normColor(v) {
+  let s = String(v || '').trim().replace(/^#/, '').toLowerCase();
+  if (/^[0-9a-f]{3}$/.test(s)) s = s.split('').map((ch) => ch + ch).join('');
+  return /^[0-9a-f]{6}$/.test(s) ? '#' + s : '';
+}
+
+export function categoryName(site, key) {
+  const cat = findCat(site, key);
+  return cat ? cat.name : key;
+}
+
+export function stars(n) {
+  n = Math.max(0, Math.min(5, parseInt(n, 10) || 0));
+  return '★'.repeat(n) + '☆'.repeat(5 - n);
+}
+
+export function mbSubstr(s, len) {
+  return Array.from(String(s ?? '')).slice(0, len).join('');
+}
+
+const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', hellip: '…', middot: '·', copy: '©' };
+export function decodeEntities(s) {
+  return String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+    if (e[0] === '#') {
+      const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      try { return String.fromCodePoint(code); } catch { return m; }
+    }
+    return NAMED[e.toLowerCase()] ?? m;
+  });
+}
+
+/** HTML 본문 → 목록용 요약문 */
+export function excerpt(html, len = 160) {
+  let s = String(html);
+  s = s.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+  s = s.replace(/<(br|\/p|\/div|\/h\d|\/li|\/blockquote)[^>]*>/gi, ' ');
+  s = s.replace(/<[^>]*>/g, '');
+  s = stripYouTubeMarks(decodeEntities(s)).replace(/[\s ]+/g, ' ').trim();
+  const chars = Array.from(s);
+  return chars.length > len ? chars.slice(0, len).join('') + '…' : s;
+}
+
+/** 본문 첫 이미지 src */
+export function firstImageSrc(html) {
+  const m = /<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/i.exec(String(html));
+  return m ? decodeEntities(m[1]) : null;
+}
+
+/** 본문 출력 시 이미지 지연 로딩 적용 + #유튜브주소 → 영상 */
+export function renderContent(html) {
+  const s = String(html).replace(/<img\b(?![^>]*\bloading\s*=)/gi, '<img loading="lazy" decoding="async"');
+  return wrapPlainUrls(embedYouTube(s));
+}
+
+// ---------- 유튜브 영상 넣기 ----------
+// 본문에 "#https://youtu.be/영상ID" 처럼 샵(#) 바로 뒤에 유튜브 주소를 적으면 그 자리에 영상을 넣음.
+// youtu.be 단축 주소, youtube.com/watch?v=, /shorts/, /live/, /embed/ 모두 됨. ?t=90 같은 시작 시간도 반영.
+// 주소가 링크(<a>)로 바뀌어 있어도 됨. 샵이 없는 그냥 주소는 건드리지 않음.
+const YT_URL = String.raw`https?:\/\/(?:www\.|m\.)?(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:[^\s<"]*?&(?:amp;)?)?v=|shorts\/|live\/|embed\/))([\w-]{11})([^\s<"]*)`;
+const YT_MARK = String.raw`#\s*(?:<a\b[^>]*>\s*)?` + YT_URL + String.raw`\s*(?:<\/a>)?`;
+// 한 문단에 #주소만 있으면 문단째 영상으로 바꿈 (빈 문단이 남지 않게)
+const YT_PARA_RE = new RegExp(String.raw`<p\b[^>]*>\s*(?:&nbsp;|\s)*` + YT_MARK + String.raw`(?:&nbsp;|\s|<br\s*\/?>)*<\/p>`, 'gi');
+const YT_INLINE_RE = new RegExp(YT_MARK, 'gi');
+
+function ytEmbed(id, rest) {
+  const t = /[?&](?:amp;)?(?:t|start)=(\d+)s?\b/.exec(rest || '');
+  const start = t ? `?start=${t[1]}` : '';
+  // 영상 ID 는 [영문·숫자·_-] 11자로만 받으므로 그대로 넣어도 안전
+  return `<div class="yt-embed"><iframe src="https://www.youtube-nocookie.com/embed/${id}${start}" title="YouTube 동영상" loading="lazy" ` +
+    `allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" ` +
+    `referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>`;
+}
+
+function embedYouTube(html) {
+  return String(html)
+    .replace(YT_PARA_RE, (m, id, rest) => ytEmbed(id, rest))
+    .replace(YT_INLINE_RE, (m, id, rest) => ytEmbed(id, rest));
+}
+
+/** 요약문용: #유튜브주소 표시는 빼기 */
+function stripYouTubeMarks(text) {
+  return String(text).replace(new RegExp(String.raw`#\s*` + YT_URL, 'gi'), ' ');
+}
+
+/**
+ * 본문 글자 속 긴 덩어리(주소 https://…, 12글자 이상 영문·숫자 등 띄어쓰기 없는 비한글 문자열)를
+ * <span class="brk"> 로 감쌈 → CSS에서 아무 글자에서나 줄바꿈되게. (양쪽 정렬 시 앞 줄이 벌어지는 것 방지)
+ * 짧은 영어 단어는 그대로 둠. 태그 안(속성값)과 <script>/<style>/<a>/<pre>/<code>/<textarea> 안은 건드리지 않음.
+ */
+function wrapPlainUrls(html) {
+  const parts = html.split(/(<[^>]*>)/);
+  const skipTags = /^(script|style|a|pre|code|textarea)$/i;
+  let skip = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part.startsWith('<')) {
+      const m = /^<(\/?)([a-z0-9]+)/i.exec(part);
+      if (m && skipTags.test(m[2]) && !/\/>$/.test(part)) skip += m[1] ? (skip > 0 ? -1 : 0) : 1;
+      continue;
+    }
+    if (skip === 0) {
+      // 띄어쓰기·한글이 아닌 문자가 12자 이상 이어진 덩어리 (엔티티 &amp; 등은 그대로 포함되어 깨지지 않음)
+      parts[i] = part.replace(/[^\s ᄀ-ᇿ㄰-㆏가-힯]{12,}/g, (u) => `<span class="brk">${u}</span>`);
+    }
+  }
+  return parts.join('');
+}
+
+// ---------- 날짜 (DB에는 한국 시간 'YYYY-MM-DD HH:MM:SS' 문자열로 저장) ----------
+export function nowKst() {
+  return new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+export function fmtDate(dt, withTime = true) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(String(dt));
+  if (!m) return String(dt);
+  const d = `${m[1]}. ${+m[2]}. ${+m[3]}.`;
+  return withTime ? `${d} ${m[4]}:${m[5]}` : d;
+}
+
+export function isoKst(dt) {
+  return String(dt).replace(' ', 'T') + '+09:00';
+}
+
+// ---------- 설정값 (settings 테이블) ----------
+export async function getSetting(env, key) {
+  const row = await env.DB.prepare('SELECT v FROM settings WHERE k = ?').bind(key).first();
+  return row ? row.v : null;
+}
+
+/** 설정값 저장 문장 (여러 개를 DB.batch 로 한 번에 실행할 때 사용) */
+export function upsertStmt(env, key, value) {
+  return env.DB.prepare('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').bind(key, value);
+}
+
+export async function setSetting(env, key, value) {
+  await upsertStmt(env, key, value).run();
+}
+
+// ---------- 응답 공통 보안 헤더 (app.js·comments.js 가 함께 씀) ----------
+export function baseHeaders(extra = {}) {
+  return {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'X-Frame-Options': 'SAMEORIGIN',
+    // 이 주소는 앞으로 1년간 HTTPS 로만 접속 (공용 와이파이 등에서 http 로 가로채는 공격 방지. http 로컬 테스트에는 영향 없음)
+    'Strict-Transport-Security': 'max-age=31536000',
+    // 쓰지 않는 기기 기능(카메라·마이크·위치·결제·USB 등)은 이 사이트에서 아예 못 쓰게
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), interest-cohort=()',
+    // 화면을 바꾸지 않는 최소한의 콘텐츠 보안 정책: 플러그인(object·embed) 금지, <base> 로 주소 기준 바꾸기 금지,
+    // 다른 사이트가 이 사이트를 액자(iframe)에 넣기 금지, 폼은 이 사이트로만 보냄.
+    // (인라인 스크립트·외부 글꼴·유튜브 영상은 그대로 동작. 사진 응답은 serveUpload 가 더 엄격한 값으로 덮어씀)
+    'Content-Security-Policy': "object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'",
+    ...extra,
+  };
+}
+
+// ---------- 접속한 사람 구분 (로그인 잠금·댓글 도배 방지용) ----------
+/**
+ * IP 원문은 저장하지 않고 해시만. IPv6 는 앞 64비트(/64)로 묶어서 셈:
+ * 집·휴대폰 하나가 보통 /64 묶음 전체를 받아 주소를 마음대로 바꿀 수 있어서, 주소 하나씩 세면 잠금을 쉽게 피해 감.
+ * @param {string} purpose 'login' / 'comment' 처럼 용도별로 다른 값이 나오게 하는 구분자
+ */
+export async function ipHash(request, secret, purpose) {
+  const d = await crypto.subtle.digest('SHA-256', enc.encode(`${purpose}|${secret || ''}|${ipGroup(request.headers.get('CF-Connecting-IP') || '')}`));
+  return [...new Uint8Array(d)].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** IPv4 는 그대로, IPv6 는 앞 4묶음(/64)만. '::' 줄임 표기도 풀어서 계산 */
+function ipGroup(ip) {
+  ip = String(ip).trim();
+  // '::ffff:203.0.113.9' 처럼 IPv6 모양에 IPv4 가 들어 있으면 IPv4 부분만 씀
+  // (그대로 /64 로 묶으면 이런 주소를 쓰는 모든 사람이 한 칸을 같이 써서, 한 사람이 틀리면 모두가 잠김)
+  const v4 = /(\d{1,3}(?:\.\d{1,3}){3})$/.exec(ip);
+  if (v4) return v4[1];
+  if (!ip.includes(':')) return ip;
+  const [head, tail = ''] = ip.toLowerCase().split('::');
+  const a = head ? head.split(':') : [];
+  const b = ip.includes('::') && tail ? tail.split(':') : [];
+  const full = ip.includes('::') ? [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b] : a;
+  return full.slice(0, 4).map((x) => parseInt(x || '0', 16).toString(16)).join(':') + '::/64';
+}
+
+// ---------- 암호 관련 ----------
+
+export function randomHex(bytes = 16) {
+  const a = crypto.getRandomValues(new Uint8Array(bytes));
+  return [...a].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function toB64(buf) {
+  return btoa(String.fromCharCode(...new Uint8Array(buf)));
+}
+function fromB64(s) {
+  return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+}
+
+/** 길이가 같을 때만 비교하는 상수 시간 비교 */
+function safeEqual(a, b) {
+  a = String(a); b = String(b);
+  if (a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+async function hmacHex(secret, msg) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(msg));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// PBKDF2-SHA256. Workers 무료 요금제의 CPU 한도(요청당 10ms)를 넘지 않도록 정한 반복 횟수 (약 2ms).
+// 유료 요금제라면 100000(Workers 최대치)까지 올려도 됩니다. 횟수는 해시에 함께 저장되므로 바꿔도 기존 비밀번호는 그대로 동작합니다.
+const PBKDF2_ITER = 20000;
+
+async function pbkdf2(password, salt, iter) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, key, 256);
+}
+
+export async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const bits = await pbkdf2(password, salt, PBKDF2_ITER);
+  return `pbkdf2$${PBKDF2_ITER}$${toB64(salt)}$${toB64(bits)}`;
+}
+
+export async function verifyPassword(password, stored) {
+  const p = String(stored || '').split('$');
+  if (p.length !== 4 || p[0] !== 'pbkdf2') return false;
+  const bits = await pbkdf2(password, fromB64(p[2]), parseInt(p[1], 10));
+  return safeEqual(toB64(bits), p[3]);
+}
+
+// ---------- 로그인 세션 (서버 저장소 없이 서명된 쿠키) ----------
+const COOKIE ='site_s';
+
+export function getCookie(request, name) {
+  const c = request.headers.get('Cookie') || '';
+  for (const part of c.split(/;\s*/)) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i) === name) return decodeURIComponent(part.slice(i + 1));
+  }
+  return null;
+}
+
+/** 쿠키 검증 → { admin, nonce } */
+export async function readSession(request, secret) {
+  const raw = getCookie(request, COOKIE);
+  if (!raw) return { admin: false };
+  const [exp, nonce, sig] = raw.split('.');
+  if (!exp || !nonce || !sig || Date.now() > parseInt(exp, 10)) return { admin: false };
+  if (!secret) return { admin: false };
+  const ok = safeEqual(await hmacHex(secret, `${exp}.${nonce}`), sig);
+  return ok ? { admin: true, nonce, secret } : { admin: false };
+}
+
+export async function makeSessionCookie(env, secure) {
+  const secret = await getSetting(env, 'secret');
+  const exp = Date.now() + SESSION_DAYS * 86400e3;
+  const nonce = randomHex(16);
+  const sig = await hmacHex(secret, `${exp}.${nonce}`);
+  return `${COOKIE}=${exp}.${nonce}.${sig}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure ? '; Secure' : ''}`;
+}
+
+export function clearSessionCookie(secure) {
+  return `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`;
+}
+
+/** 관리자용 CSRF 토큰 (세션 쿠키에 묶임) */
+export async function csrfToken(session) {
+  if (!session.admin) return '';
+  return (await hmacHex(session.secret, 'csrf:' + session.nonce)).slice(0, 40);
+}
+
+export async function csrfOk(session, token) {
+  if (!session.admin || typeof token !== 'string') return false;
+  return safeEqual(await csrfToken(session), token);
+}
+
+/** POST 요청이 같은 사이트에서 왔는지 (로그인·설치 폼용) */
+export function sameOrigin(request) {
+  const origin = request.headers.get('Origin');
+  if (!origin) return true; // 일부 구형 브라우저는 Origin을 보내지 않음 (SameSite 쿠키로 보완)
+  return origin === new URL(request.url).origin;
+}

@@ -1,0 +1,126 @@
+/* 프로필 페이지 편집: 항목 추가·삭제·순서 바꾸기, 키워드, 프로필 사진(정사각형으로 잘라 올리기) */
+(function () {
+  'use strict';
+  var form = document.getElementById('profile-form');
+  if (!form) return;
+
+  // ---------- 좋아하는 것 / 기록: 줄 추가·삭제·위아래 ----------
+  form.addEventListener('click', function (e) {
+    var add = e.target.closest('[data-add]');
+    if (add) {
+      var name = add.dataset.add;
+      var list = form.querySelector('[data-list="' + name + '"]');
+      var tpl = form.querySelector('template[data-tpl="' + name + '"]');
+      var row = tpl.content.firstElementChild.cloneNode(true);
+      list.appendChild(row);
+      var first = row.querySelector('input, textarea');
+      if (first) first.focus();
+      return;
+    }
+    var btn = e.target.closest('.pe-btns button[data-act]');
+    if (btn) {
+      var r = btn.closest('.pe-row');
+      var act = btn.dataset.act;
+      if (act === 'up' && r.previousElementSibling) r.parentNode.insertBefore(r, r.previousElementSibling);
+      if (act === 'down' && r.nextElementSibling) r.parentNode.insertBefore(r.nextElementSibling, r);
+      if (act === 'del') r.remove();
+    }
+  });
+
+  // ---------- 키워드 ----------
+  var tags = form.querySelector('[data-tags]');
+  var tagInput = form.querySelector('[data-tag-input]');
+  function addTag() {
+    var parts = tagInput.value.split(/[,\n]/);
+    parts.forEach(function (raw) {
+      var k = raw.trim().replace(/^#+/, '').trim();
+      if (!k) return;
+      var exists = Array.prototype.some.call(tags.children, function (li) { return li.dataset.k === k; });
+      if (exists) return;
+      var li = document.createElement('li');
+      li.dataset.k = k;
+      li.textContent = '#' + k;
+      var x = document.createElement('button');
+      x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', k + ' 빼기');
+      li.appendChild(x);
+      tags.appendChild(li);
+    });
+    tagInput.value = '';
+    tagInput.focus();
+  }
+  tagInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addTag(); }
+  });
+  form.querySelector('[data-tag-add]').addEventListener('click', addTag);
+  tags.addEventListener('click', function (e) {
+    if (e.target.matches('button')) e.target.closest('li').remove();
+  });
+
+  // ---------- 프로필 사진: 가운데를 정사각형으로 잘라 480px JPEG로 올림 ----------
+  var photoIn = form.querySelector('[data-f-photo]');
+  var prev = form.querySelector('[data-photo-prev]');
+  var status = form.querySelector('[data-photo-status]');
+  var fileIn = form.querySelector('[data-photo-file]');
+  function showPhoto(url) {
+    photoIn.value = url || '';
+    prev.innerHTML = url ? '<img src="' + url + '" alt="">' : '<em>사진 없음</em>';
+  }
+  form.querySelector('[data-photo-clear]').addEventListener('click', function () { showPhoto(''); status.textContent = '저장을 눌러야 적용됩니다.'; });
+  fileIn.addEventListener('change', async function () {
+    var f = fileIn.files && fileIn.files[0];
+    if (!f) return;
+    status.textContent = '올리는 중…';
+    try {
+      var bmp = await createImageBitmap(f);
+      var side = Math.min(bmp.width, bmp.height);
+      var out = Math.min(480, side);
+      var c = document.createElement('canvas');
+      c.width = c.height = out;
+      var ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, out, out);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, out, out);
+      var blob = await new Promise(function (r) { c.toBlob(r, 'image/jpeg', 0.9); });
+      var fd = new FormData();
+      fd.append('file', blob, 'profile.jpg');
+      fd.append('width', out); fd.append('height', out);
+      var res = await fetch('/upload', { method: 'POST', headers: { 'X-CSRF-Token': form.dataset.csrf }, body: fd });
+      var j = await res.json();
+      if (!res.ok || !j.location) throw new Error(j.error || '업로드 실패');
+      showPhoto(j.location);
+      status.textContent = '올렸습니다. 저장을 눌러야 적용됩니다.';
+    } catch (err) {
+      status.textContent = err.message || '올리지 못했습니다.';
+    } finally {
+      fileIn.value = '';
+    }
+  });
+
+  // ---------- 저장: 화면의 내용을 JSON으로 모아 보냄 ----------
+  function val(root, sel) { var el = root.querySelector(sel); return el ? el.value : ''; }
+  form.addEventListener('submit', function () {
+    if (tagInput.value.trim()) addTag(); // 입력만 하고 추가를 안 누른 키워드도 포함
+    var titles = {};
+    form.querySelectorAll('[data-title]').forEach(function (i) { titles[i.dataset.title] = i.value; });
+    var data = {
+      photo: photoIn.value,
+      colors: {
+        soft: val(form, '[data-pf-color="soft"]'),
+        ink: val(form, '[data-pf-color="ink"]')
+      },
+      eyebrow: val(form, '[data-f="eyebrow"]'),
+      nickname: val(form, '[data-f="nickname"]'),
+      tagline: val(form, '[data-f="tagline"]'),
+      intro: val(form, '[data-f="intro"]'),
+      titles: titles,
+      likes: Array.prototype.map.call(form.querySelectorAll('[data-list="likes"] .pe-row'), function (r) {
+        return { label: val(r, '[data-f="label"]'), text: val(r, '[data-f="text"]') };
+      }),
+      keywords: Array.prototype.map.call(tags.children, function (li) { return li.dataset.k; }),
+      records: Array.prototype.map.call(form.querySelectorAll('[data-list="records"] .pe-row'), function (r) {
+        return { year: val(r, '[data-f="year"]'), title: val(r, '[data-f="title"]'), desc: val(r, '[data-f="desc"]') };
+      })
+    };
+    document.getElementById('profile-json').value = JSON.stringify(data);
+  });
+})();

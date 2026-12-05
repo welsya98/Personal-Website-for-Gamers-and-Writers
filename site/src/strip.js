@@ -1,0 +1,136 @@
+// 업로드 이미지에서 위치 정보(GPS) 등 개인정보 메타데이터 제거
+// - JPEG: EXIF 안의 GPS 정보만 지움(회전 정보 등은 유지), XMP·Photoshop(IPTC) 블록은 통째로 제거
+// - PNG : eXIf·텍스트 청크 제거
+// - WebP: EXIF·XMP 청크 제거
+// 분석 중 이상한 구조를 만나면 해당 메타데이터 블록을 통째로 버림(안전한 쪽으로)
+
+export function stripMetadata(buf, ext) {
+  try {
+    if (ext === 'jpg') return stripJpeg(buf);
+    if (ext === 'png') return stripPng(buf);
+    if (ext === 'webp') return stripWebp(buf);
+  } catch {
+    /* 실패하면 원본 유지 (아래에서 다시 시도하지 않음) */
+  }
+  return buf;
+}
+
+const ascii = (b, s, e) => String.fromCharCode(...b.subarray(s, e));
+
+// ---------- JPEG ----------
+function stripJpeg(b) {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return b;
+  const out = [b.subarray(0, 2)];
+  let i = 2;
+  while (i + 4 <= b.length) {
+    if (b[i] !== 0xff) return b; // 구조가 이상하면 손대지 않음
+    const marker = b[i + 1];
+    if (marker === 0xda) { out.push(b.subarray(i)); return concat(out); } // SOS: 여기부터 화상 데이터
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { out.push(b.subarray(i, i + 2)); i += 2; continue; }
+    const len = (b[i + 2] << 8) | b[i + 3];
+    const end = i + 2 + len;
+    if (len < 2 || end > b.length) return b;
+    const seg = b.subarray(i, end);
+    const payload = b.subarray(i + 4, end);
+    if (marker === 0xe1 && ascii(payload, 0, 6) === 'Exif\0\0') {
+      const clean = new Uint8Array(seg); // 복사본에서 GPS만 지움
+      if (removeExifGps(clean.subarray(4 + 6))) out.push(clean); // 실패하면 EXIF 블록을 버림
+    } else if (marker === 0xe1 && ascii(payload, 0, 28) === 'http://ns.adobe.com/xap/1.0/') {
+      // XMP: 위치·기기 정보가 들어 있을 수 있어 제거
+    } else if (marker === 0xe1 && ascii(payload, 0, 34) === 'http://ns.adobe.com/xmp/extension/') {
+      // 확장 XMP도 제거
+    } else if (marker === 0xed) {
+      // APP13 (Photoshop/IPTC): 위치 정보가 들어 있을 수 있어 제거
+    } else {
+      out.push(seg);
+    }
+    i = end;
+  }
+  return b;
+}
+
+/** TIFF(EXIF) 안의 GPS IFD를 0으로 덮어씀. 성공하면 true */
+function removeExifGps(t) {
+  if (t.length < 8) return false;
+  const le = ascii(t, 0, 2) === 'II';
+  if (!le && ascii(t, 0, 2) !== 'MM') return false;
+  const u16 = (o) => (le ? t[o] | (t[o + 1] << 8) : (t[o] << 8) | t[o + 1]);
+  const u32 = (o) => (le ? (t[o] | (t[o + 1] << 8) | (t[o + 2] << 16) | (t[o + 3] << 24)) >>> 0
+                         : ((t[o] << 24) | (t[o + 1] << 16) | (t[o + 2] << 8) | t[o + 3]) >>> 0);
+  if (u16(2) !== 42) return false;
+  const ifd0 = u32(4);
+  if (ifd0 + 2 > t.length) return false;
+  const n0 = u16(ifd0);
+  if (ifd0 + 2 + n0 * 12 > t.length) return false;
+
+  for (let k = 0; k < n0; k++) {
+    const e = ifd0 + 2 + k * 12;
+    if (u16(e) !== 0x8825) continue; // GPSInfo 포인터
+    const gps = u32(e + 8);
+    if (gps + 2 > t.length) return false;
+    const n = u16(gps);
+    if (gps + 2 + n * 12 + 4 > t.length) return false;
+    const SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8 };
+    for (let j = 0; j < n; j++) {
+      const g = gps + 2 + j * 12;
+      const total = (SIZE[u16(g + 2)] || 1) * u32(g + 4);
+      if (total > 4) {
+        const off = u32(g + 8);
+        if (off + total <= t.length) t.fill(0, off, off + total); // 값이 다른 곳에 있으면 그 자리도 지움
+      }
+    }
+    t.fill(0, gps, gps + 2 + n * 12 + 4); // 항목 수 0 + 항목 + 다음 IFD 위치 모두 0
+  }
+  return true;
+}
+
+// ---------- PNG ----------
+function stripPng(b) {
+  if (ascii(b, 1, 4) !== 'PNG') return b;
+  const out = [b.subarray(0, 8)];
+  let i = 8;
+  while (i + 12 <= b.length) {
+    const len = ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+    const type = ascii(b, i + 4, i + 8);
+    const end = i + 12 + len;
+    if (end > b.length) return b;
+    if (!['eXIf', 'tEXt', 'zTXt', 'iTXt'].includes(type)) out.push(b.subarray(i, end));
+    i = end;
+    if (type === 'IEND') break;
+  }
+  return concat(out);
+}
+
+// ---------- WebP ----------
+function stripWebp(b) {
+  if (ascii(b, 0, 4) !== 'RIFF' || ascii(b, 8, 12) !== 'WEBP') return b;
+  const out = [new Uint8Array(12)];
+  out[0].set(b.subarray(0, 12));
+  let i = 12;
+  let vp8x = null;
+  while (i + 8 <= b.length) {
+    const fourcc = ascii(b, i, i + 4);
+    const size = (b[i + 4] | (b[i + 5] << 8) | (b[i + 6] << 16) | (b[i + 7] << 24)) >>> 0;
+    const end = i + 8 + size + (size & 1);
+    if (i + 8 + size > b.length) return b;
+    if (fourcc !== 'EXIF' && fourcc !== 'XMP ') {
+      const chunk = new Uint8Array(b.subarray(i, Math.min(end, b.length)));
+      if (fourcc === 'VP8X') vp8x = chunk;
+      out.push(chunk);
+    }
+    i = end;
+  }
+  if (vp8x) vp8x[8] &= ~(0x08 | 0x04); // VP8X 플래그에서 EXIF·XMP 있음 표시 끄기
+  const res = concat(out);
+  const riff = res.length - 8;
+  res[4] = riff & 0xff; res[5] = (riff >> 8) & 0xff; res[6] = (riff >> 16) & 0xff; res[7] = (riff >>> 24) & 0xff;
+  return res;
+}
+
+function concat(parts) {
+  const n = parts.reduce((a, p) => a + p.length, 0);
+  const r = new Uint8Array(n);
+  let o = 0;
+  for (const p of parts) { r.set(p, o); o += p.length; }
+  return r;
+}
