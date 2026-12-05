@@ -662,12 +662,11 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .nv-toc a { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 12px; padding: 13px 6px; border-bottom: 1px solid var(--line); text-decoration: none; }
 .nv-toc a:hover { background: var(--soft); }
 .nv-ep-title { color: var(--text-strong); font-size: 15.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nv-ep-meta { font-size: 12px; color: var(--sub); white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* 읽던 곳 | 날짜 | 글자 수 | 조회수 — 칸 너비를 고정해 화마다 가로 위치가 같게, 칸 사이는 회색 세로선 */
-.nv-toc .nv-ep-meta { display: grid; grid-template-columns: 4.4em 7.7em 5.8em 6.4em; align-items: center; }
+.nv-toc .nv-ep-meta { display: grid; grid-template-columns: 4.4em 7.7em 5.8em 6.4em; align-items: center; font-size: 12px; color: var(--sub); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .nv-ep-meta > span { text-align: center; line-height: 1.1; }
-.nv-ep-meta > span + span { border-left: 1px solid var(--line); }
-.nv-ep-meta > .nv-m-last:empty + span { border-left-color: transparent; } /* 읽던 곳이 없는 줄은 첫 세로선을 숨김 */
+.nv-ep-meta > span:last-child { text-align: left; padding-left: .8em; } /* 조회수 칸은 왼쪽 정렬 (세로선과 살짝 띄움) */
+.nv-ep-meta > .nv-m-date ~ span { border-left: 1px solid var(--line); } /* 세로선은 날짜 뒤 칸(글자 수·조회수) 앞에만 */
 .nv-toc a.last-read { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .nv-m-last { color: #e8553e; font-weight: 600; } /* "읽던 곳"만 붉은색 (줄 배경은 포인트 색을 연하게 섞은 색 유지, 글씨는 novel.js 가 넣음) */
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .nv-m-last { color: #ff7a63; } }
@@ -707,10 +706,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
   .nv-hero-cover { width: 140px; }
   .nv-hero h1 { font-size: 24px; }
   .nv-toc a { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  /* 휴대폰 목차: 날짜 | 글자 수 | 조회수 | 읽던 곳 (읽던 곳 칸만 맨 뒤로 옮김) */
-  .nv-toc .nv-ep-meta { grid-template-columns: 7.7em 5.8em 6.4em 4.4em; }
-  .nv-ep-meta > .nv-m-last { order: 1; border-left: 1px solid var(--line); }
-  .nv-ep-meta > .nv-m-last:empty, .nv-ep-meta > .nv-m-date { border-left-color: transparent; }
+  /* 휴대폰 목차: 날짜 | 글자 수 | 조회수 ……… 읽던 곳 (읽던 곳 칸만 맨 뒤, 오른쪽 끝으로) */
+  .nv-toc .nv-ep-meta { grid-template-columns: 7.7em 5.8em 6.4em 1fr; }
+  .nv-ep-meta > .nv-m-last { order: 1; text-align: right; padding-right: 8px; } /* 읽던 곳은 세로선 없이 줄 오른쪽 끝에 (줄 여백 6px + 8px = 오른쪽 14px) */
   .nv-entry { --nv-size: 17px; }
   .nv-nav { grid-template-columns: 1fr 1fr; }
   .nv-nav .nv-toc-btn { grid-column: 1 / -1; grid-row: 2; }
