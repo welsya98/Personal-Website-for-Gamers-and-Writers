@@ -5,7 +5,7 @@
 <br>
 
 ## 설치 방법
-1. 초록색 **Code** 버튼을 눌러 `Download ZIP`을 받아 압축을 풉니다.
+1. [최신 릴리스](https://github.com/welsya98/Personal-Website-for-Gamers-and-Writers/releases/latest) 페이지 아래쪽 **Assets**에서 `Source code (zip)`을 받아 압축을 풉니다.
 2. 압축을 푼 폴더 안의 `site` 폴더가 설치 폴더입니다.
 3. [초보자용 설치 가이드](https://github.com/welsya98/Personal-Website-for-Gamers-and-Writers/blob/main/README_SIMPLE.md)의 3번 항목을 따라하면 됩니다. 개발 경험이 없어도 명령어를 복사해서 붙여넣기만 하면 되고, 처음 설치에는 30분~1시간 정도 걸립니다.
    - 내 도메인 연결·설정 변경·백업 방법은 [상세 설치 가이드](https://github.com/welsya98/Personal-Website-for-Gamers-and-Writers/blob/main/README_EXPERT.md)를 보세요.
