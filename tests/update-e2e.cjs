@@ -21,6 +21,7 @@ const ACCOUNT = '0123456789abcdef0123456789abcdef';
 const TOKEN = 'test-cf-token';
 const COMMIT = 'c'.repeat(40);
 const NEW = '9.9.9';
+const CUR = /VERSION = '([^']+)'/.exec(fs.readFileSync(path.join(SITE, 'src', 'version.js'), 'utf8'))[1]; // 지금 버전
 const STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'site-update-e2e-'));
 const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'site-update-rel-'));
 const results = [];
@@ -182,7 +183,7 @@ async function startSite() {
     // 설정 → 관리 → 업데이트 탭에서 업데이트 화면으로
     await A.goto(B + '/settings#manage');
     await A.click('#sub-update');
-    check('설정 관리 탭에 지금 버전 표시', (await A.locator('#subpanel-update').innerText()).includes('2.0.0'));
+    check('설정 관리 탭에 지금 버전 표시', (await A.locator('#subpanel-update').innerText()).includes(CUR));
     await Promise.all([A.waitForNavigation(), A.click('#subpanel-update a[href="/settings/update"]')]);
     check('보안 토큰 없으면 거부', (await api('check', {}, '')).status === 400);
 
@@ -208,7 +209,7 @@ async function startSite() {
     mock.release = signed({ ...manifest, repo: 'someone/else' });
     x = await api('check');
     check('다른 저장소의 릴리스는 거부', x.status === 400 && /다른 저장소/.test(x.j.error));
-    mock.release = signed({ ...manifest, version: '2.0.0' });
+    mock.release = signed({ ...manifest, version: CUR });
     x = await api('check');
     check('같은 버전이면 새 버전 없음', x.status === 200 && x.j.newer === false);
     check('같은 버전은 설치 시작 거부', (await api('start')).status === 400);
@@ -248,7 +249,7 @@ async function startSite() {
     check('배포: 캐시 규칙(_headers)은 배포 정보 안에', d.metadata.assets && d.metadata.assets.config && d.metadata.assets.config._headers === manifest.headers && d.extraParts.length === 0);
     await A.waitForLoadState('load');
     await A.goto(B + '/settings/update');
-    check('기록에 "2.0.0 → 9.9.9"', (await A.locator('.update-history').innerText()).includes('2.0.0 → ' + NEW));
+    check(`기록에 "${CUR} → ${NEW}"`, (await A.locator('.update-history').innerText()).includes(CUR + ' → ' + NEW));
     check('하다 만 업데이트 안내 없음 (작업 정리됨)', !(await A.content()).includes('하다 만 업데이트'));
 
     // 되돌리기
