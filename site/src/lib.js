@@ -28,7 +28,7 @@ export const titleFontOf = (v) => (TITLE_FONTS.some(([k]) => k === v) ? v : 'pre
 export async function loadSite(env) {
   let s = {};
   try {
-    const { results } = await env.DB.prepare("SELECT k, v FROM settings WHERE k NOT IN ('home_html', 'update_job', 'update_history')").all(); // 업데이트 작업 기록은 매 요청마다 읽을 필요 없음
+    const { results } = await env.DB.prepare("SELECT k, v FROM settings WHERE k NOT IN ('home_html', 'update_job', 'update_history', 'update_manifest')").all(); // 업데이트 작업 기록은 매 요청마다 읽을 필요 없음
     s = Object.fromEntries(results.map((r) => [r.k, r.v]));
   } catch (e) {
     if (!/no such table/i.test(String(e && e.message))) throw e; // 설치 전
@@ -76,6 +76,7 @@ export async function loadSite(env) {
     adminHash: s.admin_hash ?? null,
     // DB 구조 변경 번호 (migrate.js). 없으면 0
     schemaVersion: parseInt(s.schema_version, 10) || 0,
+    codeVersion: s.code_version || '', // 이 DB 를 마지막으로 쓴 사이트 코드의 버전 (배포 전 확인 scripts/check-version.mjs 가 읽음)
   };
 }
 
@@ -256,6 +257,14 @@ export async function setSetting(env, key, value) {
 }
 
 // ---------- 응답 공통 보안 헤더 (app.js·comments.js 가 함께 씀) ----------
+/** JSON 응답 (저장하지 않음) */
+export function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: baseHeaders({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }),
+  });
+}
+
 export function baseHeaders(extra = {}) {
   return {
     'X-Content-Type-Options': 'nosniff',

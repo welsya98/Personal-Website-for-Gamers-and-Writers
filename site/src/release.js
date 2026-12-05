@@ -1,5 +1,5 @@
 // 릴리스 확인: 업데이트 파일(update.json)의 서명과, 받아 온 파일 하나하나의 지문(SHA-256)을 확인
-// 서명은 배포자의 PC 에서만 만들 수 있으므로(tools/sign-release.mjs), 서명이 맞으면 update.json 에 적힌 지문도 믿을 수 있고,
+// 서명은 제작자의 PC 에서만 만들 수 있으므로(tools/sign-release.mjs), 서명이 맞으면 update.json 에 적힌 지문도 믿을 수 있고,
 // 어디서 받아 온 파일이든 지문이 update.json 과 같아야만 씀
 
 const fromB64 = (s) => Uint8Array.from(atob(String(s).trim()), (ch) => ch.charCodeAt(0));

@@ -7,6 +7,6 @@ export const VERSION = '1.0.0';
 export const RELEASE_REPO = 'welsya98/Personal-Website-for-Gamers-and-Writers';
 
 // 릴리스 서명 확인용 공개 열쇠 (Ed25519, base64 32바이트).
-// 배포자의 PC 에서 만든 열쇠의 "공개" 부분이라 누구에게 보여도 괜찮음. 비어 있으면 원버튼 업데이트를 쓸 수 없음.
+// 제작자의 PC 에서 만든 열쇠의 "공개" 부분이라 누구에게 보여도 괜찮음. 비어 있으면 원버튼 업데이트를 쓸 수 없음.
 // 업데이트 파일(update.json)은 이 열쇠로 서명이 확인될 때만 받아들임 → GitHub 계정이 털려도 가짜 버전은 설치되지 않음
 export const RELEASE_PUBLIC_KEY = 'CWBd5TyBiTzqQ1U1mgVUR7qASqnYSki4mCt6J8RJvuk=';

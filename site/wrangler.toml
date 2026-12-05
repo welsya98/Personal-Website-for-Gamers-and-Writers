@@ -4,6 +4,10 @@ name = "site"
 main = "src/worker.js"
 compatibility_date = "2026-11-01"
 
+# 배포 전 확인: 원버튼 업데이트로 사이트가 이 폴더보다 새 버전이 됐으면, 예전 파일로 덮어쓰지 않게 배포를 멈춤 (scripts/check-version.mjs)
+[build]
+command = "node scripts/check-version.mjs"
+
 # 정적 파일(CSS·JS·글꼴·편집기): 서버 코드를 거치지 않고 바로 나감 (무료·무제한). 캐시 규칙은 public/_headers
 [assets]
 directory = "./public"

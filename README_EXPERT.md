@@ -323,10 +323,12 @@ npx wrangler deploy
 - 몇 초에서 몇 분까지 걸릴 수 있습니다. 끝날 때까지 창을 닫지 마세요. 끝나면 페이지가 저절로 새로고침됩니다.
 > 마지막 단계를 완료하기 전까지는 업데이트가 반영되지 않습니다. 중간에 실패하거나 창을 닫으면 사이트는 예전 버전 그대로입니다.
 - **글·사진·설정·댓글은 사라지지 않습니다.**
-- 버전 업데이트 뒤 문제가 생기면 같은 화면의 `직전 배포로 되돌리기` 버튼을 이용하세요.
+- 버전 업데이트 뒤 문제가 생기면 같은 화면의 `업데이트 전 버전으로 되돌리기` 버튼을 이용하세요.
 - 제작자가 서명한 버전만 설치되므로, 서명이 맞지 않는다는 안내가 나올 시 설치되지 않습니다. 이 경우 제작자에게 알려 주세요.
 
 > `src` 폴더 등 프로젝트 파일을 직접 고쳐 쓰고 있었다면, 업데이트 시 수정 사항이 사라집니다. 설정 등은 `wrangler.toml`에 적어 두세요.
+
+> ⚠️ 버튼으로 업데이트하면 Cloudflare의 사이트만 새 버전이 되고, 내 PC의 `site` 폴더는 예전 파일 그대로 남습니다. 그 뒤에 설정 변경 등으로 `npx wrangler deploy`를 직접 실행해야 한다면, 먼저 [최신 릴리스](https://github.com/welsya98/Personal-Website-for-Gamers-and-Writers/releases/latest)의 `Source code (zip)`을 받아 `site` 폴더의 파일을 `wrangler.toml`만 **제외하고** 모두 덮어쓴 뒤 `npm install`을 실행하세요. 예전 파일 그대로 배포하려고 하면 사이트가 예전 버전으로 돌아가지 않도록 배포가 자동으로 멈춥니다.
 
 <br>
 
@@ -397,6 +399,7 @@ npx wrangler deploy
 
 - `wrangler.toml`은 원버튼 업데이트로 바뀌지 않으므로, 여기 적은 설정은 업데이트 뒤에도 그대로 남습니다.
 - `src/config.js`를 직접 고쳐도 되지만, **업데이트하면 새 버전 파일로 바뀝니다.** 설정은 `wrangler.toml`에 적으세요.
+- 버튼으로 업데이트한 적이 있다면, 배포하기 전에 내 PC의 `site` 폴더를 최신 릴리스 파일로 바꿔 두세요. ([5. 사용법](#5-사용법)의 사이트 버전 업데이트 참고)
 - ⚠️ Cloudflare(**사이트 설정 → 변수 및 비밀**)에서 변수를 넣으면, 나중에 `npx wrangler deploy`를 실행할 때 `wrangler.toml`의 내용으로 바뀌어 사라집니다. 변수는 `wrangler.toml`에, API 토큰 같은 비밀값은 `npx wrangler secret put`으로 넣으세요.
 
 <br>
@@ -582,6 +585,7 @@ public/assets/fonts/   마루부리 글꼴, nanum/(사이트 이름용 나눔손
 public/_headers        정적 파일 캐시 설정
 public/.assetsignore   정적 파일로 올리지 않을 파일 목록
 public/vendor/tinymce/ 편집기(TinyMCE 6.8.4) 사본
+scripts/check-version.mjs  배포 전 확인: 사이트가 이 폴더보다 새 버전이면(버튼 업데이트 뒤) 예전 파일로 배포하지 않게 멈춤
 wrangler.toml          사이트 이름, D1·R2 연결, 내 설정([vars]). 업데이트해도 바뀌지 않음
 ```
 

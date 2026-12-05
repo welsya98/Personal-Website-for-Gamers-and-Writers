@@ -23,9 +23,11 @@
   }
   function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
-  // 서버에 요청. 잠깐의 실패(연결 끊김·혼잡)는 몇 번 다시 시도
-  function call(action, body, tries) {
+  // 서버에 요청. 잠깐의 실패(연결 끊김·GitHub/Cloudflare 혼잡 = 서버가 503 으로 알려 줌)는
+  // 3초 → 6초 → 12초 … 로 기다리는 시간을 늘려 가며 다시 시도
+  function call(action, body, tries, attempt) {
     tries = tries || 3;
+    attempt = attempt || 0;
     return fetch('/settings/update/' + action, {
       method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
@@ -42,7 +44,10 @@
       err.retry = true;
       throw err;
     }).catch(function (err) {
-      if (err.retry && tries > 1) return wait(2000 * (4 - tries)).then(function () { return call(action, body, tries - 1); });
+      if (err.retry && tries > 1) {
+        if (status.textContent) say(status.textContent.replace(/ — 다시 시도.*$/, '') + ' — 다시 시도하는 중…');
+        return wait(3000 * Math.pow(2, attempt)).then(function () { return call(action, body, tries - 1, attempt + 1); });
+      }
       throw err;
     });
   }
@@ -57,7 +62,7 @@
   function check() {
     call('check').then(function (r) {
       if (r.missing && r.missing.indexOf('publicKey') >= 0) {
-        info.innerHTML = '<p class="hint">이 버전에는 배포자 서명 확인 열쇠가 없어 새 버전을 확인할 수 없습니다.</p>';
+        info.innerHTML = '<p class="hint">이 버전에는 제작자 서명 확인 열쇠가 없어 새 버전을 확인할 수 없습니다.</p>';
         return;
       }
       if (!r.latest) { info.innerHTML = '<p class="hint">아직 공개된 새 버전이 없습니다.</p>'; return; }
@@ -109,7 +114,7 @@
       return next();
     }).then(function () {
       say('배포하는 중…');
-      return call('deploy', {}, 1);
+      return call('deploy', {}, 3);
     }).then(function (r) {
       progress(1, 1);
       say('새 버전이 적용되기를 기다리는 중…');
@@ -138,11 +143,11 @@
   runBtn.addEventListener('click', run);
   if (rollBtn) {
     rollBtn.addEventListener('click', function () {
-      if (busy || !confirm('직전 배포로 되돌릴까요?\n\n글·사진·설정은 그대로입니다.')) return;
+      if (busy || !confirm(rollBtn.textContent + '를 할까요?\n\n글·사진·설정은 그대로입니다.')) return;
       busy = true;
       rollBtn.disabled = true;
       say('되돌리는 중…');
-      call('rollback', {}, 1).then(function () {
+      call('rollback', {}, 3).then(function () {
         say('되돌렸습니다. 잠시 뒤 새로고침합니다.');
         setTimeout(function () { location.reload(); }, 5000);
       }).catch(function (e) {

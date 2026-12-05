@@ -53,6 +53,12 @@ const mock = {
   uploadErrors: [],
   deploy: null,              // 배포 요청 내용
   rollback: null,            // 되돌리기 요청 내용
+  rollbacks: [],
+  current: 'v-old',          // Cloudflare 에 지금 배포돼 있는 버전 번호
+  putFail: 0,                // 배포 요청을 이 횟수만큼 거절(400)
+  put5xx: 0,                 // 배포 요청에 이 횟수만큼 잠깐 오류(503)
+  rateLimit: '',             // 이 경로의 파일을 처음 한 번은 429(요청 너무 많음)로 거절
+  rateLimited: 0,
   calls: [],
 };
 const send = (res, status, body, type = 'application/json') => { res.writeHead(status, { 'Content-Type': type }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
@@ -83,6 +89,7 @@ const server = http.createServer(async (req, res) => {
       if (!file.startsWith(path.join(SITE, 'public') + path.sep) || !fs.existsSync(file)) return send(res, 404, 'Not Found', 'text/plain');
       let data = fs.readFileSync(file);
       if (mock.tamper === rel) data = Buffer.concat([data, Buffer.from('/* 몰래 끼운 코드 */')]);
+      if (mock.rateLimit === rel) { mock.rateLimit = ''; mock.rateLimited++; return send(res, 429, 'Too Many Requests', 'text/plain'); }
       return send(res, 200, data, 'application/octet-stream');
     }
     // Cloudflare API
@@ -113,6 +120,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === `${cfp}/scripts/site` && req.method === 'PUT') {
       if (auth !== `Bearer ${TOKEN}`) return send(res, 403, { success: false, errors: [{ code: 10000, message: 'Authentication error' }] });
+      if (mock.putFail > 0) { mock.putFail--; return send(res, 400, { success: false, errors: [{ code: 10021, message: 'script error' }] }); }
+      if (mock.put5xx > 0) { mock.put5xx--; return send(res, 503, { success: false, errors: [{ code: 10013, message: 'busy' }] }); }
       const form = await formOf(req, buf);
       const worker = form.get('worker.js');
       mock.deploy = {
@@ -120,12 +129,15 @@ const server = http.createServer(async (req, res) => {
         code: Buffer.from(await worker.arrayBuffer()), codeType: worker.type,
         extraParts: [...form.keys()].filter((k) => k !== 'metadata' && k !== 'worker.js'),
       };
+      mock.current = 'v-new';
       return ok(res, { id: 'site' });
     }
     if (p === `${cfp}/scripts/site/deployments`) {
       if (auth !== `Bearer ${TOKEN}`) return send(res, 403, { success: false, errors: [{ code: 10000, message: 'Authentication error' }] });
-      if (req.method === 'GET') return ok(res, { deployments: [{ id: 'd2', versions: [{ version_id: 'v-new', percentage: 100 }] }, { id: 'd1', versions: [{ version_id: 'v-old', percentage: 100 }] }] });
+      if (req.method === 'GET') return ok(res, { deployments: [{ id: 'd2', versions: [{ version_id: mock.current, percentage: 100 }] }, { id: 'd1', versions: [{ version_id: 'v-older', percentage: 100 }] }] });
       mock.rollback = JSON.parse(buf.toString());
+      mock.rollbacks.push(mock.rollback.versions[0].version_id);
+      mock.current = mock.rollback.versions[0].version_id;
       return ok(res, { id: 'd3' });
     }
     send(res, 404, { success: false, errors: [{ code: 404, message: 'no route ' + p }] });
@@ -133,6 +145,8 @@ const server = http.createServer(async (req, res) => {
     send(res, 500, { success: false, errors: [{ code: 500, message: String(e) }] });
   }
 });
+
+const d1 = (sql) => execFileSync('npx', ['wrangler', 'd1', 'execute', 'site', '--local', '--persist-to', STATE, '--json', '--command', sql], { cwd: SITE, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 
 async function startSite() {
   const vars = {
@@ -230,15 +244,27 @@ async function startSite() {
     mock.tamper = '';
     check('실패한 시도로는 배포 요청이 가지 않음', mock.deploy === null);
 
+    // 배포 요청이 거절되면: 사이트는 그대로, 기록에도 남지 않음
+    x = await api('start');
+    for (let i = 0; i < x.j.chunks; i++) await api('upload', { index: i });
+    mock.putFail = 1;
+    x = await api('deploy');
+    check('배포가 거절되면 오류로 알림', x.status === 400 && /거절/.test(x.j.error), x.j.error);
+    await A.goto(B + '/settings/update');
+    check('실패한 업데이트는 기록에 남지 않음', !(await A.locator('.update-history').count()));
+
     // 진짜 업데이트: 버튼 → 확인 → 진행 → 배포 → 새 버전 확인
     await A.goto(B + '/settings/update');
     await A.waitForSelector('[data-update-run]:not([hidden])');
     // 시험 사이트는 실제로 바뀌지 않으므로, 배포가 끝난 뒤의 "지금 버전" 응답만 새 버전으로 바꿔 줌
     await A.route('**/settings/update/version', (route) => (mock.deploy ? route.fulfill({ json: { version: NEW } }) : route.continue()));
+    mock.rateLimit = needAssets[3].path; // GitHub 가 잠깐 막음 → 브라우저가 기다렸다가 다시 시도해야 함
+    mock.put5xx = 1;                     // Cloudflare 도 한 번 잠깐 오류
     A.once('dialog', (d) => d.accept());
     await A.click('[data-update-run]');
     await A.waitForFunction(() => /업데이트를 마쳤습니다|하지 못했습니다|아직 보이지 않습니다/.test(document.querySelector('[data-update-status]').textContent), null, { timeout: 120000 });
     check('업데이트 완료 안내', (await A.locator('[data-update-status]').innerText()).includes('업데이트를 마쳤습니다'));
+    check('GitHub 429·Cloudflare 503 은 다시 시도해서 넘어감', mock.rateLimited === 1 && mock.put5xx === 0);
     check('필요한 파일만 모두 올림', mock.uploaded.size === needHashes.length && needHashes.every((hh) => mock.uploaded.has(hh)), `${mock.uploaded.size}/${needHashes.length}`);
     check('올린 파일 내용이 모두 지문과 같음', mock.uploadErrors.length === 0, mock.uploadErrors.join(', '));
     const d = mock.deploy || { metadata: {} };
@@ -252,11 +278,20 @@ async function startSite() {
     check(`기록에 "${CUR} → ${NEW}"`, (await A.locator('.update-history').innerText()).includes(CUR + ' → ' + NEW));
     check('하다 만 업데이트 안내 없음 (작업 정리됨)', !(await A.content()).includes('하다 만 업데이트'));
 
-    // 되돌리기
-    A.once('dialog', (dd) => dd.accept());
-    await A.click('[data-update-rollback]');
-    await A.waitForFunction(() => /되돌렸습니다/.test(document.querySelector('[data-update-status]').textContent), null, { timeout: 15000 }).catch(() => {});
-    check('되돌리기: 직전 배포(v-old)로', mock.rollback && mock.rollback.versions[0].version_id === 'v-old' && mock.rollback.versions[0].percentage === 100, JSON.stringify(mock.rollback));
+    // 되돌리기: 시험 사이트의 코드는 실제로 바뀌지 않으므로(지금도 CUR), 기록의 "업데이트 전 버전"을 다른 번호로 바꿔 진짜 업데이트 뒤처럼 만듦
+    check('업데이트 전 버전이 지금 버전이면 되돌리기 버튼 없음', !(await A.locator('[data-update-rollback]').count()));
+    d1(`UPDATE settings SET v = replace(v, '"from":"${CUR}"', '"from":"0.9.0"') WHERE k = 'update_history'`);
+    mock.current = 'v-secret'; // 업데이트 뒤 비밀값을 바꿔 배포가 하나 더 생긴 상황
+    await A.goto(B + '/settings/update');
+    check('되돌리기 버튼에 돌아갈 버전 표시', (await A.locator('[data-update-rollback]').innerText()).includes('0.9.0'));
+    for (let k = 0; k < 2; k++) {
+      A.once('dialog', (dd) => dd.accept());
+      await A.click('[data-update-rollback]');
+      await A.waitForFunction(() => /되돌렸습니다/.test(document.querySelector('[data-update-status]').textContent), null, { timeout: 15000 }).catch(() => {});
+      await A.goto(B + '/settings/update');
+    }
+    check('되돌리기: 업데이트 직전 버전(v-old)으로, 두 번 눌러도 같은 곳', JSON.stringify(mock.rollbacks) === '["v-old","v-old"]', JSON.stringify(mock.rollbacks));
+    check('기록에 "0.9.0(으)로 되돌림"', (await A.locator('.update-history').innerText()).includes('0.9.0(으)로 되돌림'));
 
     // 다른 사람이 Cloudflare 요청을 흉내 낼 수 없음: 토큰은 서버에만, 화면에는 나오지 않음
     check('화면에 API 토큰이 드러나지 않음', !(await A.content()).includes(TOKEN));

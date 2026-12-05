@@ -1,6 +1,7 @@
 // 방문자 댓글: 이름 + 비밀번호로 작성·수정·삭제, 비밀 댓글은 비밀번호로 열람, 관리자만 답글
 import {
   h, mbSubstr, nowKst, fmtDate, hashPassword, verifyPassword, csrfOk, sameOrigin, baseHeaders, ipHash,
+  json,
 } from './lib.js';
 
 const NAME_MAX = 20;
@@ -192,12 +193,6 @@ function safeBack(back, postId) {
 function go(url, hash, errCode) {
   const u = errCode ? `${url}&cerr=${errCode}` : url;
   return new Response(null, { status: 303, headers: baseHeaders({ Location: u + (hash ?? '#comments'), 'Cache-Control': 'no-store' }) });
-}
-
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status, headers: baseHeaders({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }),
-  });
 }
 
 export async function handleComment(c) {

@@ -9,6 +9,7 @@ import {
   hashPassword, verifyPassword, readSession, makeSessionCookie, clearSessionCookie,
   csrfToken, csrfOk, sameOrigin, getCookie, normColor, colorField, DEFAULT_ACCENT,
   baseHeaders, upsertStmt, ipHash, TITLE_FONTS, HAND_FONTS, titleFontOf, subTabs,
+  json,
 } from './lib.js';
 import { layout, titleFontClass } from './layout.js';
 import { stripMetadata } from './strip.js';
@@ -79,13 +80,6 @@ function htmlResponse(c, body, status = 200, headers = {}) {
       'Cache-Control': c.session.admin ? 'no-store' : 'no-cache',
       ...headers,
     }),
-  });
-}
-
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: baseHeaders({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }),
   });
 }
 
@@ -169,6 +163,8 @@ export async function handle(request, env) {
     c.site = await loadSite(env);
     // 새 버전에서 DB 구조가 바뀌었으면 이미 설치한 DB 에도 적용 (설치 전이면 /install 에서 함)
     if (c.site.adminHash !== null && c.site.schemaVersion < SCHEMA_VERSION) await migrate(env, c.site.schemaVersion);
+    // 지금 올라가 있는 코드 버전을 DB 에 적어 둠 → 원버튼 업데이트 뒤 예전 폴더로 직접 배포하려 하면 배포 전에 멈춤 (scripts/check-version.mjs)
+    if (c.site.adminHash !== null && c.site.codeVersion !== VERSION) await setSetting(env, 'code_version', VERSION);
     c.assetVer = ASSET_VER;
     c.session = await readSession(request, c.site.secret);
     c.csrf = await csrfToken(c.session);
