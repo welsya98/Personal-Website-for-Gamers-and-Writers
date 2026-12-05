@@ -69,6 +69,8 @@ export async function loadSite(env) {
     titleWave: s.title_wave === '1',
     // 물결 밑줄 색: accent(포인트 색, 기본) / text(사이트 이름 글자색)
     titleWaveColor: s.title_wave_color === 'text' ? 'text' : 'accent',
+    // 헤더 왼쪽 위 접힌 종이 모서리 장식 (기본 켬, '0' 이면 끔)
+    headerCorner: s.header_corner !== '0',
     categories,
     secret: s.secret || null,
     adminHash: s.admin_hash ?? null,

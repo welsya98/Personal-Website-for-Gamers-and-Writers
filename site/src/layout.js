@@ -19,9 +19,13 @@ export function titleFontClass(f, bold, wave, waveColor) {
 
 // 화면 맨 위 헤더: 높이 PC 180px · 휴대폰 110px 고정(style.css), 왼쪽 위 구석에 모서리 장식 그림을 원본 크기로.
 // 라이트 모드 transparent.png / 다크 모드 dark.png 를 둘 다 넣고 CSS 가 지금 모드 쪽만 보여 줌 (둘 다 아주 작은 그림)
+// 설정 → 디자인 → 모서리 장식에서 끄면(header_corner = '0') 그림을 아예 넣지 않음
 function banner(site) {
+  const corner = site.headerCorner
+    ? `<img class="hd-corner hd-light" src="/assets/header/transparent.png?v=${ASSET_VER}" alt="" decoding="async"><img class="hd-corner hd-dark" src="/assets/header/dark.png?v=${ASSET_VER}" alt="" decoding="async">`
+    : '';
   return `<div class="site-banner${site.titleAlign !== 'left' ? ` ta-${site.titleAlign}` : ''}${titleFontClass(site.titleFont, site.titleBold, site.titleWave, site.titleWaveColor)}">
-  <a href="/" aria-label="${h(site.title)} 첫 페이지"><img class="hd-corner hd-light" src="/assets/header/transparent.png?v=${ASSET_VER}" alt="" decoding="async"><img class="hd-corner hd-dark" src="/assets/header/dark.png?v=${ASSET_VER}" alt="" decoding="async"><span class="site-title"><span><em>${h(site.title)}</em></span></span></a>
+  <a href="/" aria-label="${h(site.title)} 첫 페이지">${corner}<span class="site-title"><span><em>${h(site.title)}</em></span></span></a>
 </div>`;
 }
 

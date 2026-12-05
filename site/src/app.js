@@ -765,7 +765,7 @@ async function postCounts(env) {
 // 설정 화면의 탭 (주소 #design 처럼 열 수 있음)
 const SETTINGS_TABS = [['design', '디자인'], ['profile', '프로필'], ['category', '카테고리'], ['manage', '관리']];
 // 설정 → 디자인 탭의 소분류
-const DESIGN_SUBS = [['sitename', '사이트 이름'], ['favicon', '파비콘'], ['accent', '포인트 색상']];
+const DESIGN_SUBS = [['sitename', '사이트 이름'], ['corner', '모서리 장식'], ['favicon', '파비콘'], ['accent', '포인트 색상']];
 // 설정 → 관리 탭의 소분류
 const MANAGE_SUBS = [['images', '사진 정리'], ['security', '보안']];
 
@@ -778,7 +778,7 @@ async function settingsForm(c, form = null, errors = [], saved = false) {
     profileLabel: c.site.profileLabel, profileEnabled: c.site.profileEnabled, categories: c.site.categories,
     favicon: c.site.favicon,
     titleAlign: c.site.titleAlign, titleFont: c.site.titleFont, titleBold: c.site.titleBold,
-    titleWave: c.site.titleWave, titleWaveColor: c.site.titleWaveColor,
+    titleWave: c.site.titleWave, titleWaveColor: c.site.titleWaveColor, headerCorner: c.site.headerCorner,
     accentColor: c.site.accentColor,
   };
   const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
@@ -853,6 +853,19 @@ async function settingsForm(c, form = null, errors = [], saved = false) {
       <p class="tf-sample${titleFontClass(s.titleFont, s.titleBold, s.titleWave, s.titleWaveColor)}" data-tf-sample aria-label="사이트 이름 미리보기"><em data-tf-text>${h(s.title)}</em></p>
       <p class="hint">나눔손글씨는 굵은 글꼴이 따로 없어, 굵게를 켜면 브라우저가 획을 두껍게 그려서 표현합니다.<br>
         바꾼 뒤 아래 <b>저장</b>을 눌러야 사이트에 적용됩니다.</p>
+    </section>
+    </div>
+
+    <div class="sub-panel" id="subpanel-corner" role="tabpanel" aria-labelledby="sub-corner" data-subpanel="corner">
+    <section class="set-group" id="corner">
+      <h2 class="nojs-only">모서리 장식</h2>
+      <p class="hint">화면 왼쪽 위 구석에 붙는 접힌 종이 모양 장식입니다. 라이트 모드와 다크 모드에서 각각 어울리는 그림이 나옵니다.</p>
+      <label class="check"><input type="checkbox" name="header_corner" value="1" ${s.headerCorner ? 'checked' : ''}> 왼쪽 위 모서리 장식 표시</label>
+      <div class="corner-preview" aria-label="모서리 장식 미리보기">
+        <span class="corner-box"><img src="/assets/header/transparent.png?v=${ASSET_VER}" alt="" width="100" height="100"><small>라이트 모드</small></span>
+        <span class="corner-box dark"><img src="/assets/header/dark.png?v=${ASSET_VER}" alt="" width="100" height="100"><small>다크 모드</small></span>
+      </div>
+      <p class="hint">바꾼 뒤 아래 <b>저장</b>을 눌러야 사이트에 적용됩니다.</p>
     </section>
     </div>
 
@@ -1002,6 +1015,7 @@ async function settingsSave(c) {
     titleBold: !!f.get('title_bold'),
     titleWave: !!f.get('title_wave'),
     titleWaveColor: f.get('title_wave_color') === 'text' ? 'text' : 'accent',
+    headerCorner: !!f.get('header_corner'),
     accentColor: normColor(f.get('accent_color')),
     tab: SETTINGS_TABS.some(([k]) => k === f.get('tab')) ? String(f.get('tab')) : 'design',
   };
@@ -1030,6 +1044,7 @@ async function settingsSave(c) {
     upsertStmt(c.env, 'title_bold', form.titleBold ? '1' : '0'),
     upsertStmt(c.env, 'title_wave', form.titleWave ? '1' : '0'),
     upsertStmt(c.env, 'title_wave_color', form.titleWaveColor),
+    upsertStmt(c.env, 'header_corner', form.headerCorner ? '1' : '0'),
     // 기본 포인트 색과 같으면 비워 둠 (나중에 기본값이 바뀌어도 따라가도록)
     upsertStmt(c.env, 'accent_color', form.accentColor && form.accentColor !== DEFAULT_ACCENT ? form.accentColor : ''),
   ];
