@@ -1,4 +1,4 @@
-// 글러+겜덕후를 위한 무료 개인 홈페이지 — Cloudflare Pages Functions 버전 (D1 = 글·설정, R2 = 이미지)
+// 글러+겜덕후를 위한 무료 개인 홈페이지 — Cloudflare Workers 버전 (D1 = 글·설정, R2 = 이미지, 진입점은 src/worker.js)
 import { THUMB_WIDTH, ASSET_VER, siteConfig } from './config.js';
 import { migrate, SCHEMA_VERSION } from './migrate.js';
 import {
@@ -145,9 +145,9 @@ export async function handle(request, env) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
-  // pages.dev 주소(배포별 주소 포함)로 들어오면 대표 도메인으로 영구 이동 — 주소 뒷부분은 그대로 유지
+  // workers.dev 주소(기본 주소)로 들어오면 대표 도메인으로 영구 이동 — 주소 뒷부분은 그대로 유지
   const cfg = siteConfig(env); // config.js 기본값 + wrangler.toml [vars]
-  if (cfg.canonicalHost && url.hostname.endsWith('.pages.dev')) {
+  if (cfg.canonicalHost && url.hostname.endsWith('.workers.dev')) {
     return new Response(null, {
       status: 301,
       headers: { Location: `https://${cfg.canonicalHost}${url.pathname}${url.search}`, 'Cache-Control': 'public, max-age=86400' },
@@ -156,7 +156,7 @@ export async function handle(request, env) {
 
   const c = { request, env, url, cfg, site: null, session: { admin: false }, csrf: '' };
   try {
-    if (!env.DB) throw new HttpError(500, 'D1 데이터베이스가 연결되지 않았습니다. wrangler.toml(또는 Pages 설정)의 DB 바인딩을 확인하세요.');
+    if (!env.DB) throw new HttpError(500, 'D1 데이터베이스가 연결되지 않았습니다. wrangler.toml 의 DB 바인딩을 확인하세요.');
     if (path.startsWith('/uploads/')) return await serveUpload(c, path);
 
     c.site = await loadSite(env);
@@ -209,7 +209,7 @@ export async function handle(request, env) {
     }
     if (e instanceof HttpError) return htmlResponse(c, errorPage(h(msg)), e.status);
     console.error(e && e.stack || e);
-    return htmlResponse(c, errorPage('잠시 후 다시 시도하세요. 계속되면 Cloudflare 대시보드의 로그(Functions → 실시간 로그)를 확인하세요.'), 500);
+    return htmlResponse(c, errorPage('잠시 후 다시 시도하세요. 계속되면 Cloudflare 대시보드의 로그(Workers 및 Pages → 이 사이트 → 로그)를 확인하세요.'), 500);
   }
 }
 

@@ -1,7 +1,12 @@
-# Cloudflare Pages 설정
+# Cloudflare Workers 설정
+# name 은 사이트 주소 앞부분이 됩니다 (https://<name>.<계정 이름>.workers.dev). 올리기 전에 원하는 영문으로 바꿔도 됩니다.
 name = "site"
-pages_build_output_dir = "./public"
+main = "src/worker.js"
 compatibility_date = "2026-11-01"
+
+# 정적 파일(CSS·JS·글꼴·편집기): 서버 코드를 거치지 않고 바로 나감 (무료·무제한). 캐시 규칙은 public/_headers
+[assets]
+directory = "./public"
 
 # 글·설정 저장 (D1). `npx wrangler d1 create site` 실행 후 나온 database_id 를 아래에 붙여넣으세요.
 [[d1_databases]]
@@ -18,7 +23,7 @@ bucket_name = "site-images"
 # 이 파일은 새 버전으로 업데이트할 때 덮어쓰지 않으므로, 업데이트 뒤에도 설정이 그대로 남습니다.
 # 쓰려면 아래 줄 앞의 # 을 지우세요.
 # [vars]
-# CANONICAL_HOST = "myblog.com"   # 내 도메인 (pages.dev 주소로 온 방문자를 이 주소로 보냄)
+# CANONICAL_HOST = "myblog.com"   # 내 도메인 (workers.dev 주소로 온 방문자를 이 주소로 보냄)
 # POSTS_PER_PAGE = "10"           # 목록 한 페이지당 글 수
 # MAX_UPLOAD_MB = "20"            # 사진 1장 최대 용량(MB), 20 이하
 # SESSION_DAYS = "14"             # 로그인 유지 기간(일)

@@ -26,7 +26,7 @@ const text = async (p, sel) => (await p.locator(sel).first().innerText()).trim()
 const d1 = (sql) => execFileSync('npx', ['wrangler', 'd1', 'execute', 'site', '--local', '--persist-to', STATE, '--json', '--command', sql], { cwd: SITE, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 
 async function startServer() {
-  const srv = spawn('npx', ['wrangler', 'pages', 'dev', '--port', String(PORT), '--persist-to', STATE], { cwd: SITE, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const srv = spawn('npx', ['wrangler', 'dev', '--port', String(PORT), '--persist-to', STATE], { cwd: SITE, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   let log = '';
   srv.stdout.on('data', (d) => { log += d; });
   srv.stderr.on('data', (d) => { log += d; });
@@ -309,6 +309,10 @@ async function startServer() {
   check('방문자 글쓰기 → 로그인으로', visWrite.status() === 302 || visWrite.status() === 303);
   const visUpload = await V.request.post(B + '/upload', { multipart: { file: { name: 'a.jpg', mimeType: 'image/jpeg', buffer: fs.readFileSync(FX('gps.jpg')) } } });
   check('방문자 업로드 거부', visUpload.status() === 403);
+  const css = await V.request.get(B + '/assets/style.css');
+  check('정적 파일: 캐시 규칙(_headers) 적용', css.status() === 200 && /max-age=2592000/.test(css.headers()['cache-control'] || ''));
+  const hdr = await V.request.get(B + '/_headers');
+  check('정적 파일 설정(_headers)은 밖에서 안 열림', hdr.status() === 404);
   const badCookie = await V.request.get(B + '/', { headers: { Cookie: 'site_s=%E0%A4%A' } });
   check('깨진 쿠키여도 정상', badCookie.status() === 200);
 
