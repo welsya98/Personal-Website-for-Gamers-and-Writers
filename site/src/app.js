@@ -1,7 +1,7 @@
 // 글러+겜덕후를 위한 무료 개인 홈페이지 — Cloudflare Pages Functions 버전 (D1 = 글·설정, R2 = 이미지)
 import { POSTS_PER_PAGE, MAX_UPLOAD_MB, THUMB_WIDTH, ASSET_VER, CANONICAL_HOST } from './config.js';
 import {
-  h, loadSite, findCat, categoryName, stars, mbSubstr, excerpt, firstImageSrc, renderContent,
+  h, loadSite, findCat, categoryName, stars, mbSubstr, excerpt, plainText, firstImageSrc, renderContent,
   nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex,
   hashPassword, verifyPassword, readSession, makeSessionCookie, clearSessionCookie,
   csrfToken, csrfOk, sameOrigin, getCookie, normColor, colorField, DEFAULT_ACCENT,
@@ -45,7 +45,8 @@ const SCHEMA = [
     updated_at  TEXT    NOT NULL,
     series      TEXT,
     episode     INTEGER,
-    char_count  INTEGER
+    char_count  INTEGER,
+    body_text   TEXT
   )`,
   'CREATE INDEX IF NOT EXISTS idx_created ON posts (created_at)',
   'CREATE INDEX IF NOT EXISTS idx_cat_created ON posts (category, created_at)',
@@ -285,11 +286,55 @@ async function homeSave(c) {
 // /list = 전체 글 목록 (+ ?cat= · ?q= · ?game= · ?series= · ?page=)
 const LIST_PARAMS = ['cat', 'q', 'game', 'series', 'page'];
 
+// ---------- 검색용 본문 (posts.body_text) ----------
+// 본문 HTML 에서 태그를 걷어 낸 글자만 따로 저장해 두고 검색은 이것으로 함 (태그 이름·속성값이 검색에 걸리지 않게).
+// 이 칸이 생기기 전에 설치한 DB 는 처음 필요할 때 칸을 추가하고, 예전 글은 검색할 때마다 조금씩 채움
+let bodyTextReady = false;
+async function ensureBodyText(env) {
+  if (bodyTextReady) return;
+  try {
+    await env.DB.prepare('SELECT body_text FROM posts LIMIT 0').all();
+  } catch (e) {
+    if (!/no such column/i.test(String(e && e.message))) throw e;
+    try { await env.DB.prepare('ALTER TABLE posts ADD COLUMN body_text TEXT').run(); }
+    catch (e2) { if (!/duplicate column/i.test(String(e2 && e2.message))) throw e2; } // 다른 요청이 먼저 추가한 경우
+  }
+  bodyTextReady = true;
+}
+
+/** 검색용 본문이 아직 없는 예전 글을 몇 개씩 채움 (한 번에 다 하면 무료 요금제 CPU 한도를 넘을 수 있어서).
+ *  다 채운 것을 확인하면 그 뒤로는 확인하지 않음 (새 글은 저장할 때 채우므로 다시 빌 일이 없음) */
+let bodyTextFilled = false;
+async function fillBodyText(env, n = 10) {
+  if (bodyTextFilled) return;
+  const { results } = await env.DB.prepare('SELECT id, content FROM posts WHERE body_text IS NULL LIMIT ?').bind(n).all();
+  if (results.length) {
+    await env.DB.batch(results.map((r) => env.DB.prepare('UPDATE posts SET body_text = ? WHERE id = ?').bind(plainText(r.content), r.id)));
+  }
+  if (results.length < n) bodyTextFilled = true;
+}
+
+/** 글자 속 검색어를 <mark> 로 강조 (글자는 모두 이스케이프) */
+function markQuery(text, q) {
+  const t = String(text ?? '');
+  const lt = t.toLowerCase();
+  const lq = q.toLowerCase();
+  if (!lq || lt.length !== t.length) return h(t);
+  let out = '';
+  let i = 0;
+  let j;
+  while ((j = lt.indexOf(lq, i)) >= 0) {
+    out += h(t.slice(i, j)) + '<mark>' + h(t.slice(j, j + lq.length)) + '</mark>';
+    i = j + lq.length;
+  }
+  return out + h(t.slice(i));
+}
+
 async function listPage(c) {
   const p = c.url.searchParams;
   let cat = p.get('cat') || '';
   if (!findCat(c.site, cat)) cat = '';
-  const q = (p.get('q') || '').trim();
+  const q = mbSubstr((p.get('q') || '').trim(), 100); // 검색어는 100자까지 (너무 긴 검색어로 쿼리가 무거워지지 않게)
   const game = (p.get('game') || '').trim();
   let pageNo = Math.max(1, parseInt(p.get('page'), 10) || 1);
   // 소설 연재 카테고리: 작품 목록 / 작품 목차 화면 (검색 중일 때는 일반 목록)
@@ -303,17 +348,21 @@ async function listPage(c) {
   const where = [];
   const params = [];
   if (!c.session.admin) where.push('is_private = 0');
-  // "전체" 목록과 검색 결과에는 소설 연재 카테고리 글을 넣지 않음
-  if (!cat) {
+  // "전체" 목록에는 소설 연재 카테고리 글을 넣지 않음 (검색 결과에는 넣음)
+  if (!cat && !q) {
     const novelKeys = c.site.categories.filter((x) => x.novel).map((x) => x.key);
     if (novelKeys.length) { where.push(`category NOT IN (${novelKeys.map(() => '?').join(', ')})`); params.push(...novelKeys); }
   }
   if (cat)  { where.push('category = ?');   params.push(cat); }
   if (game) { where.push('game_title = ?'); params.push(game); }
   if (q) {
-    const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
-    where.push("(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')");
-    params.push(like, like);
+    await ensureBodyText(c.env);
+    await fillBodyText(c.env);
+    // 제목 + 검색용 본문(태그 뺀 글자). 아직 검색용 본문이 없는 예전 글은 본문 HTML 로 찾음.
+    // LIKE 대신 instr 를 씀: D1 은 LIKE 패턴을 50바이트(한글 약 16자)까지만 받아서 긴 검색어는 오류가 남.
+    // lower() 는 영문만 대소문자를 무시 (LIKE 와 같은 동작)
+    where.push('(instr(lower(title), lower(?)) > 0 OR instr(lower(body_text), lower(?)) > 0 OR (body_text IS NULL AND instr(lower(content), lower(?)) > 0))');
+    params.push(q, q, q);
   }
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
 
@@ -321,10 +370,20 @@ async function listPage(c) {
   const per = POSTS_PER_PAGE;
   const pages = Math.max(1, Math.ceil(total / per));
   pageNo = Math.min(pageNo, pages);
-  // 글마다 조회수·댓글 수(삭제된 댓글 제외)도 함께
-  const { results: posts } = await c.env.DB.prepare(`SELECT id, category, title, excerpt, thumb, game_title, platform, is_private, created_at, views,
-       (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = posts.id AND cm.is_deleted = 0) AS cmt_count
-     FROM posts ${w} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`).bind(...params, per, (pageNo - 1) * per).all();
+  // 글마다 조회수·댓글 수(삭제된 댓글 제외)도 함께.
+  // 검색 중이면 본문에서 검색어가 처음 나온 곳부터(앞 15자 포함) 150자(snip)도 함께 → 목록 미리보기에 글 앞부분 대신 보여 줌
+  const snipCols = q ? `, CASE WHEN instr(lower(body_text), lower(?)) > 0
+         THEN substr(body_text, max(1, instr(lower(body_text), lower(?)) - 15), 150) END AS snip,
+       max(1, instr(lower(body_text), lower(?)) - 15) AS snip_from, length(body_text) AS body_len` : '';
+  const { results: posts } = await c.env.DB.prepare(`SELECT id, category, title, excerpt, thumb, game_title, platform, is_private, created_at, views, series,
+       (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = posts.id AND cm.is_deleted = 0) AS cmt_count${snipCols}
+     FROM posts ${w} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`).bind(...(q ? [q, q, q] : []), ...params, per, (pageNo - 1) * per).all();
+  // 미리보기 HTML: 검색 중이면 검색어가 나온 문장(앞뒤가 잘렸으면 …, 검색어는 강조). 본문에 없으면(제목에서만 찾음) 원래 요약문
+  const previewOf = (r) => {
+    if (r.snip == null) return r.excerpt === '' ? '' : (q ? markQuery(r.excerpt, q) : h(r.excerpt));
+    const more = r.snip_from - 1 + Array.from(r.snip).length < r.body_len;
+    return (r.snip_from > 1 ? '…' : '') + markQuery(r.snip, q) + (more ? '…' : '');
+  };
 
   const pageLink = (n) => {
     const qs = new URLSearchParams(p);
@@ -346,17 +405,17 @@ async function listPage(c) {
   if (!posts.length) {
     body += `<p class="empty">아직 글이 없습니다.${c.session.admin ? ` <a href="/write${cat ? '?cat=' + encodeURIComponent(cat) : ''}">첫 글 쓰기</a>` : ''}</p>`;
   } else {
-    body += '<ul class="post-list">\n' + posts.map((r) => `  <li class="post-item">
+    body += '<ul class="post-list">\n' + posts.map((r) => { const ex = previewOf(r); return `  <li class="post-item">
     <a class="item-link" href="/post?id=${r.id}${fromAllList ? '&list=all' : ''}">
       <div class="txt">
-        <span class="cat">${h(categoryName(c.site, r.category))}</span>
-        <h2 class="title">${r.is_private ? '<span class="lock" title="비공개">🔒</span>' : ''}${h(r.title)}${r.cmt_count ? `<span class="cmt-n" aria-label="댓글 ${r.cmt_count}개">${r.cmt_count}</span>` : ''}</h2>
-        ${r.excerpt !== '' ? `<p class="ex">${h(r.excerpt)}</p>` : ''}
+        <span class="cat">${h(categoryName(c.site, r.category))}${r.series ? ` · ${h(r.series)}` : ''}</span>
+        <h2 class="title">${r.is_private ? '<span class="lock" title="비공개">🔒</span>' : ''}${q ? markQuery(r.title, q) : h(r.title)}${r.cmt_count ? `<span class="cmt-n" aria-label="댓글 ${r.cmt_count}개">${r.cmt_count}</span>` : ''}</h2>
+        ${ex ? `<p class="ex">${ex}</p>` : ''}
         <span class="meta"><span>${h(fmtDate(r.created_at, false))}</span><span>Hit ${(parseInt(r.views, 10) || 0).toLocaleString('ko-KR')}</span></span>
       </div>
       ${r.thumb ? `<img class="thumb" src="${h(r.thumb)}" alt="" loading="lazy" decoding="async">` : ''}
     </a>
-  </li>`).join('\n') + '\n</ul>\n';
+  </li>`; }).join('\n') + '\n</ul>\n';
 
     if (pages > 1) {
       let start = Math.max(1, pageNo - 2);
@@ -710,8 +769,10 @@ async function writeSave(c) {
   if (isNovel && data.episode == null) data.episode = await nextEpisode(c.env, category, data.series, id);
   data.char_count = countChars(data.content);
   data.excerpt = excerpt(data.content, 200);
+  data.body_text = plainText(data.content); // 검색용 본문 (태그 뺀 글자)
   data.thumb = await findThumb(c.env, data.content);
   data.updated_at = nowKst();
+  await ensureBodyText(c.env); // 검색용 본문 칸이 없는 예전 DB 면 먼저 추가
   const cols = Object.keys(data);
   const vals = Object.values(data);
   let newId = id;

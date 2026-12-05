@@ -142,13 +142,18 @@ export function decodeEntities(s) {
 
 /** HTML 본문 → 목록용 요약문 */
 export function excerpt(html, len = 160) {
+  const chars = Array.from(plainText(html));
+  return chars.length > len ? chars.slice(0, len).join('') + '…' : chars.join('');
+}
+
+/** HTML 본문 → 태그를 걷어 낸 글자만 (검색용 본문·요약문에 씀) */
+export function plainText(html) {
   let s = String(html);
   s = s.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
   s = s.replace(/<(br|\/p|\/div|\/h\d|\/li|\/blockquote)[^>]*>/gi, ' ');
   s = s.replace(/<[^>]*>/g, '');
   s = stripYouTubeMarks(decodeEntities(s)).replace(/[\s ]+/g, ' ').trim();
-  const chars = Array.from(s);
-  return chars.length > len ? chars.slice(0, len).join('') + '…' : s;
+  return s;
 }
 
 /** 본문 첫 이미지 src */

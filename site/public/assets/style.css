@@ -160,6 +160,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   overflow-wrap: anywhere;
 }
 .item-link:hover .title { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+/* 검색 결과: 제목·미리보기 속 검색어 강조 (포인트 색을 연하게) */
+.item-link mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 .item-link .ex {
   margin: 0 0 10px;
   font-size: 15px;
