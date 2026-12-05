@@ -79,7 +79,7 @@
 | **Cloudflare 계정** (무료) | [dash.cloudflare.com](https://dash.cloudflare.com/sign-up)에 가입합니다. |
 | **결제 카드** | 처음 사진 저장소(R2)를 생성할 때 Cloudflare가 카드 등록을 요구합니다. **무료 한도 안에서는 돈이 나가지 않습니다**. ([7. 무료 한도](#7-무료-한도) 참고) |
 | **Node.js** (LTS 버전) | 명령어 도구(`npm`, `npx`)를 쓰기 위해 필요합니다. [nodejs.org](https://nodejs.org/)에서 **LTS**라고 적힌 버전을 받아 설치하세요. 설치 옵션은 모두 기본값(다음 → 다음 클릭)으로 두면 됩니다. |
-| **이 프로젝트 파일** | `Code` → `Download ZIP` 후 압축 해제한 폴더 내부의 `site` 폴더 |
+| **이 프로젝트 파일** | [최신 릴리스](https://github.com/welsya98/Personal-Website-for-Gamers-and-Writers/releases/latest) 페이지 아래쪽 **Assets**의 `Source code (zip)`을 받아 압축 해제한 폴더 내부의 `site` 폴더 |
 <br>
 
 ### Node.js가 잘 설치됐는지 확인하기
