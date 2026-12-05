@@ -350,7 +350,10 @@ export function getCookie(request, name) {
   const c = request.headers.get('Cookie') || '';
   for (const part of c.split(/;\s*/)) {
     const i = part.indexOf('=');
-    if (i > 0 && part.slice(0, i) === name) return decodeURIComponent(part.slice(i + 1));
+    if (i > 0 && part.slice(0, i) === name) {
+      // 깨진 값(%E0 처럼 잘못된 % 표기)은 없는 쿠키로 봄 — 그대로 두면 사이트 전체가 오류 화면이 됨
+      try { return decodeURIComponent(part.slice(i + 1)); } catch { return null; }
+    }
   }
   return null;
 }

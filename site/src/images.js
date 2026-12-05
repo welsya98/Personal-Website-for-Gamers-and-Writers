@@ -86,9 +86,7 @@ export async function findUnusedImages(env) {
   const { results: covers } = await env.DB.prepare('SELECT cover FROM series_info WHERE cover IS NOT NULL').all();
   for (const r of covers) for (const k of extractKeys(r.cover)) used.add(k);
 
-  // (로컬 테스트용으로만 환경변수 IMG_CLEAN_MIN_AGE_DAYS 로 바꿀 수 있음)
-  const days = env.IMG_CLEAN_MIN_AGE_DAYS != null ? Number(env.IMG_CLEAN_MIN_AGE_DAYS) : CLEAN_MIN_AGE_DAYS;
-  const cutoff = Date.now() - days * 86400e3;
+  const cutoff = Date.now() - CLEAN_MIN_AGE_DAYS * 86400e3;
   const unused = [];
   let cursor;
   do {

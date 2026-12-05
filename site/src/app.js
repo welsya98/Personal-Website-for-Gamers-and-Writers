@@ -1139,7 +1139,8 @@ async function uploadImage(c) {
 
 // ---------- 이미지 제공 (R2 → 브라우저) ----------
 async function serveUpload(c, path) {
-  const key = decodeURIComponent(path.slice('/uploads/'.length));
+  let key = '';
+  try { key = decodeURIComponent(path.slice('/uploads/'.length)); } catch { /* 깨진 주소 → 아래에서 404 */ }
   if (!/^\d{4}\/\d{2}\/[\w-]+\.(jpg|png|gif|webp|avif)$/.test(key) || !c.env.BUCKET) {
     return new Response('Not found', { status: 404, headers: baseHeaders() });
   }
@@ -1383,7 +1384,7 @@ async function install(c) {
     <li class="ok">이미지 1장 최대 ${MAX_UPLOAD_MB}MB · 썸네일 ${THUMB_WIDTH}px (브라우저에서 생성)</li>
   </ul>
   ${installed
-    ? `<p class="notice">${justDone ? '관리자 비밀번호가 설정되었습니다.' : '이미 설치되어 있습니다. (비밀번호를 바꾸려면 README의 “비밀번호를 잊었을 때”를 보세요)'}</p>
+    ? `<p class="notice">${justDone ? '관리자 비밀번호가 설정되었습니다.' : '이미 설치되어 있습니다. (비밀번호를 바꾸려면 README의 “비밀번호를 잊었어요”를 보세요)'}</p>
     <p><a class="btn primary" href="/login">로그인하러 가기</a></p>`
     : `${err ? `<p class="error">${h(err)}</p>` : ''}
     <form method="post" action="/install" class="stack">

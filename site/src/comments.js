@@ -74,7 +74,9 @@ export async function renderComments(c, post, back) {
   for (const r of rows) if (r.parent_id && !r.is_deleted) (replies[r.parent_id] = replies[r.parent_id] || []).push(r);
   const top = rows.filter((r) => !r.parent_id && (!r.is_deleted || (replies[r.id] || []).length));
 
-  const err = ERRORS[c.url.searchParams.get('cerr')];
+  // 객체에 원래 있는 이름(constructor 등)이 ?cerr= 로 들어와도 엉뚱한 글이 나오지 않게, 목록에 직접 적은 것만 씀
+  const cerr = c.url.searchParams.get('cerr');
+  const err = cerr && Object.hasOwn(ERRORS, cerr) ? ERRORS[cerr] : '';
   const hidden = `<input type="hidden" name="post_id" value="${post.id}">
         <input type="hidden" name="back" value="${h(back)}">
         ${admin ? `<input type="hidden" name="csrf" value="${h(c.csrf)}">` : ''}`;
