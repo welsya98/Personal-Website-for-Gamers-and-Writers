@@ -438,7 +438,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .hint { font-size: 13px; color: var(--sub); margin: 0; line-height: 1.6; }
 
 /* ---------- 설정 ---------- */
-.set-group { display: grid; gap: 14px; padding: 22px 0; border-top: 1px solid var(--line); }
+.set-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 22px 0; border-top: 1px solid var(--line); } /* 칸 너비는 화면 폭까지만 (좁은 휴대폰에서 넓은 줄이 상자를 밀어내지 않게) */
 .set-group h2 { font-size: 17px; margin: 0; color: var(--text-strong); }
 .stack label small { font-size: 12px; color: var(--sub); font-weight: 400; }
 .stack label.check { display: flex; align-items: center; gap: 8px; color: var(--text); }
