@@ -965,7 +965,7 @@ async function settingsForm(c, form = null, errors = [], saved = false) {
   <section class="set-group" id="password">
     <h2>비밀번호 변경</h2>
     ${c.url.searchParams.has('pwchanged') ? '<p class="notice">비밀번호를 바꿨습니다. 다른 기기의 로그인은 모두 끊겼고, 이 기기는 로그인 상태가 유지됩니다.</p>' : ''}
-    ${PW_ERRORS[c.url.searchParams.get('pwerr')] ? `<p class="error">${PW_ERRORS[c.url.searchParams.get('pwerr')]}</p>` : ''}
+    ${pwError(c.url.searchParams.get('pwerr')) ? `<p class="error">${pwError(c.url.searchParams.get('pwerr'))}</p>` : ''}
     <form method="post" action="/settings/password" class="stack pw-form">
       <input type="hidden" name="csrf" value="${h(c.csrf)}">
       <label>현재 비밀번호
@@ -1273,6 +1273,8 @@ const PW_ERRORS = {
   short: '새 비밀번호는 8자 이상이어야 합니다.',
   mismatch: '새 비밀번호 확인이 일치하지 않습니다.',
 };
+// 객체에 원래 있는 이름(constructor·toString 등)이 ?pwerr= 로 들어와도 엉뚱한 글이 나오지 않게, 목록에 직접 적은 것만 씀
+const pwError = (k) => (k && Object.hasOwn(PW_ERRORS, k) ? PW_ERRORS[k] : '');
 
 /**
  * 비밀번호 변경: 현재 비밀번호를 확인한 뒤 새 비밀번호로 바꿈.
