@@ -27,7 +27,8 @@ export const CANONICAL_HOST = '';
 export const POSTS_PER_PAGE = 10;
 
 // 이미지 1장당 최대 업로드 용량(MB). 요청 크기 한도(100MB)보다 훨씬 작게 둔 이유:
-// 서버가 사진을 메모리에 올려 위치 정보를 지우는데, Workers 메모리 한도가 128MB 라 큰 사진은 실패할 수 있음
+// 서버가 사진을 메모리에 올려 위치 정보를 지우는데, Workers 메모리 한도가 128MB 라 큰 사진은 실패할 수 있음.
+// 20 보다 크게 적어도 20MB 로 맞춰집니다.
 export const MAX_UPLOAD_MB = 20;
 
 // 목록용 썸네일 가로 크기(px). 썸네일은 브라우저에서 만들어 함께 올립니다.
@@ -44,15 +45,17 @@ export const SESSION_DAYS = 14;
  * wrangler.toml 은 새 버전으로 업데이트할 때 덮어쓰지 않는 파일이라, 여기 적으면 업데이트 뒤에도 설정이 남습니다.
  *   CANONICAL_HOST · POSTS_PER_PAGE · MAX_UPLOAD_MB(최대 20) · SESSION_DAYS
  */
-export function siteConfig(env = {}) {
+export function siteConfig(env = {}, base = { CANONICAL_HOST, POSTS_PER_PAGE, MAX_UPLOAD_MB, SESSION_DAYS }) {
+  // 숫자 설정: 범위를 벗어나면 끝값으로 맞춤. 숫자가 아니면 def. (wrangler.toml 값이든 이 파일 값이든 같은 범위를 적용)
   const num = (v, def, min, max) => {
     const n = parseInt(v, 10);
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
   };
+  const pick = (key, hardDefault, min, max) => num(env[key], num(base[key], hardDefault, min, max), min, max);
   return {
-    canonicalHost: String(env.CANONICAL_HOST ?? CANONICAL_HOST).trim(),
-    postsPerPage: num(env.POSTS_PER_PAGE, POSTS_PER_PAGE, 1, 100),
-    maxUploadMb: num(env.MAX_UPLOAD_MB, MAX_UPLOAD_MB, 1, 20), // 20MB 넘게는 안 됨 (Workers 메모리 한도)
-    sessionDays: num(env.SESSION_DAYS, SESSION_DAYS, 1, 365),
+    canonicalHost: String(env.CANONICAL_HOST ?? base.CANONICAL_HOST ?? '').trim(),
+    postsPerPage: pick('POSTS_PER_PAGE', 10, 1, 100),
+    maxUploadMb: pick('MAX_UPLOAD_MB', 20, 1, 20), // 20MB 넘게는 안 됨 (Workers 메모리 한도)
+    sessionDays: pick('SESSION_DAYS', 14, 1, 365),
   };
 }

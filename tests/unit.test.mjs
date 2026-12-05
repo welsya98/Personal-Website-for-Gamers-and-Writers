@@ -54,6 +54,11 @@ test('siteConfig: 기본값, wrangler.toml [vars] 우선, 범위 제한', () => 
   assert.equal(clamp.postsPerPage, 1);
   assert.equal(clamp.maxUploadMb, 20); // Workers 메모리 한도 때문에 20MB 넘게는 안 됨
   assert.equal(clamp.sessionDays, SESSION_DAYS);
+  // config.js 에 직접 적은 값도 같은 범위로 맞춤 (예: 사진 최대 용량 40 → 20)
+  const base = { CANONICAL_HOST: 'a.com', POSTS_PER_PAGE: 500, MAX_UPLOAD_MB: 40, SESSION_DAYS: 0 };
+  assert.deepEqual(siteConfig({}, base), { canonicalHost: 'a.com', postsPerPage: 100, maxUploadMb: 20, sessionDays: 1 });
+  assert.equal(siteConfig({ MAX_UPLOAD_MB: 'abc' }, base).maxUploadMb, 20); // [vars] 값이 숫자가 아니면 config.js 값(범위 적용)
+  assert.equal(siteConfig({}, { ...base, POSTS_PER_PAGE: 'x' }).postsPerPage, 10); // 둘 다 숫자가 아니면 기본값
 });
 
 test('plainText·excerpt: 태그·유튜브 표시를 빼고 글자만', () => {
