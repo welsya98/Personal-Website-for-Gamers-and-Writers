@@ -362,7 +362,7 @@ npx wrangler deploy
 
 </summary>
 
-### 올리기 전에 내 PC에서 미리 보기 (선택)
+### 올리기 전 내 PC에서 미리 보기 (선택)
 ```powershell
 cd "$HOME\Downloads\site"
 npm run dev -- --persist-to C:\site-local
