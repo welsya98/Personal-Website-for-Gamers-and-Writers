@@ -440,6 +440,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
    줄 끝을 맞추느라 띄어쓰기가 크게 벌어지지 않게 함. 긴 영문·주소는 아무 데서나 끊어 넘치지 않게.
    text-justify: inter-character = 남는 폭을 띄어쓰기에만 몰지 않고 글자 사이에 고르게 나눔 (크롬·엣지·파이어폭스) */
 .settings-page .hint { text-align: justify; text-justify: inter-character; word-break: normal; overflow-wrap: anywhere; }
+/* 설정 → 관리 → 보안 → 비밀번호 변경: 입력 칸이 본문 폭(1000px)으로 너무 길어지지 않게 */
+.pw-form { max-width: 420px; }
 /* 설정 → 디자인 → 모서리 장식: 라이트·다크 그림을 각 모드 배경 위에 나란히 보여 줌 */
 .corner-preview { display: flex; gap: 12px; flex-wrap: wrap; }
 .corner-box { display: grid; gap: 6px; justify-items: center; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }

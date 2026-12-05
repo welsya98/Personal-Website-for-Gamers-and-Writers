@@ -149,7 +149,7 @@ export async function handle(request, env) {
     c.csrf = await csrfToken(c.session);
     // 왼쪽 메뉴의 카테고리별 글 수. 화면을 그리지 않는 주소(JSON·업로드·바로 다른 주소로 넘기는 것)는 건너뜀.
     // 못 읽어도(설치 전 등) 화면은 떠야 하므로 오류는 무시 → 숫자만 빠짐
-    if (!/^\/(notifications\/seen|upload|logout|comment|delete|settings\/logout-all)$/.test(path)) {
+    if (!/^\/(notifications\/seen|upload|logout|comment|delete|settings\/logout-all|settings\/password)$/.test(path)) {
       c.side = await sideCounts(c).catch(() => null);
     }
     const m = request.method;
@@ -175,6 +175,7 @@ export async function handle(request, env) {
       case '/about/edit': return m === 'POST' ? await profileSave(c) : await profileForm(c);
       case '/settings':   return m === 'POST' ? await settingsSave(c) : await settingsForm(c, null, [], url.searchParams.has('saved'));
       case '/settings/logout-all': return await logoutAllDevices(c);
+      case '/settings/password': return await changePassword(c);
       case '/settings/images': return await cleanImages(c);
       case '/series/edit': return await seriesEdit(c, page, redirect, HttpError);
       case '/login':      return await login(c);
@@ -935,7 +936,7 @@ async function settingsForm(c, form = null, errors = [], saved = false) {
   </form>
 
   <div class="tab-panel" id="panel-manage" role="tabpanel" aria-labelledby="tab-manage" data-panel="manage">
-  ${subTabs(MANAGE_SUBS, '관리 설정 메뉴', c.url.searchParams.has('loggedout') ? 'security' : '')}
+  ${subTabs(MANAGE_SUBS, '관리 설정 메뉴', ['loggedout', 'pwchanged', 'pwerr'].some((k) => c.url.searchParams.has(k)) ? 'security' : '')}
   <div class="sub-panel" id="subpanel-images" role="tabpanel" aria-labelledby="sub-images" data-subpanel="images">
   <section class="set-group" id="images">
     <h2 class="nojs-only">사진 정리</h2>
@@ -960,6 +961,26 @@ async function settingsForm(c, form = null, errors = [], saved = false) {
     <p class="hint">· 이 브라우저에서만: 지금 보고 있는 이 브라우저만 로그아웃 (다른 기기는 그대로)<br>
       · 다른 모든 기기: 이 기기만 남기고 전부 로그아웃<br>
       · 이 기기 포함 모두: 지금까지 로그인한 모든 기기 로그아웃</p>
+  </section>
+  <section class="set-group" id="password">
+    <h2>비밀번호 변경</h2>
+    ${c.url.searchParams.has('pwchanged') ? '<p class="notice">비밀번호를 바꿨습니다. 다른 기기의 로그인은 모두 끊겼고, 이 기기는 로그인 상태가 유지됩니다.</p>' : ''}
+    ${PW_ERRORS[c.url.searchParams.get('pwerr')] ? `<p class="error">${PW_ERRORS[c.url.searchParams.get('pwerr')]}</p>` : ''}
+    <form method="post" action="/settings/password" class="stack pw-form">
+      <input type="hidden" name="csrf" value="${h(c.csrf)}">
+      <label>현재 비밀번호
+        <input type="password" name="current" required autocomplete="current-password">
+      </label>
+      <label>새 비밀번호 <small>8자 이상</small>
+        <input type="password" name="password" required minlength="8" autocomplete="new-password">
+      </label>
+      <label>새 비밀번호 확인
+        <input type="password" name="password2" required minlength="8" autocomplete="new-password">
+      </label>
+      <div><button type="submit" class="btn">비밀번호 변경</button></div>
+    </form>
+    <p class="hint">비밀번호를 바꾸면 보안을 위해 다른 모든 기기의 로그인이 끊기고, 지금 이 기기만 로그인 상태가 유지됩니다.
+      현재 비밀번호를 틀리면 로그인 화면과 같은 시도 제한(10분 안에 5번)이 적용됩니다.</p>
   </section>
   </div>
   </div>
@@ -1243,6 +1264,45 @@ async function cleanImages(c) {
   </form>` : `<p class="notice">정리할 사진이 없습니다.</p><p><a class="btn" href="/settings#manage">돌아가기</a></p>`}
 </div>`;
   return page(c, { title: '사진 정리', noIndex: true, mainClass: 'container' }, body);
+}
+
+// 비밀번호 변경 실패 안내 (주소의 ?pwerr= 값 → 문구. 목록에 없는 값은 무시)
+const PW_ERRORS = {
+  wrong: '현재 비밀번호가 올바르지 않습니다.',
+  locked: '비밀번호를 여러 번 틀렸습니다. 10분 후 다시 시도하세요.',
+  short: '새 비밀번호는 8자 이상이어야 합니다.',
+  mismatch: '새 비밀번호 확인이 일치하지 않습니다.',
+};
+
+/**
+ * 비밀번호 변경: 현재 비밀번호를 확인한 뒤 새 비밀번호로 바꿈.
+ * 현재 비밀번호 확인은 로그인과 같은 시도 제한(login_fails)을 씀 — 로그인된 기기를 잠깐 빌린 사람이 비밀번호를 맞혀 보지 못하게.
+ * 바꾼 뒤에는 로그인 서명 비밀값(secret)도 새로 바꿔 다른 기기의 로그인을 모두 끊고, 이 기기만 새 쿠키로 유지.
+ */
+async function changePassword(c) {
+  requireAdmin(c);
+  if (c.request.method !== 'POST') return redirect('/settings#manage');
+  const f = await c.request.formData();
+  await requireCsrf(c, f.get('csrf'));
+  const back = (err) => redirect(`/settings?pwerr=${err}#manage`);
+  const pw = String(f.get('password') ?? '');
+  if (Array.from(pw).length < 8) return back('short');
+  if (pw !== String(f.get('password2') ?? '')) return back('mismatch');
+
+  const db = c.env.DB;
+  const ip = await ipHash(c.request, c.site.secret, 'login');
+  const since = Math.floor(Date.now() / 1000) - LOGIN_LOCK_SEC;
+  const fails = await db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(ip, since).first();
+  if (fails.n >= LOGIN_MAX_FAILS) return back('locked');
+  if (!(await verifyPassword(String(f.get('current') ?? ''), c.site.adminHash))) {
+    await db.prepare('INSERT INTO login_fails (ip_hash, t) VALUES (?, ?)').bind(ip, Math.floor(Date.now() / 1000)).run();
+    await new Promise((r) => setTimeout(r, 1000));
+    return back(fails.n + 1 >= LOGIN_MAX_FAILS ? 'locked' : 'wrong');
+  }
+  await db.prepare('DELETE FROM login_fails WHERE ip_hash = ?').bind(ip).run();
+  await setSetting(c.env, 'admin_hash', await hashPassword(pw));
+  await setSetting(c.env, 'secret', randomHex(32));
+  return redirect('/settings?pwchanged=1#manage', { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) });
 }
 
 /**
