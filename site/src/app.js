@@ -121,8 +121,20 @@ function notFound(c) {
     '<p class="empty">글이 없거나 비공개 글입니다. <a href="/list">목록으로</a></p>', 404);
 }
 
+const byteLen = (s) => new TextEncoder().encode(String(s)).length;
 function tooLong(html) {
-  return new TextEncoder().encode(html).length > MAX_CONTENT_BYTES;
+  return byteLen(html) > MAX_CONTENT_BYTES;
+}
+
+// D1 은 한 줄(글 하나)이 2MB 를 넘으면 저장하지 못함 → 본문 + 검색용 본문이 이 안에 들어가게
+// (나머지 칸(제목·요약문 등)을 위해 50KB 남김). 넘치면 검색용 본문 뒷부분을 잘라 냄 (아주 긴 글은 뒷부분이 검색에서 빠짐)
+const ROW_BUDGET = 1_950_000;
+function fitSearchText(text, contentBytes) {
+  const room = ROW_BUDGET - contentBytes;
+  if (room <= 0) return '';
+  const b = new TextEncoder().encode(text);
+  if (b.length <= room) return text;
+  return new TextDecoder().decode(b.subarray(0, room)).replace(/\uFFFD$/, ''); // 잘린 글자 조각은 버림
 }
 const TOO_LONG_MSG = '본문이 너무 깁니다 (최대 약 1.9MB). 본문에 직접 붙여넣은 이미지(data:)가 있다면 지우고 업로드 버튼으로 다시 넣어주세요.';
 
@@ -286,6 +298,9 @@ async function homeSave(c) {
 // /list = 전체 글 목록 (+ ?cat= · ?q= · ?game= · ?series= · ?page=)
 const LIST_PARAMS = ['cat', 'q', 'game', 'series', 'page'];
 
+// 글 보기·수정에서 읽는 칸 (검색용 본문 body_text 는 커서 빼고 읽음)
+const POST_COLS = 'id, category, title, content, excerpt, thumb, game_title, platform, playtime, rating, is_private, views, created_at, updated_at, series, episode, char_count';
+
 // ---------- 검색용 본문 (posts.body_text) ----------
 // 본문 HTML 에서 태그를 걷어 낸 글자만 따로 저장해 두고 검색은 이것으로 함 (태그 이름·속성값이 검색에 걸리지 않게).
 // 이 칸이 생기기 전에 설치한 DB 는 처음 필요할 때 칸을 추가하고, 예전 글은 검색할 때마다 조금씩 채움
@@ -302,12 +317,13 @@ async function ensureBodyText(env) {
   bodyTextReady = true;
 }
 
-/** 검색용 본문이 아직 없는 예전 글을 몇 개씩 채움 (한 번에 다 하면 무료 요금제 CPU 한도를 넘을 수 있어서).
+/** 검색용 본문이 아직 없는 예전 글을 몇 개씩 채움. 무료 요금제 CPU 한도(요청당 10ms) 안에 들도록
+ *  본문 5만 자 이하인 글만 한 번에 3개씩. 그보다 긴 글은 본문 HTML 로 계속 찾아지고, 다시 저장하면 채워짐.
  *  다 채운 것을 확인하면 그 뒤로는 확인하지 않음 (새 글은 저장할 때 채우므로 다시 빌 일이 없음) */
 let bodyTextFilled = false;
-async function fillBodyText(env, n = 10) {
+async function fillBodyText(env, n = 3) {
   if (bodyTextFilled) return;
-  const { results } = await env.DB.prepare('SELECT id, content FROM posts WHERE body_text IS NULL LIMIT ?').bind(n).all();
+  const { results } = await env.DB.prepare('SELECT id, content FROM posts WHERE body_text IS NULL AND length(content) <= 50000 LIMIT ?').bind(n).all();
   if (results.length) {
     await env.DB.batch(results.map((r) => env.DB.prepare('UPDATE posts SET body_text = ? WHERE id = ?').bind(plainText(r.content), r.id)));
   }
@@ -446,7 +462,7 @@ async function listPage(c) {
 // ---------- 글 보기 ----------
 async function postPage(c) {
   const id = parseInt(c.url.searchParams.get('id'), 10) || 0;
-  const post = await c.env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
+  const post = await c.env.DB.prepare(`SELECT ${POST_COLS} FROM posts WHERE id = ?`).bind(id).first();
   if (!post || (post.is_private && !c.session.admin)) return notFound(c);
 
   // 이전/다음 글: "전체" 목록에서 들어왔으면(list=all) 모든 글 사이에서,
@@ -632,7 +648,7 @@ function emptyPost(c, cat) {
 }
 
 async function loadPost(c, id) {
-  const row = await c.env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
+  const row = await c.env.DB.prepare(`SELECT ${POST_COLS} FROM posts WHERE id = ?`).bind(id).first();
   if (!row) throw new HttpError(404, '글이 없습니다.');
   return row;
 }
@@ -768,8 +784,10 @@ async function writeSave(c) {
 
   if (isNovel && data.episode == null) data.episode = await nextEpisode(c.env, category, data.series, id);
   data.char_count = countChars(data.content);
-  data.excerpt = excerpt(data.content, 200);
-  data.body_text = plainText(data.content); // 검색용 본문 (태그 뺀 글자)
+  // 태그를 뺀 글자는 한 번만 만들어 요약문과 검색용 본문에 같이 씀
+  const text = plainText(data.content);
+  data.excerpt = excerpt(text, 200);
+  data.body_text = fitSearchText(text, byteLen(data.content));
   data.thumb = await findThumb(c.env, data.content);
   data.updated_at = nowKst();
   await ensureBodyText(c.env); // 검색용 본문 칸이 없는 예전 DB 면 먼저 추가

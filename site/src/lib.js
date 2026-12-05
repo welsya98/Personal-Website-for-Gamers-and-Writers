@@ -140,9 +140,9 @@ export function decodeEntities(s) {
   });
 }
 
-/** HTML 본문 → 목록용 요약문 */
-export function excerpt(html, len = 160) {
-  const chars = Array.from(plainText(html));
+/** 목록용 요약문: 태그를 뺀 글자(plainText 결과)를 len 자로 자름 */
+export function excerpt(text, len = 160) {
+  const chars = Array.from(String(text));
   return chars.length > len ? chars.slice(0, len).join('') + '…' : chars.join('');
 }
 
