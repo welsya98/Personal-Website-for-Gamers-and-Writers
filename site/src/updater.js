@@ -28,12 +28,16 @@ const KEEP_BINDINGS = ['plain_text', 'secret_text', 'd1', 'r2_bucket'];
 class UpdateError extends Error {}
 
 /** 이 사이트의 업데이트 설정 (환경 변수에서). 주소들은 자동 시험에서 가짜 서버로 바꿀 때만 씀 */
+// 복사·붙여넣기 때 딸려 오는 공백과 눈에 안 보이는 글자(폭 0 공백 등)
+const INVISIBLE = /[\s\u00ad\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g;
+
 export function updateSetup(env, url) {
   const wdev = /^([a-z0-9-]+)\.[a-z0-9-]+\.workers\.dev$/i.exec(url.hostname);
+  const rawAccount = String(env.CF_ACCOUNT_ID || '');
   const s = {
-    token: String(env.CF_API_TOKEN || ''),
-    accountId: String(env.CF_ACCOUNT_ID || '').trim(),
-    script: String(env.CF_WORKER_NAME || (wdev ? wdev[1] : '')).trim(),
+    token: String(env.CF_API_TOKEN || '').replace(INVISIBLE, ''),
+    accountId: rawAccount.replace(INVISIBLE, ''),
+    script: String(env.CF_WORKER_NAME || (wdev ? wdev[1] : '')).replace(INVISIBLE, ''),
     publicKey: String(env.RELEASE_PUBLIC_KEY || RELEASE_PUBLIC_KEY).trim(),
     github: String(env.UPDATE_GITHUB_BASE || 'https://github.com').replace(/\/$/, ''),
     githubApi: String(env.UPDATE_GITHUB_API || 'https://api.github.com').replace(/\/$/, ''),
@@ -43,8 +47,20 @@ export function updateSetup(env, url) {
   s.missing = [];
   if (!s.publicKey) s.missing.push('publicKey');
   if (!s.token) s.missing.push('token');
-  if (!/^[0-9a-f]{32}$/i.test(s.accountId)) s.missing.push('accountId');
-  if (!/^[a-z0-9][a-z0-9_-]{0,62}$/i.test(s.script)) s.missing.push('script');
+  // 설정이 틀렸을 때 화면에 보여 줄 이유
+  s.why = {};
+  if (!/^[0-9a-f]{32}$/i.test(s.accountId)) {
+    s.missing.push('accountId');
+    const extra = s.accountId.replace(/[0-9a-f]/gi, '');
+    s.why.accountId = !rawAccount.trim() ? '값이 비어 있습니다'
+      : `형식이 맞지 않습니다: 지금 ${[...s.accountId].length}자${extra ? ', 영문 a~f·숫자가 아닌 글자 포함' : ''} (영문 a~f·숫자 32자여야 함)`;
+  }
+  if (!/^[a-z0-9][a-z0-9_-]{0,62}$/i.test(s.script)) {
+    s.missing.push('script');
+    s.why.script = s.script ? '영문·숫자·-·_ 로만 된 이름이어야 합니다'
+      : '내 도메인으로 접속하면 알아낼 수 없습니다. wrangler.toml 의 CF_WORKER_NAME 에 맨 위 name 과 같은 값을 넣으세요';
+  }
+  if (!s.token) s.why.token = '비밀값이 없습니다';
   return s;
 }
 
@@ -261,6 +277,7 @@ export async function updatePage(c, page) {
   const hist = await history(c.env);
   const job = await loadJob(c.env);
   const fmt = (t) => new Date(t + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
+  const why = (k) => (s.why[k] ? `<br><small class="why">${h(s.why[k])}</small>` : '');
   const step = (ok, text) => `<li class="${ok ? 'ok' : 'ng'}">${text}</li>`;
   const ready = !s.missing.length;
   const body = `<div class="form-page settings-page" id="update-page" data-csrf="${h(c.csrf)}" data-current="${h(VERSION)}">
@@ -284,13 +301,14 @@ export async function updatePage(c, page) {
     <h2>업데이트 설정</h2>
     <ul class="checklist">
       ${step(!!s.publicKey, '배포자 서명 확인 열쇠' + (s.publicKey ? '' : ' — 이 버전에는 아직 들어 있지 않습니다 (배포자가 넣은 버전을 한 번 직접 설치해야 합니다)'))}
-      ${step(!!s.token, 'Cloudflare API 토큰 (비밀값 <code>CF_API_TOKEN</code>)')}
-      ${step(!s.missing.includes('accountId'), 'Cloudflare 계정 ID (변수 <code>CF_ACCOUNT_ID</code>)')}
-      ${step(!s.missing.includes('script'), `이 사이트의 Worker 이름${s.script ? `: <code>${h(s.script)}</code>` : ' (변수 <code>CF_WORKER_NAME</code>)'}`)}
+      ${step(!!s.token, 'Cloudflare API 토큰 (비밀값 <code>CF_API_TOKEN</code>)' + why('token'))}
+      ${step(!s.missing.includes('accountId'), 'Cloudflare 계정 ID (변수 <code>CF_ACCOUNT_ID</code>)' + why('accountId'))}
+      ${step(!s.missing.includes('script'), `이 사이트의 Worker 이름${s.script ? `: <code>${h(s.script)}</code>` : ' (변수 <code>CF_WORKER_NAME</code>)'}` + why('script'))}
     </ul>
     ${ready ? '' : `<p class="hint">설정 방법은 <a href="https://github.com/${RELEASE_REPO}#readme" target="_blank" rel="noopener">설치 가이드</a>의
       <b>원버튼 업데이트 설정하기</b>를 따라 하세요. 계정 ID는 <code>wrangler.toml</code>에, API 토큰은 <code>npx wrangler secret put CF_API_TOKEN</code>으로 넣습니다.
-      토큰에는 <b>"Workers Scripts: 편집" 권한 하나만</b> 주세요.</p>`}
+      토큰에는 <b>"Workers Scripts: 편집" 권한 하나만</b> 주세요.<br>
+      설정을 바꾼 뒤에는 <code>npx wrangler deploy</code>를 실행하고, 끝나면 이 페이지를 새로고침하세요.</p>`}
   </section>
 
   ${hist.length ? `<section class="set-group">

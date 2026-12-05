@@ -135,4 +135,12 @@ test('업데이트 설정: workers.dev 주소에서 Worker 이름 알아내기, 
   assert.equal(updateSetup({ ...full, CF_WORKER_NAME: 'site' }, u('myblog.com')).script, 'site');
   assert.deepEqual(updateSetup({ RELEASE_PUBLIC_KEY: 'k', CF_ACCOUNT_ID: 'abc' }, u('a.b.workers.dev')).missing, ['token', 'accountId']);
   assert.ok(updateSetup({}, u('a.b.workers.dev')).cfApi.startsWith('https://api.cloudflare.com/'));
+  // 복사할 때 딸려 온 공백·보이지 않는 글자는 걸러냄
+  const zw = updateSetup({ ...full, CF_ACCOUNT_ID: '\u200b 0123456789abcdef0123456789abcdef\ufeff\n' }, u('a.b.workers.dev'));
+  assert.equal(zw.accountId, '0123456789abcdef0123456789abcdef');
+  assert.deepEqual(zw.missing, []);
+  // 틀렸을 때는 이유를 알려 줌
+  assert.match(updateSetup({ ...full, CF_ACCOUNT_ID: '' }, u('a.b.workers.dev')).why.accountId, /비어/);
+  assert.match(updateSetup({ ...full, CF_ACCOUNT_ID: 'Account ID: 0123' }, u('a.b.workers.dev')).why.accountId, /지금 14자, 영문 a~f·숫자가 아닌 글자 포함/);
+  assert.match(updateSetup(full, u('myblog.com')).why.script, /CF_WORKER_NAME/);
 });

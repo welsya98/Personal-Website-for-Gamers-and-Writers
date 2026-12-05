@@ -321,6 +321,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .checklist li::before { content: "• "; color: var(--sub); }
 .checklist li.ok::before { content: "✓ "; color: #1a8f4c; }
 .checklist li.ng::before { content: "✕ "; color: #b3261e; }
+.checklist .why { color: #b3261e; font-size: 13px; }
 
 /* ---------- 글쓰기 ---------- */
 .write-top { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; }
