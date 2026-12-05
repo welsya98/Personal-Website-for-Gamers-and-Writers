@@ -26,8 +26,9 @@ export const CANONICAL_HOST = '';
 // 목록 한 페이지당 글 수
 export const POSTS_PER_PAGE = 10;
 
-// 이미지 1장당 최대 업로드 용량(MB). Cloudflare 무료 요금제의 요청 한도는 100MB입니다.
-export const MAX_UPLOAD_MB = 40;
+// 이미지 1장당 최대 업로드 용량(MB). 요청 크기 한도(100MB)보다 훨씬 작게 둔 이유:
+// 서버가 사진을 메모리에 올려 위치 정보를 지우는데, Workers 메모리 한도가 128MB 라 큰 사진은 실패할 수 있음
+export const MAX_UPLOAD_MB = 20;
 
 // 목록용 썸네일 가로 크기(px). 썸네일은 브라우저에서 만들어 함께 올립니다.
 export const THUMB_WIDTH = 480;

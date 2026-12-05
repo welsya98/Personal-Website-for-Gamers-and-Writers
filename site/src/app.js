@@ -779,7 +779,8 @@ async function writeSave(c) {
   const errors = [];
   if (data.title === '') errors.push('제목을 입력하세요.');
   if (isNovel && !data.series) errors.push('연재 카테고리는 작품명을 입력하세요.');
-  if (tooLong(data.content)) errors.push(TOO_LONG_MSG);
+  const contentBytes = byteLen(data.content);
+  if (contentBytes > MAX_CONTENT_BYTES) errors.push(TOO_LONG_MSG);
   if (errors.length) return writeForm(c, { ...(old || emptyPost(c, category)), ...data }, errors);
 
   if (isNovel && data.episode == null) data.episode = await nextEpisode(c.env, category, data.series, id);
@@ -787,7 +788,7 @@ async function writeSave(c) {
   // 태그를 뺀 글자는 한 번만 만들어 요약문과 검색용 본문에 같이 씀
   const text = plainText(data.content);
   data.excerpt = excerpt(text, 200);
-  data.body_text = fitSearchText(text, byteLen(data.content));
+  data.body_text = fitSearchText(text, contentBytes);
   data.thumb = await findThumb(c.env, data.content);
   data.updated_at = nowKst();
   await ensureBodyText(c.env); // 검색용 본문 칸이 없는 예전 DB 면 먼저 추가
