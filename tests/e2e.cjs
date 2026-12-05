@@ -52,13 +52,13 @@ async function startServer() {
   await V.goto(B + '/install');
   await V.fill('input[name=password]', 'short'); await V.fill('input[name=password2]', 'short');
   await V.evaluate(() => document.querySelectorAll('input[minlength]').forEach((i) => i.removeAttribute('minlength')));
-  await V.click('button[type=submit]');
+  await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);
   check('설치: 8자 미만 거부', (await V.content()).includes('8자 이상'));
   await V.fill('input[name=password]', PW); await V.fill('input[name=password2]', PW + 'x');
-  await V.click('button[type=submit]');
+  await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);
   check('설치: 확인 불일치 거부', (await V.content()).includes('일치하지 않습니다'));
   await V.fill('input[name=password]', PW); await V.fill('input[name=password2]', PW);
-  await V.click('button[type=submit]');
+  await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);
   check('설치: 비밀번호 설정 완료', (await V.content()).includes('관리자 비밀번호가 설정되었습니다'));
   r = await V.goto(B + '/install');
   check('설치 후 /install 은 첫 페이지로', V.url() === B + '/');
@@ -67,7 +67,7 @@ async function startServer() {
 
   // ---------- 2. 로그인 ----------
   await A.goto(B + '/login');
-  await A.fill('input[name=password]', 'wrong-password'); await A.click('button[type=submit]');
+  await A.fill('input[name=password]', 'wrong-password'); await Promise.all([A.waitForNavigation(), A.click('button[type=submit]')]);
   check('로그인: 틀린 비밀번호 안내(남은 횟수)', (await A.content()).includes('4번 더 틀리면'));
   await A.fill('input[name=password]', PW); await Promise.all([A.waitForNavigation(), A.click('button[type=submit]')]);
   check('로그인 성공 → 글쓰기·설정 아이콘', await A.locator('a[aria-label="글쓰기"]').count() === 1 && await A.locator('a[aria-label="설정"]').count() === 1);
@@ -203,11 +203,11 @@ async function startServer() {
   await secretLi.locator('[data-act=unlock]').click();
   await secretLi.locator('form[data-for=unlock] input[type=password]').fill('wrongpw');
   await secretLi.locator('form[data-for=unlock] button[type=submit]').click();
-  await V.waitForTimeout(1500);
+  await secretLi.locator('.cmt-msg').filter({ hasText: /./ }).waitFor({ timeout: 15000 });
   check('비밀 댓글: 틀린 비밀번호', (await secretLi.locator('.cmt-msg').innerText()).includes('맞지 않습니다'));
   await secretLi.locator('form[data-for=unlock] input[type=password]').fill('secret99');
   await secretLi.locator('form[data-for=unlock] button[type=submit]').click();
-  await V.waitForTimeout(800);
+  await secretLi.locator('.cmt-text', { hasText: '비밀 내용입니다' }).waitFor({ timeout: 15000 }).catch(() => {});
   check('비밀 댓글: 맞는 비밀번호로 열람', (await secretLi.innerText()).includes('비밀 내용입니다'));
   // 수정
   const firstLi = V.locator('li.cmt', { hasText: '저도 진엔딩 봤어요!' }).first();
@@ -226,8 +226,9 @@ async function startServer() {
   await aLi.locator('form[data-for=reply] textarea').fill('감사합니다!');
   await Promise.all([A.waitForNavigation(), aLi.locator('form[data-for=reply] button[type=submit]').click()]);
   check('관리자 답글 (작성자 배지)', (await A.content()).includes('감사합니다!') && await A.locator('.cmt-reply .cmt-badge').count() >= 1);
+  const seen = A.waitForRequest((q) => q.url().includes('/notifications/seen'), { timeout: 15000 }).catch(() => null);
   await A.locator('#notify [data-notify-read]').click().catch(() => {});
-  await A.waitForTimeout(500); await A.goto(B + '/list');
+  await seen; await A.waitForTimeout(1000); await A.goto(B + '/list');
   check('알림 모두 확인 후 사라짐', await A.locator('#notify').count() === 0);
   // 방문자 삭제 (답글 달린 댓글 → 자리 남김)
   await V.goto(B + '/post?id=' + gameId);
