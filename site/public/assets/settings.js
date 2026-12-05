@@ -11,8 +11,6 @@
   var panels = Array.prototype.slice.call(wrap.querySelectorAll('[data-panel]'));
   var saveBar = form.querySelector('[data-save-actions]');
   var tabInput = form.querySelector('[data-tab-input]');
-  // 소분류 이름으로 된 주소(#favicon 등)도 그 소분류가 있는 탭으로
-  var alias = { 'accent-color': 'design', favicon: 'design', 'site-name': 'design', images: 'manage', security: 'manage' };
   function has(name) { return tabs.some(function (b) { return b.dataset.tab === name; }); }
   function pick(name, remember) {
     if (!has(name)) name = tabs[0].dataset.tab;
@@ -26,10 +24,7 @@
     tabInput.value = name;
     if (remember && location.hash !== '#' + name) history.replaceState(null, '', location.pathname + location.search + '#' + name);
   }
-  function fromHash() {
-    var k = location.hash.slice(1);
-    return alias[k] || k;
-  }
+  function fromHash() { return location.hash.slice(1); }
   tabBar.hidden = false;
   wrap.classList.add('tabs-on');
   pick(has(fromHash()) ? fromHash() : wrap.dataset.tab, false);

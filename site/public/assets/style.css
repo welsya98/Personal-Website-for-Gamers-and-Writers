@@ -722,7 +722,6 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .cmt-form, .cmt-inline, .stack { grid-template-columns: minmax(0, 1fr); }
 .cmt-form textarea, .cmt-inline textarea, .cmt-form input, .cmt-inline input,
 .stack input, .stack textarea, .stack select { min-width: 0; max-width: 100%; }
-.cmt-form textarea, .cmt-inline textarea { width: 100%; }
 .cmt-submit { gap: 8px; }
 .cmt-submit .btn { flex: none; }
 
@@ -821,19 +820,13 @@ article.post > .entry:not(.nv-entry), article.post > .game-card { max-width: 760
 .pf-likes dt { color: var(--accent); font-weight: 700; }
 .pf-likes dd { margin: 0; color: color-mix(in srgb, var(--text) 85%, var(--bg)); line-height: 1.7; }
 .pf-tags { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px 6px; }
-.pf-tags li { display: inline-flex; align-items: center; gap: 4px; padding: 4px 14px; background: #efe8fb; color: #5a2ead; border-radius: 20px; font-size: 14px; line-height: 1.7; }
+.pf-tags li { display: inline-flex; align-items: center; gap: 4px; padding: 4px 14px; border-radius: 20px; font-size: 14px; line-height: 1.7; } /* 색은 아래 '프로필 페이지 색' 규칙 */
 /* 기록: 날짜 칸 너비를 가장 긴 날짜에 맞추고(줄마다 정렬 유지) 내용과 충분히 띄움 */
 .pf-records { list-style: none; margin: 0; padding: 0; font-size: 15px; display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 28px; }
 .pf-records li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 10px 0; }
 .pf-year { color: #999; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 48px; }
 .pf-records b { color: var(--text-strong); }
 .pf-records p { margin: 2px 0 0; color: color-mix(in srgb, var(--text) 85%, var(--bg)); line-height: 1.7; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .pf-tags li { background: rgba(169, 139, 240, .14); color: #c4b0f6; }
-  :root:not([data-theme="light"]) .pf-photo { border-color: #2e2640; }
-}
-:root[data-theme="dark"] .pf-tags li { background: rgba(169, 139, 240, .14); color: #c4b0f6; }
-:root[data-theme="dark"] .pf-photo { border-color: #2e2640; }
 @media (max-width: 760px) {
   .pf-name { font-size: 28px; }
   .pf-sec { padding: 32px 0; }

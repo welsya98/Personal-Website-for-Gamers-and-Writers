@@ -15,7 +15,7 @@
   var pending = 0;
 
   // ---------- 게임 정보 입력란 표시 ----------
-  // (프로필 페이지 편집처럼 카테고리가 없는 화면에서는 건너뜀)
+  // (첫 페이지 편집처럼 카테고리가 없는 화면에서는 건너뜀)
   var cat = document.getElementById('category');
   var gameFields = document.getElementById('game-fields');
   if (cat && gameFields) {
