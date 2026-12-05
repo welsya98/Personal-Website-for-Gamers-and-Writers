@@ -196,8 +196,8 @@ npx wrangler deploy
 
 ### 3-10. 향후 업데이트 지원을 위하여 Cloudflare 설정 (선택 사항/강력 권장)
 1. [Cloudflare 대시보드](https://dash.cloudflare.com/)의 왼쪽 메뉴에서 **컴퓨트** → **Workers 및 Pages**로 들어갑니다.
-2. **계정 세부 정보**의 Account ID를 복사합니다. (영문·숫자 32자리입니다)
-3. `site` 폴더의 `wrangler.toml` 파일을 메모장으로 열어, 맨 아래 `CF_ACCOUNT_ID = ""`에 복사한 ID를 붙여넣습니다. 예시는 아래와 같습니다.
+2. 화면 우측(모바일에서는 하단) **계정 세부 정보**의 Account ID를 복사합니다. (영문·숫자 32자리입니다)
+3. `site` 폴더의 `wrangler.toml` 파일을 메모장으로 열어, 맨 아래 `CF_ACCOUNT_ID = ""`에 복사한 ID를 붙여넣고 저장합니다. 예시는 아래와 같습니다.
 ```toml
 CF_ACCOUNT_ID = "0123456789abcdef0123456789abcdef"
 ```
@@ -209,8 +209,8 @@ CF_ACCOUNT_ID = "0123456789abcdef0123456789abcdef"
 1. [Cloudflare 대시보드](https://dash.cloudflare.com/)의 우측 상단 프로필 아이콘을 클릭합니다. **설정** → **계정 API 토큰** → **토큰 생성**
 2. **토큰 이름**을 작성합니다. (예: `내 홈페이지 업데이트`)
 3. **모든 템플릿 보기 ▽**를 클릭하고, **Create Account Tokens**를 클릭합니다.
-4. **권한 정책** 항목의 연필 모양 아이콘을 누르면 정책 편집 화면이 열립니다. `권한 그룹 검색..` 입력창에 `Workers Scripts`를 입력하세요. 그리고 **`Edit`**에만 체크합니다. 다른 권한은 건드리지 마세요.
-5. **토큰 검토** → **토큰 생성**을 클릭하세요. 귀하의 API 토큰을 **최초 생성 시 한 번만 보여 줍니다. 반드시 복사하세요**.
+4. **권한 정책** 내의 계정 항목의 연필 모양 아이콘을 누르면 정책 편집 화면이 열립니다. `권한 그룹 검색..` 입력창에 `Workers Scripts`를 입력하세요. 그리고 **`Edit`**에만 체크합니다. 다른 권한은 건드리지 마세요.
+5. **토큰 검토** → **토큰 생성**을 클릭하세요. 귀하의 API 토큰을 **최초 생성 시 한 번만 보여 줍니다. 반드시 복사해서 잠시 메모장에 붙여넣으세요**.
 
 > ⚠️ 이 토큰이 있으면 누구든 내 사이트의 코드를 바꿀 수 있습니다. 메신저·메모 앱·클라우드 서비스 등에 남기지 말고, 다음 단계에서 붙여넣은 뒤 잊어버리세요.
 
@@ -223,7 +223,7 @@ cd "$HOME\Downloads\site"
 npx wrangler secret put CF_API_TOKEN
 ```
 
-`Enter a secret value` 라는 메시지가 출력되면 3-11에서 복사한 토큰을 붙여넣고 Enter를 치세요. (보안을 위하여 붙여넣어도 화면에 글자 내용이 보이지 않습니다)
+`Enter a secret value` 라는 메시지가 출력되면 3-11에서 복사했던 토큰을 붙여넣고 Enter를 치세요. (보안을 위하여 붙여넣어도 화면에 글자 내용이 보이지 않습니다)
 
 ```powershell
 npx wrangler deploy
@@ -342,7 +342,7 @@ npx wrangler deploy
 `xxx.workers.dev` 대신 `myblog.com` 같은 다른 주소를 쓰고 싶을 때만 해당합니다. (유료 도메인 구입 비용은 별도입니다)<br>
 도메인은 Cloudflare에 등록된(Cloudflare에서 샀거나 Cloudflare로 옮긴) 도메인이어야 합니다.
 
-1. [Cloudflare 대시보드](https://dash.cloudflare.com/) → **컴퓨트** → **Workers 및 Pages** → `site` → **설정** → **도메인 및 경로** → **추가** → **사용자 지정 도메인** → 도메인 입력
+1. [Cloudflare 대시보드](https://dash.cloudflare.com/) → **컴퓨트** → **Workers 및 Pages** → `site` → **도메인** → **도메인 추가**
 2. `wrangler.toml` 파일의 `[vars]`에서 아래 두 줄 맨 앞의 `#`을 지우고 값을 고칩니다.
    ```toml
    # CANONICAL_HOST = "myblog.com"   # 내 도메인 (workers.dev 주소로 온 방문자를 이 주소로 보냄)
