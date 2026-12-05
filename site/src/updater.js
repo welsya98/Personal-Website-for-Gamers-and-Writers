@@ -288,8 +288,9 @@ export async function updatePage(c, page) {
       ${step(!s.missing.includes('accountId'), 'Cloudflare 계정 ID (변수 <code>CF_ACCOUNT_ID</code>)')}
       ${step(!s.missing.includes('script'), `이 사이트의 Worker 이름${s.script ? `: <code>${h(s.script)}</code>` : ' (변수 <code>CF_WORKER_NAME</code>)'}`)}
     </ul>
-    ${ready ? '' : `<p class="hint">Cloudflare 대시보드 → Workers 및 Pages → 이 사이트 → 설정 → 변수 및 비밀에서 넣을 수 있습니다.
-      API 토큰은 내 프로필 → API 토큰 → 토큰 만들기에서 <b>"Workers Scripts: 편집" 권한 하나만</b> 주어 만드세요. 다른 권한은 주지 마세요.</p>`}
+    ${ready ? '' : `<p class="hint">설정 방법은 <a href="https://github.com/${RELEASE_REPO}#readme" target="_blank" rel="noopener">설치 가이드</a>의
+      <b>원버튼 업데이트 설정하기</b>를 따라 하세요. 계정 ID는 <code>wrangler.toml</code>에, API 토큰은 <code>npx wrangler secret put CF_API_TOKEN</code>으로 넣습니다.
+      토큰에는 <b>"Workers Scripts: 편집" 권한 하나만</b> 주세요.</p>`}
   </section>
 
   ${hist.length ? `<section class="set-group">
