@@ -1,11 +1,11 @@
-# 자동 시험: main 에 올리거나 끌어오기 요청(PR)을 열 때마다 단위 시험 + 브라우저 전체 흐름 시험을 돌림.
+# 자동 시험: 어느 브랜치든 올리거나 끌어오기 요청(PR)을 열 때마다 단위 시험 + 브라우저 전체 흐름 시험을 돌림.
 # 결과는 저장소의 Actions 탭에서 볼 수 있음. 사이트 배포와는 관계없음.
 name: 자동 시험
 
 on:
   push:
-    branches: [main]
   pull_request:
+  workflow_call:   # 릴리스 파일 만들기(release.yml)에서도 이 시험을 그대로 불러 씀
 
 permissions:
   contents: read
