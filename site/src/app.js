@@ -1192,25 +1192,11 @@ async function login(c) {
     if (!sameOrigin(c.request)) throw new HttpError(400, '잘못된 요청입니다.');
     // 로그인 시도 제한: 같은 사람(IP)이 10분 안에 5번 틀리면 그 사람만 10분 잠금
     // (다른 사람이 틀려도 관리자 본인은 잠기지 않음)
-    const db = c.env.DB;
-    const ip = await ipHash(c.request, c.site.secret, 'login');
-    const since = Math.floor(Date.now() / 1000) - LOGIN_LOCK_SEC;
-    const fails = await db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(ip, since).first();
-    if (fails.n >= LOGIN_MAX_FAILS) {
-      err = '로그인 시도가 너무 많습니다. 10분 후 다시 시도하세요.';
-    } else if (await verifyPassword(String(f.get('password') ?? ''), hash)) {
-      await db.prepare('DELETE FROM login_fails WHERE ip_hash = ?').bind(ip).run();
-      return redirect(next, { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) });
-    } else {
-      await db.batch([
-        db.prepare('INSERT INTO login_fails (ip_hash, t) VALUES (?, ?)').bind(ip, Math.floor(Date.now() / 1000)),
-        db.prepare('DELETE FROM login_fails WHERE t < ?').bind(since - 3600), // 오래된 기록 정리
-      ]);
-      await new Promise((r) => setTimeout(r, 1000));
-      err = fails.n + 1 >= LOGIN_MAX_FAILS
-        ? '비밀번호를 5번 틀렸습니다. 10분 후 다시 시도하세요.'
-        : `비밀번호가 올바르지 않습니다. (${LOGIN_MAX_FAILS - fails.n - 1}번 더 틀리면 10분간 잠깁니다)`;
-    }
+    const r = await checkAdminPassword(c, f.get('password'), await ipHash(c.request, c.site.secret, 'login'));
+    if (r.ok) return redirect(next, { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) });
+    err = r.wasLocked ? '로그인 시도가 너무 많습니다. 10분 후 다시 시도하세요.'
+      : r.left <= 0 ? '비밀번호를 5번 틀렸습니다. 10분 후 다시 시도하세요.'
+      : `비밀번호가 올바르지 않습니다. (${r.left}번 더 틀리면 10분간 잠깁니다)`;
   }
 
   return page(c, { title: '로그인', noIndex: true, mainClass: 'container' }, `<div class="form-page auth-page">
@@ -1228,6 +1214,33 @@ async function login(c) {
 
 const LOGIN_MAX_FAILS = 5;
 const LOGIN_LOCK_SEC = 600;
+// 비밀번호 변경의 시도 횟수를 세는 칸 이름. IP 해시는 secret 이 섞여 있어, 같은 화면의 "다른 모든 기기에서 로그아웃"
+// (secret 을 새로 바꿈)을 누를 때마다 횟수가 0으로 돌아감 → 로그인된 기기를 손에 넣은 사람이 무한히 맞혀 볼 수 있으므로
+// 비밀번호 변경은 IP 와 상관없이 이 이름 하나로 셈
+const PW_CHANGE_BUCKET = 'pwchange';
+
+/**
+ * 관리자 비밀번호 확인 + 시도 제한 (로그인·비밀번호 변경 공통).
+ * bucket(틀린 횟수를 세는 칸)에서 10분 안에 5번 틀리면 10분 동안 맞혀 보지 못함. 틀리면 1초 쉼(무작위 대입을 느리게)
+ * → { ok } / { ok: false, wasLocked(이미 잠겨 있었음), left(남은 기회) }
+ */
+async function checkAdminPassword(c, password, bucket) {
+  const db = c.env.DB;
+  const since = Math.floor(Date.now() / 1000) - LOGIN_LOCK_SEC;
+  const fails = await db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(bucket, since).first();
+  if (fails.n >= LOGIN_MAX_FAILS) return { ok: false, wasLocked: true, left: 0 };
+  if (await verifyPassword(String(password ?? ''), c.site.adminHash)) {
+    await db.prepare('DELETE FROM login_fails WHERE ip_hash = ?').bind(bucket).run();
+    return { ok: true };
+  }
+  await db.batch([
+    db.prepare('INSERT INTO login_fails (ip_hash, t) VALUES (?, ?)').bind(bucket, Math.floor(Date.now() / 1000)),
+    db.prepare('DELETE FROM login_fails WHERE t < ?').bind(since - 3600), // 오래된 기록 정리
+  ]);
+  await new Promise((r) => setTimeout(r, 1000));
+  return { ok: false, wasLocked: false, left: LOGIN_MAX_FAILS - fails.n - 1 };
+}
+
 const LOGIN_FAILS_SQL = [
   'CREATE TABLE IF NOT EXISTS login_fails (ip_hash TEXT NOT NULL, t INTEGER NOT NULL)',
   'CREATE INDEX IF NOT EXISTS idx_login_fails ON login_fails (ip_hash, t)',
@@ -1279,7 +1292,8 @@ const pwError = (k) => (k && Object.hasOwn(PW_ERRORS, k) ? PW_ERRORS[k] : '');
 
 /**
  * 비밀번호 변경: 현재 비밀번호를 확인한 뒤 새 비밀번호로 바꿈.
- * 현재 비밀번호 확인은 로그인과 같은 시도 제한(login_fails)을 씀 — 로그인된 기기를 잠깐 빌린 사람이 비밀번호를 맞혀 보지 못하게.
+ * 현재 비밀번호 확인은 로그인과 같은 시도 제한(checkAdminPassword)을 쓰되 IP 가 아닌 하나의 이름(PW_CHANGE_BUCKET)으로 셈
+ * — 로그인된 기기를 잠깐 빌린 사람이 비밀번호를 맞혀 보지 못하게.
  * 바꾼 뒤에는 로그인 서명 비밀값(secret)도 새로 바꿔 다른 기기의 로그인을 모두 끊고, 이 기기만 새 쿠키로 유지.
  */
 async function changePassword(c) {
@@ -1292,17 +1306,8 @@ async function changePassword(c) {
   if (Array.from(pw).length < 8) return back('short');
   if (pw !== String(f.get('password2') ?? '')) return back('mismatch');
 
-  const db = c.env.DB;
-  const ip = await ipHash(c.request, c.site.secret, 'login');
-  const since = Math.floor(Date.now() / 1000) - LOGIN_LOCK_SEC;
-  const fails = await db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(ip, since).first();
-  if (fails.n >= LOGIN_MAX_FAILS) return back('locked');
-  if (!(await verifyPassword(String(f.get('current') ?? ''), c.site.adminHash))) {
-    await db.prepare('INSERT INTO login_fails (ip_hash, t) VALUES (?, ?)').bind(ip, Math.floor(Date.now() / 1000)).run();
-    await new Promise((r) => setTimeout(r, 1000));
-    return back(fails.n + 1 >= LOGIN_MAX_FAILS ? 'locked' : 'wrong');
-  }
-  await db.prepare('DELETE FROM login_fails WHERE ip_hash = ?').bind(ip).run();
+  const r = await checkAdminPassword(c, f.get('current'), PW_CHANGE_BUCKET);
+  if (!r.ok) return back(r.left <= 0 ? 'locked' : 'wrong');
   await setSetting(c.env, 'admin_hash', await hashPassword(pw));
   await setSetting(c.env, 'secret', randomHex(32));
   return redirect('/settings?pwchanged=1#manage', { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) });
