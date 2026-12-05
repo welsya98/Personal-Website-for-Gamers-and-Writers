@@ -1,0 +1,59 @@
+# 릴리스 파일 만들기: Actions 탭 → "릴리스 파일 만들기" → Run workflow → 버전 입력.
+# 자동 시험을 통과한 경우에만 서버 코드를 묶고 업데이트 파일 목록(update.json)을 만들어 "초안 릴리스"로 올림.
+# 그다음 배포자가 PC 에서 update.json 에 서명하고(.sig 파일을 초안에 올림) 릴리스를 공개하면, 사이트들의 업데이트 화면에 나타남.
+# 자세한 순서: tools/RELEASE.md
+name: 릴리스 파일 만들기
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '버전 (예: 2.0.0) — site/src/version.js 의 VERSION 과 같아야 합니다'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      CI: true
+      WRANGLER_SEND_METRICS: false
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 버전 확인
+        run: |
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "버전은 2.0.0 처럼 숫자.숫자.숫자 로 입력하세요"; exit 1; }
+          CODE=$(node --input-type=module -e "import('./site/src/version.js').then(m => console.log(m.VERSION))")
+          [ "$CODE" = "$VERSION" ] || { echo "site/src/version.js 의 VERSION($CODE)과 입력한 버전($VERSION)이 다릅니다"; exit 1; }
+          if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION 릴리스가 이미 있습니다"; exit 1; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: 서버 코드 묶기
+        working-directory: site
+        run: |
+          npm ci
+          npx wrangler deploy --dry-run --outdir ../dist/bundle
+
+      - name: 업데이트 파일 목록 만들기
+        run: node tools/build-manifest.mjs --version "$VERSION" --commit "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --worker dist/bundle/worker.js --out dist/release
+
+      - name: 초안 릴리스 올리기
+        run: |
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "v$VERSION" \
+            --notes "서명 전 초안입니다. tools/RELEASE.md 의 순서대로 update.json 에 서명하고 update.json.sig 를 올린 뒤 공개하세요." \
+            dist/release/update.json dist/release/worker.js
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -76,3 +76,51 @@ test('normColor: 색상 코드 정리', () => {
   assert.equal(normColor('74c'), '#7744cc');
   assert.equal(normColor('red'), '');
 });
+
+// ---------- 릴리스 서명·파일 목록 (site/src/release.js, tools/) ----------
+import { generateKeyPairSync, sign as edSign } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync as wf, readFileSync as rf } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { verifySignature, sha256Hex, compareVersions, checkManifest } from '../site/src/release.js';
+
+test('릴리스 서명: 맞는 열쇠·내용이면 통과, 한 바이트라도 바뀌거나 다른 열쇠면 실패', async () => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const pub = Buffer.from(publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)).toString('base64');
+  const data = Buffer.from(JSON.stringify({ version: '2.0.0' }));
+  const sig = edSign(null, data, privateKey).toString('base64');
+  assert.equal(await verifySignature(data, sig, pub), true);
+  const tampered = Buffer.from(data); tampered[3] ^= 1;
+  assert.equal(await verifySignature(tampered, sig, pub), false);
+  const other = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).subarray(-32);
+  assert.equal(await verifySignature(data, sig, Buffer.from(other).toString('base64')), false);
+  assert.equal(await verifySignature(data, sig, ''), false); // 공개 열쇠가 없으면 항상 실패
+  assert.equal(await verifySignature(data, 'not-base64!!', pub), false);
+});
+
+test('버전 비교', () => {
+  assert.ok(compareVersions('2.1.0', '2.0.9') > 0);
+  assert.ok(compareVersions('2.0.0', '2.0.0') === 0);
+  assert.ok(compareVersions('1.9.9', '2.0.0') < 0);
+  assert.ok(compareVersions('10.0.0', '9.0.0') > 0);
+});
+
+test('업데이트 파일 목록: 만들기 → 형식 확인 → 지문 일치', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'manifest-'));
+  const worker = join(out, 'bundle.js'); wf(worker, 'export default { fetch() { return new Response("ok"); } };');
+  execFileSync(process.execPath, [new URL('../tools/build-manifest.mjs', import.meta.url).pathname, '--version', '2.0.0',
+    '--commit', 'a'.repeat(40), '--repo', 'o/r', '--worker', worker, '--out', out], { stdio: 'ignore' });
+  const m = JSON.parse(rf(join(out, 'update.json'), 'utf8'));
+  assert.equal(checkManifest(m), '');
+  assert.ok(m.assets.some((a) => a.path === '/assets/style.css'));
+  assert.ok(!m.assets.some((a) => /\/(_headers|\.assetsignore)$/.test(a.path)), '설정 파일은 목록에서 빠져야 함');
+  assert.ok(m.headers.includes('Cache-Control'), '_headers 내용은 따로 담김');
+  const style = rf(new URL('../site/public/assets/style.css', import.meta.url));
+  assert.equal(m.assets.find((a) => a.path === '/assets/style.css').sha256, await sha256Hex(style));
+  assert.equal(m.worker.sha256, await sha256Hex(rf(join(out, 'worker.js'))));
+  // 형식 검사: 경로 장난·지문 형식 오류는 거부
+  assert.notEqual(checkManifest({ ...m, assets: [{ path: '/../secret', size: 1, sha256: 'a'.repeat(64) }] }), '');
+  assert.notEqual(checkManifest({ ...m, version: '2.0' }), '');
+  assert.notEqual(checkManifest({ ...m, worker: { ...m.worker, sha256: 'xyz' } }), '');
+});
