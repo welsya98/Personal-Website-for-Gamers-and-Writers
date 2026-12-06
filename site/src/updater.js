@@ -131,7 +131,7 @@ async function latestNotes(s) {
     const file = await ghGet(`${s.github}/${RELEASE_REPO}/releases/latest/download/notes.md`, '바뀐 점');
     if (file) {
       const body = new TextDecoder().decode(file);
-      return { body, html: notesToHtml(body), url: page };
+      return body.trim() ? { body, html: notesToHtml(body), url: page } : null; // 설명을 비워 두고 공개한 릴리스
     }
   } catch { /* 아래 API 로 */ }
   try {
@@ -139,7 +139,7 @@ async function latestNotes(s) {
     if (!r.ok) { console.error(`릴리스 설명을 받지 못함 (GitHub API 응답 ${r.status})`); return null; }
     const j = await r.json();
     const body = String(j.body || '');
-    return { body, html: notesToHtml(body), url: String(j.html_url || page) };
+    return body.trim() ? { body, html: notesToHtml(body), url: String(j.html_url || page) } : null;
   } catch {
     return null;
   }

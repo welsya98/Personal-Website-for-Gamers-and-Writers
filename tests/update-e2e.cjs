@@ -243,7 +243,10 @@ async function startSite() {
     mock.notesFile = null; mock.apiLimited = false;
     const viaApi = await api('check');
     check('바뀐 점: notes.md 가 없으면 GitHub API 로', viaApi.j.notes && viaApi.j.notes.html.includes('<strong>강조</strong>'), JSON.stringify(viaApi.j.notes));
-    mock.notesFile = '- 새 기능 <b>굵게</b>\n- 고친 점 **강조**'; mock.apiLimited = true;
+    // 설명을 비워 두고 공개한 릴리스(notes.md 에 줄바꿈뿐): 빈 "바뀐 점" 상자를 띄우지 않음
+    mock.notesFile = '\n'; mock.apiLimited = true;
+    check('바뀐 점: 설명이 비어 있으면 상자를 띄우지 않음', (await api('check')).j.notes === null);
+    mock.notesFile = '- 새 기능 <b>굵게</b>\n- 고친 점 **강조**';
 
     // 위조·변조 막기
     mock.badSig = true;

@@ -1,7 +1,6 @@
 // 업데이트 화면의 브라우저 쪽 스크립트: 새 버전 확인 → 파일 올리기(묶음마다 요청 하나) → 배포 → 새 버전이 도는지 확인
 // 정적 파일(public/assets)이 아니라 서버 코드 안에 두고 업데이트 화면에 직접 넣음:
 // 정적 파일이 깨진 사이트(예: CSS·JS 가 안 읽힘)에서도 업데이트 화면만은 동작해서, 업데이트·다시 설치로 고칠 수 있게
-/* eslint-disable */
 export function updateClient() {
   'use strict';
   var root = document.getElementById('update-page');

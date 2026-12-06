@@ -100,8 +100,9 @@
       c.width = w; c.height = h;
       c.getContext('2d').drawImage(bmp, 0, 0, w, h);
       var blob = await encode(c, 0.9);
-      // 해상도를 줄이지 않았는데 변환본이 더 크면 원본 사용
-      if (blob && !(w === origW && blob.size >= file.size)) {
+      // 해상도를 줄이지 않았는데 변환본이 더 크면 원본 사용.
+      // 단 AVIF 는 서버가 위치 정보를 지우지 못하므로(위치 정보가 있으면 업로드 거절) 항상 다시 그린 변환본을 씀
+      if (blob && (file.type === 'image/avif' || !(w === origW && blob.size >= file.size))) {
         var ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
         var base = (file.name || 'image').replace(/\.[^.]+$/, '');
         out.file = new File([blob], base + '.' + ext, { type: blob.type });

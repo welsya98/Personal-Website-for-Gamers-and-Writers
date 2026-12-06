@@ -234,7 +234,10 @@ export async function handleComment(c) {
     if (Array.from(pw).length < PW_MIN) return fail('pwshort');
     if ([adminName(c), '관리자', '운영자', 'admin'].some((x) => x.toLowerCase() === name.toLowerCase())) return fail('name');
 
-    // 도배 제한: 개수 세기와 저장을 한 문장으로 (따로 하면 동시에 보낸 댓글들이 모두 "아직 0개"를 보고 통과함)
+    // 도배 제한: 먼저 가볍게 세어 이미 넘었으면 비밀번호 해시(CPU 를 씀)를 만들기 전에 거절
+    const recent = await db.prepare('SELECT COUNT(*) AS n FROM comments WHERE ip_hash = ? AND created_at >= ?').bind(ip, minutesAgo(RATE_WINDOW_MIN)).first();
+    if (recent.n >= RATE_LIMIT) return fail('rate');
+    // 저장할 때 다시 한 번: 개수 세기와 저장을 한 문장으로 (따로 하면 동시에 보낸 댓글들이 모두 "아직 0개"를 보고 통과함)
     const r = await db.prepare(
       `INSERT INTO comments (post_id, name, pw_hash, content, is_secret, ip_hash, created_at)
        SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM comments WHERE ip_hash = ? AND created_at >= ?) < ?`

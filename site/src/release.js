@@ -52,7 +52,7 @@ export function checkManifest(m) {
 /**
  * 릴리스 설명(마크다운) → 업데이트 화면에 보여 줄 HTML.
  * 릴리스 설명은 서명 대상이 아니므로(GitHub 계정이 털리면 바뀔 수 있음) 모든 글자를 먼저 이스케이프한 뒤,
- * 정해 둔 모양만 정해 둔 태그로 바꿈: 제목(#), 목록(- * + 1.  들여쓰기로 단계), 굵게(**), 코드(`), 구분선(---),
+ * 정해 둔 모양만 정해 둔 태그로 바꿈: 제목(#), 점 목록(- * +)·번호 목록(1. 1) — 들여쓰기로 단계), 굵게(**), 코드(`), 구분선(---),
  * https 링크([글자](https://…)), 줄바꿈(<br>). 그 밖의 HTML 은 글자 그대로 보임 → 스크립트·속성을 넣을 수 없음
  */
 export function notesToHtml(md) {
@@ -67,9 +67,11 @@ export function notesToHtml(md) {
   const lines = String(md || '').replace(/\r\n?/g, '\n').replace(/<br\s*\/?>/gi, '\n').split('\n');
   let out = '';
   let para = [];
-  const lists = []; // 열려 있는 목록마다 들여쓰기 칸 수
+  const lists = []; // 열려 있는 목록마다 { ind: 들여쓰기 칸 수, tag: 'ul'(점) | 'ol'(번호) }
+  const top = () => lists[lists.length - 1];
+  const closeOne = () => { out += `</li></${lists.pop().tag}>`; };
   const flushPara = () => { if (para.length) { out += `<p>${para.join('<br>')}</p>`; para = []; } };
-  const closeLists = () => { while (lists.length) { out += '</li></ul>'; lists.pop(); } };
+  const closeLists = () => { while (lists.length) closeOne(); };
 
   for (const raw of lines) {
     const line = raw.replace(/\t/g, '  ').replace(/\s+$/, '');
@@ -77,16 +79,18 @@ export function notesToHtml(md) {
     const head = /^\s*(#{1,6})\s+(.*)$/.exec(line);
     if (head) { flushPara(); closeLists(); const tag = head[1].length <= 2 ? 'h3' : 'h4'; out += `<${tag}>${inline(head[2])}</${tag}>`; continue; }
     if (/^\s*([-*_])(\s*\1){2,}$/.test(line)) { flushPara(); closeLists(); out += '<hr>'; continue; }
-    const item = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
+    const item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
     if (item) {
       flushPara();
       const ind = item[1].length;
-      if (!lists.length || ind > lists[lists.length - 1]) { out += '<ul>'; lists.push(ind); } // 새 목록 또는 한 단계 안쪽
-      else {
-        while (lists.length > 1 && ind < lists[lists.length - 1]) { out += '</li></ul>'; lists.pop(); } // 바깥 단계로
-        out += '</li>';
+      const tag = /\d/.test(item[2]) ? 'ol' : 'ul';
+      if (lists.length && ind <= top().ind) {
+        while (lists.length > 1 && ind < top().ind) closeOne(); // 바깥 단계로
+        if (top().tag === tag) out += '</li>'; // 같은 목록의 다음 항목
+        else closeOne(); // 같은 단계에서 점 ↔ 번호가 바뀌면 목록을 새로
       }
-      out += `<li>${inline(item[2])}`;
+      if (!lists.length || ind > top().ind) { out += `<${tag}>`; lists.push({ ind, tag }); } // 새 목록 또는 한 단계 안쪽
+      out += `<li>${inline(item[3])}`;
       continue;
     }
     if (lists.length && /^\s/.test(line)) { out += `<br>${inline(line.trim())}`; continue; } // 목록 항목의 이어지는 줄

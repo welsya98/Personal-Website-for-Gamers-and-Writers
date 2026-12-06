@@ -2,6 +2,7 @@
 // - JPEG: EXIF 안의 GPS 정보만 지움(회전 정보 등은 유지), XMP·Photoshop(IPTC) 블록은 통째로 제거
 // - PNG : eXIf·텍스트 청크 제거
 // - WebP: EXIF·XMP 청크 제거
+// - AVIF: 지울 수 없음 → EXIF·XMP 가 들어 있으면 null (업로드 거절. 편집기의 "WebP 변환"으로 올리면 다시 그려서 메타데이터가 없음)
 // 분석 중 이상한 구조를 만나면 해당 메타데이터 블록을 통째로 버림(안전한 쪽으로)
 // 파일 구조 자체를 읽지 못했는데 메타데이터 표시(Exif·XMP 등)가 보이면 null → 업로드를 거절 (위치 정보가 남은 채 저장되지 않게)
 // 지울 것이 없으면 사본을 만들지 않고 원본을 그대로 돌려줌 (큰 사진을 올릴 때 메모리를 아낌: Workers 메모리 한도 128MB)
@@ -11,6 +12,9 @@ export function stripMetadata(buf, ext) {
     if (ext === 'jpg') return stripJpeg(buf);
     if (ext === 'png') return stripPng(buf);
     if (ext === 'webp') return stripWebp(buf);
+    // AVIF 는 위치 정보 등이 따로 붙은 항목(Exif·XMP)으로 들어 있음. 지우는 기능이 없으므로, 들어 있으면 받지 않음
+    // (항목 정보는 파일 앞부분 meta 상자에 있음. 'Exif' 항목 종류 이름이나 XMP 표시가 보이면 있는 것으로 봄)
+    if (ext === 'avif') return hasMetaSign(buf, AVIF_SIGNS) ? null : buf;
   } catch {
     return unsafe(buf); // 읽다가 실패: 메타데이터가 있을 수 있으면 거절, 없으면 원본 그대로
   }
@@ -19,9 +23,10 @@ export function stripMetadata(buf, ext) {
 
 // 구조를 읽지 못한 파일에 메타데이터 표시가 있는지 (메타데이터는 보통 파일 앞부분에 있으므로 앞 256KB 만 봄)
 const META_SIGNS = ['Exif\0\0', 'EXIF', 'eXIf', 'http://ns.adobe.com/xap/1.0/', 'Photoshop 3.0'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
-function hasMetaSign(b) {
+const AVIF_SIGNS = ['Exif', 'http://ns.adobe.com/xap/1.0/'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
+function hasMetaSign(b, signs = META_SIGNS) {
   const n = Math.min(b.length, 256 * 1024);
-  for (const sig of META_SIGNS) {
+  for (const sig of signs) {
     outer: for (let i = 0; i + sig.length <= n; i++) {
       if (b[i] !== sig[0]) continue;
       for (let k = 1; k < sig.length; k++) if (b[i + k] !== sig[k]) continue outer;

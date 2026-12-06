@@ -13,6 +13,7 @@ import { settingsForm, settingsSave, cleanImages } from './settings.js';
 import { uploadImage, serveUpload } from './uploads.js';
 import { login, logout, changePassword, logoutAllDevices } from './auth.js';
 import { install } from './install.js';
+import { countRows } from './counts.js';
 import { layout } from './layout.js';
 import { profilePage, profileForm, profileSave } from './profile.js';
 import {
@@ -154,29 +155,8 @@ function errorPage(msgHtml) {
     `<h2>오류가 발생했습니다</h2><p>${msgHtml}</p></div>`;
 }
 
-// ---------- 글 수 (카테고리·공개 여부별) ----------
-// 글 전체를 훑어 세면 글이 많을수록 D1 "읽은 행"(무료 한도 하루 500만)이 화면마다 그만큼 늘어남.
-// 그래서 한 번 센 결과를 settings 의 post_counts 에 적어 두고 다시 씀 (loadSite 가 함께 읽으므로 따로 읽지 않음).
-//  - 글을 쓰거나 지우거나 카테고리를 옮기면 "다시 세야 함"으로 표시 (lib.js 의 countsStaleStmt) → 다음 화면에서 한 번 다시 셈
-//  - DB 를 직접 고친 경우 등을 위해 1시간이 지나면 다시 셈
-const COUNTS_TTL = 3600e3;
-/** [{ category, is_private(0/1), n }] */
-async function countRows(c) {
-  if (c.countRows) return c.countRows;
-  const raw = c.site.postCountsRaw;
-  try {
-    const v = JSON.parse(raw || 'null');
-    if (v && Array.isArray(v.rows) && Date.now() - v.at < COUNTS_TTL) return (c.countRows = v.rows);
-  } catch { /* 다시 셈 */ }
-  const { results } = await c.env.DB.prepare('SELECT category, is_private, COUNT(*) AS n FROM posts GROUP BY category, is_private').all();
-  const rows = results.map((r) => ({ category: r.category, is_private: r.is_private ? 1 : 0, n: r.n }));
-  // 적어 둘 때: 읽어 온 값(raw)이 그대로일 때만. 세는 사이에 글이 바뀌어 표시가 바뀌었으면 적지 않음 (다음 화면에서 다시 셈)
-  const save = c.env.DB.prepare(`INSERT INTO settings (k, v) VALUES ('post_counts', ?)
-      ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE settings.v IS ?`).bind(JSON.stringify({ at: Date.now(), rows }), raw).run()
-    .catch((e) => console.error(e && e.stack || e));
-  if (c.ctx && c.ctx.waitUntil) c.ctx.waitUntil(save); else await save;
-  return (c.countRows = rows);
-}
+// ---------- 글 수 ----------
+// 카테고리·공개 여부별 글 수는 세어 둔 값을 씀 (counts.js 의 countRows)
 
 /** 목록에 보이는 글 수 (목록 쿼리와 같은 기준). cat: 카테고리 키, 없으면 "전체"(소설 연재 카테고리 제외) */
 async function listTotal(c, cat) {

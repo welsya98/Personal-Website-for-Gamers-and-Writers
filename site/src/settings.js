@@ -7,14 +7,22 @@ import {
 import { titleFontClass } from './layout.js';
 import { page, redirect, requireAdmin, requireCsrf } from './http.js';
 import { pwError } from './auth.js';
+import { countRows } from './counts.js';
 import { findUnusedImages, deleteImages, CLEAN_MIN_AGE_DAYS } from './images.js';
 
 const MAX_CATEGORIES = 30;
 
 // ---------- 사이트 설정 ----------
+/** 카테고리별 글 수 (비공개 포함). 저장할 때 글을 옮길지 정하는 데 쓰므로 세어 둔 값이 아니라 지금 DB 에서 직접 셈 */
 async function postCounts(env) {
   const { results } = await env.DB.prepare('SELECT category, COUNT(*) AS n FROM posts GROUP BY category').all();
   return Object.fromEntries(results.map((r) => [r.category, r.n]));
+}
+/** 화면에 보여 줄 카테고리별 글 수 (비공개 포함): 세어 둔 값으로 (counts.js) */
+async function shownCounts(c) {
+  const out = {};
+  for (const r of await countRows(c)) out[r.category] = (out[r.category] || 0) + r.n;
+  return out;
 }
 
 // 설정 화면의 탭 (주소 #design 처럼 열 수 있음)
@@ -26,7 +34,7 @@ const MANAGE_SUBS = [['images', '사진 정리'], ['security', '보안'], ['upda
 
 export async function settingsForm(c, form = null, errors = [], saved = false) {
   requireAdmin(c);
-  const counts = await postCounts(c.env);
+  const counts = await shownCounts(c);
   const s = form || {
     // 사이트 제목: 아직 정하지 않았으면 입력란을 비워 둠 (임시 이름(config.js 의 DEFAULT_SITE.title)을 예시처럼 채우지 않게)
     title: c.site.titleSaved ? c.site.title : '', desc: c.site.desc, allLabel: c.site.allLabel,

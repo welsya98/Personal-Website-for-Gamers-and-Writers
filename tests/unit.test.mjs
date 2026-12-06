@@ -247,3 +247,19 @@ test('릴리스 설명(마크다운) → 업데이트 화면 HTML: 정해 둔 �
   assert.ok(!notesToHtml('[x](https://a.example/"onmouseover="alert(1))').includes('"onmouseover'));
   assert.equal(notesToHtml(''), '');
 });
+
+test('AVIF: 위치 정보 등(Exif·XMP)이 들어 있으면 null(업로드 거절), 없으면 그대로', () => {
+  const avif = (extra) => new Uint8Array([0, 0, 0, 0x1c, ...Buffer.from('ftypavif'), 0, 0, 0, 0, ...Buffer.from('mif1avifmeta'), ...Buffer.from(extra), 1, 2, 3]);
+  const plain = avif('iinfinfeav01');
+  assert.equal(stripMetadata(plain, 'avif'), plain);
+  assert.equal(stripMetadata(avif('iinfinfeav01infeExif'), 'avif'), null);
+  assert.equal(stripMetadata(avif('infemimehttp://ns.adobe.com/xap/1.0/'), 'avif'), null);
+});
+
+test('릴리스 설명: 번호 목록은 번호로, 점·번호가 섞여도 단계대로', async () => {
+  const { notesToHtml } = await import('../site/src/release.js');
+  assert.equal(notesToHtml('1. 첫째\n2. 둘째'), '<ol><li>첫째</li><li>둘째</li></ol>');
+  assert.equal(notesToHtml('- 가\n  1. 하나\n  2. 둘\n- 나'), '<ul><li>가<ol><li>하나</li><li>둘</li></ol></li><li>나</li></ul>');
+  assert.equal(notesToHtml('- 점\n1. 번호'), '<ul><li>점</li></ul><ol><li>번호</li></ol>');
+  assert.equal(notesToHtml('\n  \n'), '');
+});
