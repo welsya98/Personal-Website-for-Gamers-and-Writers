@@ -520,6 +520,41 @@ async function startServer() {
   const rb = await (await V.request.get(B + '/robots.txt')).text();
   check('robots.txt: 관리자 화면·검색 결과는 긁지 않게', rb.includes('Disallow: /settings') && rb.includes('Disallow: /*?q='));
 
+  // ---------- 22. 회차가 하나도 안 남은 작품의 정보는 정리 (표지 사진이 계속 '사용 중'으로 남지 않게) ----------
+  const keepInfo = () => d1("SELECT COUNT(*) AS n FROM series_info WHERE name = '은빛 도서관의 사서'");
+  // 글 삭제: 회차가 없는 작품 정보만 지우고, 회차가 남은 작품 정보는 그대로
+  d1(`INSERT INTO series_info (category, name, synopsis) VALUES ('${DIARY}', '고아 작품', '남으면 안 됨')`);
+  const delDate = Number(/"id": (\d+)/.exec(d1("SELECT id FROM posts WHERE title = '날짜 시험'"))[1]);
+  const delMe = await write(DIARY, { title: '지울 글' }, '<p>x</p>');
+  await A.goto(B + '/post?id=' + delMe);
+  A.once('dialog', (d) => d.accept());
+  await Promise.all([A.waitForNavigation(), A.click('.admin-links .link-btn')]);
+  check('글 삭제 → 회차 없는 작품 정보 정리, 회차 남은 작품 정보는 유지',
+    /"n": 0/.test(d1("SELECT COUNT(*) AS n FROM series_info WHERE name = '고아 작품'")) && /"n": 1/.test(keepInfo()));
+  // 글 수정: 회차가 다른 작품(여기서는 작품 없음)으로 옮겨져 원래 작품에 회차가 안 남으면 그 작품 정보 정리
+  d1(`UPDATE posts SET series = '옮길 작품' WHERE id = ${delDate}; INSERT INTO series_info (category, name, synopsis) VALUES ('${DIARY}', '옮길 작품', 'x')`);
+  await A.goto(B + '/write?id=' + delDate);
+  await A.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+  await Promise.all([A.waitForNavigation(), A.click('.write-bar button[type=submit]')]);
+  check('글 수정으로 작품에서 빠짐 → 그 작품 정보 정리',
+    /"n": 0/.test(d1("SELECT COUNT(*) AS n FROM series_info WHERE name = '옮길 작품'")) && /"n": 1/.test(keepInfo()));
+
+  // ---------- 23. "비밀번호를 잊었어요"로 다시 설치하면 예전 로그인은 모두 끊김 ----------
+  await A.goto(B + '/list');
+  const wasAdmin = await A.locator('a[aria-label="설정"]').count() === 1;
+  d1("DELETE FROM settings WHERE k = 'admin_hash'"); // README 의 비밀번호 초기화 명령
+  await A.goto(B + '/list');
+  r = await A.goto(B + '/write');
+  check('비밀번호를 지운 동안에는 예전 쿠키도 관리자가 아님', wasAdmin && await A.locator('a[aria-label="설정"]').count() === 0 && !/\/write/.test(A.url()), A.url());
+  const PW3 = 'e2e-admin-pass-3';
+  await V.goto(B + '/install');
+  await V.fill('input[name=password]', PW3); await V.fill('input[name=password2]', PW3);
+  await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);
+  await A.goto(B + '/list');
+  check('새 비밀번호를 정한 뒤에도 예전 로그인은 끊긴 채', await A.locator('a[aria-label="설정"]').count() === 0);
+  await A.goto(B + '/login'); await A.fill('input[name=password]', PW3); await Promise.all([A.waitForNavigation(), A.click('button[type=submit]')]);
+  check('새 비밀번호로 로그인', await A.locator('a[aria-label="설정"]').count() === 1);
+
   // ---------- 결과 ----------
   const failed = results.filter((x) => !x.ok);
   console.log(`\n총 ${results.length}개 중 통과 ${results.length - failed.length}, 실패 ${failed.length}`);

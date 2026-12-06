@@ -6,7 +6,7 @@ import { VERSION } from './version.js';
 import { recordError, errorNotice, errorsPage } from './errors.js';
 import {
   h, loadSite, findCat, categoryName, stars, mbSubstr, excerpt, plainText, firstImageSrc, renderContent,
-  nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, csrfToken, getCookie, countsStaleStmt,
+  nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, sessionSecret, readSessionSecret, csrfToken, getCookie, countsStaleStmt,
 } from './lib.js';
 import { HttpError, htmlResponse, redirect, isSecure, requireAdmin, requireCsrf, page, notFound } from './http.js';
 import { settingsForm, settingsSave, cleanImages } from './settings.js';
@@ -17,7 +17,7 @@ import { countRows } from './counts.js';
 import { layout } from './layout.js';
 import { profilePage, profileForm, profileSave } from './profile.js';
 import {
-  isNovelCat, countChars, nextEpisode, novelCategoryPage, seriesPage, episodeParts, seriesEdit,
+  isNovelCat, countChars, nextEpisode, novelCategoryPage, seriesPage, episodeParts, seriesEdit, seriesInfoCleanupStmt,
 } from './novel.js';
 import {
   syncPostImages, forgetPostImages,
@@ -82,7 +82,7 @@ export async function handle(request, env, ctx) {
 
     // 업데이트 요청(파일 올리기 등)은 CPU 를 아끼려고 사이트 설정 전체를 읽지 않음: 로그인 확인에 필요한 값만
     if (path.startsWith('/settings/update/')) {
-      c.session = await readSession(request, await getSetting(env, 'secret'));
+      c.session = await readSession(request, await readSessionSecret(env));
       return await updateApi(c, path.slice('/settings/update/'.length));
     }
     c.site = await loadSite(env);
@@ -90,7 +90,7 @@ export async function handle(request, env, ctx) {
     if (c.site.adminHash !== null && c.site.schemaVersion < SCHEMA_VERSION) await migrate(env, c.site.schemaVersion);
     // 지금 올라가 있는 코드 버전을 DB 에 적어 둠 → 원버튼 업데이트 뒤 예전 폴더로 직접 배포하려 하면 배포 전에 멈춤 (scripts/check-version.mjs)
     if (c.site.adminHash !== null && c.site.codeVersion !== VERSION) await noteVersionChange(env, c.site.codeVersion);
-    c.session = await readSession(request, c.site.secret);
+    c.session = await readSession(request, sessionSecret(c.site));
     c.csrf = await csrfToken(c.session);
     // 왼쪽 메뉴의 카테고리별 글 수. 화면을 그리지 않는 주소(JSON·업로드·바로 다른 주소로 넘기는 것)는 건너뜀.
     // 못 읽어도(설치 전 등) 화면은 떠야 하므로 오류는 무시 → 숫자만 빠짐
@@ -738,7 +738,9 @@ async function writeSave(c) {
   const save = id
     ? c.env.DB.prepare(`UPDATE posts SET ${cols.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...vals, id)
     : c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...vals);
-  const [r] = await c.env.DB.batch([save, countsStaleStmt(c.env)]);
+  // 회차를 다른 작품·카테고리로 옮겼으면, 회차가 하나도 안 남은 원래 작품의 정보도 정리
+  const leftSeries = old && old.series && (old.series !== data.series || old.category !== data.category);
+  const [r] = await c.env.DB.batch([save, countsStaleStmt(c.env), ...(leftSeries ? [seriesInfoCleanupStmt(c.env)] : [])]);
   if (!id) newId = r.meta.last_row_id;
   // 이 글이 쓰는 이미지 기록 (비공개 글 사진 보호·안 쓰는 사진 정리용)
   await syncPostImages(c.env, newId, data.content, data.thumb, data.is_private);
@@ -752,7 +754,8 @@ async function deletePost(c) {
   const f = await c.request.formData();
   await requireCsrf(c, f.get('csrf'));
   const delId = parseInt(f.get('id'), 10) || 0;
-  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(delId), countsStaleStmt(c.env)]);
+  // 글 삭제 + 글 수 다시 세기 표시 + 마지막 회차였다면 그 작품의 정보 정리
+  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(delId), countsStaleStmt(c.env), seriesInfoCleanupStmt(c.env)]);
   await deleteCommentsOf(c.env, delId);
   await forgetPostImages(c.env, delId);
   // 참고: 본문에 쓰였던 이미지는 R2에 그대로 남습니다.

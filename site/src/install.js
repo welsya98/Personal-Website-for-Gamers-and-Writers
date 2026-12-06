@@ -66,12 +66,14 @@ export async function install(c) {
     if (Array.from(pw).length < 8) err = '비밀번호는 8자 이상이어야 합니다.';
     else if (pw !== pw2) err = '비밀번호 확인이 일치하지 않습니다.';
     else {
-      if (!(await getSetting(c.env, 'secret'))) await setSetting(c.env, 'secret', randomHex(32));
       // 동시에 두 번 설치되지 않도록 비어 있을 때만 저장
       const r = await c.env.DB.prepare('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO NOTHING')
         .bind('admin_hash', await hashPassword(pw)).run();
       installed = true;
       justDone = r.meta.changes > 0;
+      // 로그인 서명 비밀값은 비밀번호를 정할 때마다 새로: "비밀번호를 잊었어요"로 다시 설치하면
+      // 그 전에 로그인해 둔 기기(비밀번호가 새어 나갔다면 다른 사람의 기기도)의 로그인이 모두 끊김
+      if (justDone) await setSetting(c.env, 'secret', randomHex(32));
     }
   }
 

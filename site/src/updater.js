@@ -475,7 +475,7 @@ export async function updatePage(c) {
   ${hist.length ? `<section class="set-group">
     <h2>기록</h2>
     <ul class="update-history">${hist.map((x) => `<li>${h(fmt(x.at))} · ${x.to === 'rollback' ? `${h(x.from)}에서 ${x.back ? h(x.back) : '이전 배포'}(으)로 되돌림` : x.from === x.to ? `${h(x.to)} 다시 설치` : `${h(x.from)} → ${h(x.to)}${x.manual ? ' (직접 배포)' : ''}`}</li>`).join('')}</ul>
-    ${ready && canRollback ? `<p><button type="button" class="btn" data-update-rollback>업데이트 전 버전(${h(lastUpdate.from)})으로 되돌리기</button></p>` : ''}
+    ${ready && canRollback ? `<p><button type="button" class="btn" data-update-rollback data-version="${h(lastUpdate.from)}">업데이트 전 버전(${h(lastUpdate.from)})으로 되돌리기</button></p>` : ''}
     <p class="hint">되돌려도 글·사진·설정은 그대로입니다.</p>
   </section>` : ''}
 

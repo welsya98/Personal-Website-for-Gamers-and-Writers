@@ -392,6 +392,19 @@ export function getCookie(request, name) {
   return null;
 }
 
+/**
+ * 로그인 쿠키를 확인할 때 쓰는 서명 비밀값. 관리자 비밀번호가 없으면(설치 전, "비밀번호를 잊었어요"로 지운 뒤) null
+ * → 그동안에는 예전에 발급된 쿠키가 있어도 관리자로 보지 않음 (새 비밀번호를 정하면 비밀값도 새로 바뀜: install.js)
+ */
+export const sessionSecret = (site) => (site.adminHash !== null ? site.secret : null);
+
+/** 업데이트 요청처럼 사이트 설정 전체를 읽지 않는 곳에서: 위와 같은 기준의 비밀값을 쿼리 하나로 */
+export async function readSessionSecret(env) {
+  const { results } = await env.DB.prepare("SELECT k, v FROM settings WHERE k IN ('secret', 'admin_hash')").all();
+  const s = Object.fromEntries(results.map((r) => [r.k, r.v]));
+  return s.admin_hash != null ? s.secret || null : null;
+}
+
 /** 쿠키 검증 → { admin, nonce } */
 export async function readSession(request, secret) {
   const raw = getCookie(request, COOKIE);

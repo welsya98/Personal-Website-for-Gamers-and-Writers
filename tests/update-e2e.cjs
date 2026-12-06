@@ -308,10 +308,20 @@ async function startSite() {
     await A.route('**/settings/update/version', (route) => (mock.deploy ? route.fulfill({ json: { version: NEW } }) : route.continue()));
     mock.rateLimit = needAssets[3].path; // GitHub 가 잠깐 막음 → 브라우저가 기다렸다가 다시 시도해야 함
     mock.put5xx = 1;                     // Cloudflare 도 한 번 잠깐 오류
+    // 배포는 성공했는데 그 응답이 브라우저에 오는 길에 끊김 → 브라우저가 다시 보낸 배포는 "진행 중인 업데이트 없음"으로 실패하지만,
+    // 새 버전이 이미 돌고 있으므로 실패가 아니라 완료로 알려야 함
+    let lostDeploy = 0;
+    await A.route('**/settings/update/deploy', async (route) => {
+      const resp = await route.fetch();
+      if (!lostDeploy && mock.deploy) { lostDeploy = 1; return route.abort('connectionreset'); }
+      return route.fulfill({ response: resp });
+    });
     A.once('dialog', (d) => d.accept());
     await A.click('[data-update-run]');
     await A.waitForFunction(() => /업데이트를 마쳤습니다|하지 못했습니다|아직 보이지 않습니다/.test(document.querySelector('[data-update-status]').textContent), null, { timeout: 120000 });
     check('업데이트 완료 안내', (await A.locator('[data-update-status]').innerText()).includes('업데이트를 마쳤습니다'));
+    check('배포 응답이 끊겨도 새 버전이 돌고 있으면 완료로 알림', lostDeploy === 1);
+    await A.unroute('**/settings/update/deploy');
     check('GitHub 429·Cloudflare 503 은 다시 시도해서 넘어감', mock.rateLimited === 1 && mock.put5xx === 0);
     check('필요한 파일만 모두 올림', mock.uploaded.size === needHashes.length && needHashes.every((hh) => mock.uploaded.has(hh)), `${mock.uploaded.size}/${needHashes.length}`);
     check('올린 파일 내용이 모두 지문과 같음', mock.uploadErrors.length === 0, mock.uploadErrors.join(', '));

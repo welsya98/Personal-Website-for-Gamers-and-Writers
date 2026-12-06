@@ -50,6 +50,7 @@ export function updateClient() {
         if (status.textContent) say(status.textContent.replace(/ — 다시 시도.*$/, '') + ' — 다시 시도하는 중…');
         return wait(3000 * Math.pow(2, attempt)).then(function () { return call(action, body, tries - 1, attempt + 1); });
       }
+      if (err.resent === undefined) err.resent = attempt > 0; // 같은 요청을 다시 보낸 적이 있는지 (앞의 요청이 서버에서는 끝났을 수 있음)
       throw err;
     });
   }
@@ -106,6 +107,15 @@ export function updateClient() {
       });
   }
 
+  // 다시 보낸 배포·되돌리기 요청이 실패해도, 앞서 보낸 요청이 서버에서는 끝났을 수 있음
+  // (응답만 중간에 끊긴 경우: 다시 보낸 요청은 "진행 중인 업데이트 없음" 등으로 실패함)
+  // → 실패로 알리기 전에, 바라던 버전이 이미 돌고 있는지 30초쯤 확인
+  function doneAnyway(e, v) {
+    if (!e.resent || !v) return Promise.reject(e);
+    say('응답이 끊겨 결과를 확인하는 중…');
+    return waitVersion(v, 10).then(function (ok) { if (ok) return true; throw e; });
+  }
+
   function run() {
     var v = runBtn.dataset.version;
     var again = runBtn.dataset.reinstall === '1';
@@ -116,7 +126,9 @@ export function updateClient() {
     window.addEventListener('beforeunload', guard);
     say('준비하는 중…');
     progress(0, 1);
+    var target = '';
     call('start', { reinstall: again }).then(function (r) {
+      target = r.version;
       var total = r.chunks;
       var i = 0;
       function next() {
@@ -127,7 +139,9 @@ export function updateClient() {
       return next();
     }).then(function () {
       say('배포하는 중…');
-      return call('deploy', {}, 3);
+      return call('deploy', {}, 3).catch(function (e) {
+        return doneAnyway(e, target).then(function () { return { deployed: target }; });
+      });
     }).then(function (r) {
       progress(1, 1);
       say('새 버전이 적용되기를 기다리는 중…');
@@ -160,7 +174,7 @@ export function updateClient() {
       busy = true;
       rollBtn.disabled = true;
       say('되돌리는 중…');
-      call('rollback', {}, 3).then(function () {
+      call('rollback', {}, 3).catch(function (e) { return doneAnyway(e, rollBtn.dataset.version); }).then(function () {
         say('되돌렸습니다. 잠시 뒤 새로고침합니다.');
         setTimeout(function () { location.reload(); }, 5000);
       }).catch(function (e) {

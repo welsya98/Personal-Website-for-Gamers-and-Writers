@@ -19,6 +19,15 @@ export function countChars(html) {
   return Array.from(s).length;
 }
 
+/**
+ * 회차가 하나도 남지 않은 작품의 정보(줄거리·표지·연재 상태)를 지우는 문장. 글을 지우거나 회차를 다른 작품·카테고리로 옮길 때 함께 실행
+ * (남아 있으면 표지 사진이 계속 '사용 중'·공개 사진으로 잡혀 사진 정리에서 지워지지 않고, 같은 이름으로 새 작품을 쓰면 예전 정보가 다시 나옴)
+ */
+export function seriesInfoCleanupStmt(env) {
+  return env.DB.prepare(`DELETE FROM series_info WHERE NOT EXISTS
+    (SELECT 1 FROM posts p WHERE p.category = series_info.category AND p.series = series_info.name)`);
+}
+
 /** 새 회차 번호: 같은 작품의 마지막 화 + 1 */
 export async function nextEpisode(env, cat, series, exceptId = 0) {
   const r = await env.DB.prepare('SELECT MAX(episode) AS m FROM posts WHERE category = ? AND series = ? AND id <> ?')

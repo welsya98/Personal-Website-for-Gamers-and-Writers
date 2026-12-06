@@ -1,6 +1,6 @@
 // 사진 올리기(편집기 → R2)와 사진 내보내기(R2 → 브라우저, 비공개 글 사진은 관리자에게만)
 import {
-  loadSite, readSession, nowKst, randomHex, csrfOk, baseHeaders, json,
+  loadSite, readSession, sessionSecret, nowKst, randomHex, csrfOk, baseHeaders, json,
 } from './lib.js';
 import { stripMetadata } from './strip.js';
 import { imageVisibility } from './images.js';
@@ -111,7 +111,7 @@ export async function serveUpload(c, path) {
   const vis = await imageVisibility(c.env, key);
   if (vis === 'private') {
     const site = await loadSite(c.env);
-    const session = await readSession(c.request, site.secret);
+    const session = await readSession(c.request, sessionSecret(site));
     if (!session.admin) return new Response('Not found', { status: 404, headers: baseHeaders({ 'Cache-Control': 'no-store' }) });
   }
   const obj = await c.env.BUCKET.get(key, { onlyIf: c.request.headers });
