@@ -146,16 +146,10 @@ async function cf(s, path, init = {}, bearer = s.token) {
   return j.result;
 }
 
-// base64 바꾸기: Cloudflare 내장 기능(빠름, CPU 를 거의 안 씀)을 쓰고, 없을 때만 직접 계산
-const toBase64 = (bytes) => {
-  if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-};
 // Cloudflare 가 쓰는 파일 구분값 (32자리 16진수). Cloudflare 는 같은 구분값의 파일을 다시 받지 않고, 처음 올릴 때 붙은 파일 종류를 계속 씀.
-// 1.0.1 까지는 파일 종류를 빠뜨린 채(앞 32자리 구분값으로) 올렸으므로, 그 파일을 다시 쓰지 않게 뒤 32자리를 씀
-const cfHash = (sha) => sha.slice(32, 64);
+// update.json 에 wrangler 와 같은 방식의 구분값(cf)이 있으면 그걸 씀 → `npx wrangler deploy` 로 올린 파일은 다시 올리지 않음.
+// (없는 예전 update.json 이면 SHA-256 의 뒤 32자리. 1.0.1 까지 파일 종류 없이 올린 앞 32자리 구분값은 다시 쓰지 않음)
+const cfKey = (a) => a.cf || a.sha256.slice(32, 64);
 
 // 파일 종류 (wrangler 와 같은 값). 이게 틀리면 브라우저가 CSS·JS 를 쓰지 않음 (보안 헤더 nosniff 때문)
 const TYPES = {
@@ -227,18 +221,18 @@ async function doStart(c, s, body = {}) {
   if (!(cmp > 0 || (reinstall && cmp === 0))) throw new UpdateError('설치할 새 버전이 없습니다.');
   // Cloudflare 에 올릴 파일 목록: 경로 → { 구분값, 크기 }
   const manifest = {};
-  for (const a of m.assets) manifest[a.path] = { hash: cfHash(a.sha256), size: a.size };
+  for (const a of m.assets) manifest[a.path] = { hash: cfKey(a), size: a.size };
   const r = await cf(s, `/accounts/${s.accountId}/workers/scripts/${encodeURIComponent(s.script)}/assets-upload-session`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ manifest }),
   });
   // Cloudflare 가 "새로 올려야 한다"고 한 파일만, 작은 묶음으로 나눔 (같은 내용의 파일은 한 번만)
-  const byHash = new Map(m.assets.map((a) => [cfHash(a.sha256), a]));
+  const byHash = new Map(m.assets.map((a) => [cfKey(a), a]));
   const need = [...new Set((r.buckets || []).flat())].map((hh) => byHash.get(hh)).filter(Boolean);
   const chunks = [];
   let cur = []; let bytes = 0;
   for (const a of need) {
     if (cur.length && (bytes + a.size > CHUNK_BYTES || cur.length >= CHUNK_FILES)) { chunks.push(cur); cur = []; bytes = 0; }
-    cur.push([a.path, a.sha256]); // 작업 기록을 작게 (매 요청마다 읽고 씀)
+    cur.push([a.path, a.sha256, cfKey(a)]); // 작업 기록을 작게 (매 요청마다 읽고 씀)
     bytes += a.size;
   }
   if (cur.length) chunks.push(cur);
@@ -256,12 +250,13 @@ async function doUpload(c, s, body) {
   const i = Number(body.index);
   if (!Number.isInteger(i) || i < 0 || i >= job.chunks.length || i > job.next) throw new UpdateError('올릴 묶음 번호가 올바르지 않습니다.');
   const form = new FormData();
-  for (const [path, sha] of job.chunks[i]) {
+  for (const [path, sha, key] of job.chunks[i]) {
     const url = `${s.raw}/${RELEASE_REPO}/${job.commit}/site/public${path.split('/').map(encodeURIComponent).join('/')}`;
     const bytes = await ghGet(url, path);
     if (!bytes) throw new UpdateError(`GitHub 에 파일이 없습니다 (${path}).`);
     if ((await sha256Hex(bytes)) !== sha) throw new UpdateError(`받은 파일의 지문이 맞지 않아 중단했습니다 (${path}).`);
-    form.append(cfHash(sha), new Blob([toBase64(bytes)], { type: contentType(path) }), cfHash(sha));
+    // base64: Cloudflare 내장 기능(Uint8Array.toBase64 — 빠르고 CPU 를 거의 안 씀)
+    form.append(key, new Blob([bytes.toBase64()], { type: contentType(path) }), key);
   }
   const r = await cf(s, `/accounts/${s.accountId}/workers/assets/upload?base64=true`, { method: 'POST', body: form }, job.jwt);
   job.next = Math.max(job.next, i + 1);

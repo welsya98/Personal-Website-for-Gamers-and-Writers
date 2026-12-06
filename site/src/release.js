@@ -41,7 +41,8 @@ export function checkManifest(m) {
   if (!m.worker || !hex64.test(m.worker.sha256 || '') || m.worker.file !== 'worker.js') return '서버 코드 정보가 올바르지 않습니다.';
   if (!Array.isArray(m.assets) || !m.assets.length) return '파일 목록이 비어 있습니다.';
   for (const a of m.assets) {
-    if (!a || typeof a.path !== 'string' || !/^\/[\w./@-]+$/.test(a.path) || a.path.includes('..') || !hex64.test(a.sha256 || '') || !(a.size >= 0)) {
+    if (!a || typeof a.path !== 'string' || !/^\/[\w./@-]+$/.test(a.path) || a.path.includes('..') || !hex64.test(a.sha256 || '') || !(a.size >= 0)
+      || (a.cf !== undefined && !/^[0-9a-f]{32}$/.test(a.cf))) {
       return '파일 목록에 올바르지 않은 항목이 있습니다.';
     }
   }

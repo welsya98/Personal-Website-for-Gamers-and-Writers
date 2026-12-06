@@ -7,7 +7,8 @@ import { readFileSync } from 'node:fs';
 import { compareVersions } from '../src/release.js';
 
 const cmd = process.env.WRANGLER_COMMAND || '';
-// 내 PC 에서 미리 보기(wrangler dev)와 자동 시험(CI)에서는 확인하지 않음
+// 내 PC 에서 미리 보기(wrangler dev)와 자동 시험(CI)에서는 확인하지 않음.
+// SKIP_VERSION_CHECK=1 : 일부러 예전 버전으로 되돌려 배포해야 할 때만 쓰는 비상 스위치 (예: PowerShell 에서 $env:SKIP_VERSION_CHECK=1)
 if (cmd === 'dev' || process.env.CI || process.env.SKIP_VERSION_CHECK) process.exit(0);
 
 const local = (/VERSION = '([^']+)'/.exec(readFileSync(new URL('../src/version.js', import.meta.url), 'utf8')) || [])[1];

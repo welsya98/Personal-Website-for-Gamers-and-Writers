@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { stripMetadata } from '../site/src/strip.js';
 import { siteConfig, POSTS_PER_PAGE, MAX_UPLOAD_MB, SESSION_DAYS } from '../site/src/config.js';
 import { plainText, excerpt, h, normColor } from '../site/src/lib.js';
@@ -120,6 +121,11 @@ test('업데이트 파일 목록: 만들기 → 형식 확인 → 지문 일치'
   assert.ok(m.headers.includes('Cache-Control'), '_headers 내용은 따로 담김');
   const style = rf(new URL('../site/public/assets/style.css', import.meta.url));
   assert.equal(m.assets.find((a) => a.path === '/assets/style.css').sha256, await sha256Hex(style));
+  // Cloudflare 구분값: wrangler 와 같은 방식 (BLAKE3(base64 내용 + 확장자) 앞 32자리)
+  const { blake3 } = createRequire(new URL('../site/package.json', import.meta.url))('hash-wasm');
+  assert.equal(m.assets.find((a) => a.path === '/assets/style.css').cf, (await blake3(Buffer.from(style).toString('base64') + 'css')).slice(0, 32));
+  assert.ok(m.assets.every((a) => /^[0-9a-f]{32}$/.test(a.cf)));
+  assert.notEqual(checkManifest({ ...m, assets: [{ ...m.assets[0], cf: 'xyz' }] }), '');
   assert.equal(m.worker.sha256, await sha256Hex(rf(join(out, 'worker.js'))));
   // 형식 검사: 경로 장난·지문 형식 오류는 거부
   assert.notEqual(checkManifest({ ...m, assets: [{ path: '/../secret', size: 1, sha256: 'a'.repeat(64) }] }), '');

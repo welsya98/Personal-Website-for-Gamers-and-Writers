@@ -42,7 +42,7 @@ const workerCode = fs.readFileSync(path.join(OUT, 'worker.js'));
 // Cloudflare 가 "새로 올려야 한다"고 답할 파일: 앞쪽 40개 + 가장 큰 파일 (실제로는 이미 있는 파일은 빼고 알려 줌)
 const bySize = [...manifest.assets].sort((a, b) => b.size - a.size);
 const needAssets = [...new Set([...manifest.assets.slice(0, 40), bySize[0]])];
-const needHashes = needAssets.map((a) => a.sha256.slice(32, 64));
+const needHashes = needAssets.map((a) => (a.cf || a.sha256.slice(32, 64)));
 
 // ---------- 가짜 GitHub·Cloudflare ----------
 const mock = {
@@ -102,7 +102,7 @@ const server = http.createServer(async (req, res) => {
       if (auth !== `Bearer ${TOKEN}`) return send(res, 403, { success: false, errors: [{ code: 10000, message: 'Authentication error' }] });
       const body = JSON.parse(buf.toString());
       const same = Object.keys(body.manifest).length === manifest.assets.length &&
-        manifest.assets.every((a) => body.manifest[a.path] && body.manifest[a.path].hash === a.sha256.slice(32, 64) && body.manifest[a.path].size === a.size);
+        manifest.assets.every((a) => body.manifest[a.path] && body.manifest[a.path].hash === (a.cf || a.sha256.slice(32, 64)) && body.manifest[a.path].size === a.size);
       if (!same) mock.uploadErrors.push('upload-session manifest mismatch');
       mock.uploaded.clear();
       const buckets = [];
@@ -114,7 +114,7 @@ const server = http.createServer(async (req, res) => {
       const form = await formOf(req, buf);
       for (const [k, v] of form.entries()) {
         const bytes = Buffer.from(await v.text(), 'base64');
-        const asset = needAssets.find((a) => a.sha256.slice(32, 64) === k);
+        const asset = needAssets.find((a) => (a.cf || a.sha256.slice(32, 64)) === k);
         if (!asset || sha(bytes) !== asset.sha256) mock.uploadErrors.push('wrong content for ' + k);
         mock.uploaded.set(k, bytes);
         if (asset) mock.types[asset.path.split('.').pop()] = v.type;

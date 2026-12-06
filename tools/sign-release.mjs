@@ -4,11 +4,15 @@
 // 결과: update.json 옆에 update.json.sig 파일이 생김 → GitHub 의 초안 릴리스에 올리면 됨
 //
 // 서명하기 전에 이 PC 에서 직접 확인함 (GitHub 계정이나 Actions 가 털려 가짜 파일이 초안에 올라와도 서명하지 않게):
+//   0. 정식 저장소의 릴리스인지, 그 커밋이 main 의 최신 커밋인지 보여 주고 제작자가 직접 확인 (y/N)
+//      (저장소에 악성 커밋이 먼저 올라온 경우는 다시 만들어 봐도 똑같으므로, 커밋을 사람이 확인하는 게 마지막 방어선)
 //   1. update.json 에 적힌 커밋의 소스를 GitHub 에서 받아
 //   2. 서버 코드를 이 PC 에서 다시 묶어(wrangler) 지문이 update.json 과 같은지
-//   3. 정적 파일·캐시 규칙·호환 날짜가 그 커밋의 파일과 같은지
+//   3. 정적 파일(지문·Cloudflare 구분값)·캐시 규칙·호환 날짜가 그 커밋의 파일과 같은지
 // 인터넷 연결과 1~3분이 필요함. 확인을 건너뛰려면 --no-rebuild (권장하지 않음)
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { createInterface } from 'node:readline/promises';
 import { execSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -32,14 +36,37 @@ try { manifest = JSON.parse(data.toString('utf8')); } catch { fail('update.json 
 let privateKey;
 try { privateKey = createPrivateKey(readFileSync(keyPath)); } catch { fail(`비밀 열쇠 파일을 읽지 못했습니다: ${keyPath}\n열쇠를 만들 때 생긴 site-release-key.pem 파일이 맞는지 확인하세요.`); }
 
+// 이 도구가 서명해도 되는 저장소 (site/src/version.js 의 RELEASE_REPO 와 같아야 함)
+const REPO = 'welsya98/Personal-Website-for-Gamers-and-Writers';
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const run = (cmd, cwd) => execSync(cmd, { cwd, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } });
+
+// 0. 저장소·커밋 확인 (제작자가 직접)
+if (manifest.repo !== REPO) fail(`❌ 서명하지 않았습니다: 다른 저장소(${manifest.repo})의 릴리스입니다.`);
+if (!/^[0-9a-f]{40}$/.test(manifest.commit || '')) fail('❌ 서명하지 않았습니다: update.json 의 커밋 정보가 올바르지 않습니다.');
+{
+  const gh = async (path) => {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/${path}`, { headers: { 'User-Agent': 'site-sign-release', Accept: 'application/vnd.github+json' } });
+    if (!r.ok) fail(`GitHub 에서 커밋 정보를 받지 못했습니다 (응답 ${r.status}). 인터넷 연결을 확인하고 잠시 후 다시 시도하세요.`);
+    return r.json();
+  };
+  const [c, head] = [await gh(`commits/${manifest.commit}`), await gh('commits/main')];
+  const isHead = head.sha === manifest.commit;
+  console.log(`\n이번 릴리스: 버전 ${manifest.version}`);
+  console.log(`  커밋   ${manifest.commit.slice(0, 7)}  (${String(c.commit?.author?.date || '').replace('T', ' ').slice(0, 16)})`);
+  console.log(`  메시지 ${String(c.commit?.message || '').split('\n')[0]}`);
+  console.log(isHead ? '  ✓ main 의 최신 커밋입니다.' : `  ⚠️ main 의 최신 커밋이 아닙니다 (main 최신: ${head.sha.slice(0, 7)}). 의도한 것인지 꼭 확인하세요.`);
+  console.log('  내가 올린(또는 올리라고 한) 커밋이 맞는지, 저장소의 커밋 기록에서 확인하세요.');
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const ans = (await rl.question('\n이 커밋으로 만든 릴리스가 맞습니까? (y/N) ')).trim().toLowerCase();
+  rl.close();
+  if (ans !== 'y' && ans !== 'yes') fail('서명하지 않았습니다.');
+}
 
 if (noRebuild) {
   console.log('⚠️ --no-rebuild: 서버 코드를 다시 만들어 확인하지 않고 서명합니다.');
 } else {
   console.log(`버전 ${manifest.version} (커밋 ${String(manifest.commit).slice(0, 7)}) 의 파일을 이 PC 에서 직접 확인합니다. 1~3분 걸립니다.`);
-  if (!/^[0-9a-f]{40}$/.test(manifest.commit || '') || !/^[\w.-]+\/[\w.-]+$/.test(manifest.repo || '')) fail('update.json 의 커밋·저장소 정보가 올바르지 않습니다.');
   const work = mkdtempSync(join(tmpdir(), 'site-sign-'));
   try {
     // 1. 그 커밋의 소스 받기
@@ -69,8 +96,17 @@ if (noRebuild) {
     const pub = join(site, 'public');
     const ignore = new Set(readFileSync(join(pub, '.assetsignore'), 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')));
     const walk = (d) => readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : ignore.has(n) ? [] : [join(d, n)]));
-    const files = new Map(walk(pub).map((p) => ['/' + relative(pub, p).split(sep).join('/'), sha(readFileSync(p))]));
-    const bad = manifest.assets.filter((a) => files.get(a.path) !== a.sha256).map((a) => a.path);
+    // Cloudflare 구분값(cf)은 wrangler 와 같은 방식(BLAKE3(base64 내용 + 확장자) 앞 32자리)인지도 확인 — 다른 파일의 구분값을 적어 바꿔치기하지 못하게
+    // (구분값이 없는 예전 update.json 이면 건너뜀)
+    const withCf = manifest.assets.some((a) => a.cf !== undefined);
+    const blake3 = withCf ? createRequire(join(site, 'package.json'))('hash-wasm').blake3 : null;
+    const files = new Map();
+    for (const p of walk(pub)) {
+      const b = readFileSync(p);
+      const path = '/' + relative(pub, p).split(sep).join('/');
+      files.set(path, { sha: sha(b), cf: withCf ? (await blake3(b.toString('base64') + ((/\.([^./]+)$/.exec(path) || ['', ''])[1]))).slice(0, 32) : undefined });
+    }
+    const bad = manifest.assets.filter((a) => { const f = files.get(a.path); return !f || f.sha !== a.sha256 || (a.cf !== undefined && f.cf !== a.cf); }).map((a) => a.path);
     if (bad.length || files.size !== manifest.assets.length) fail(`❌ 서명하지 않았습니다: 정적 파일 목록이 커밋의 파일과 다릅니다. ${bad.slice(0, 5).join(', ')}`);
     const headers = existsSync(join(pub, '_headers')) ? readFileSync(join(pub, '_headers'), 'utf8') : '';
     if (headers !== (manifest.headers || '')) fail('❌ 서명하지 않았습니다: 캐시 규칙(_headers)이 커밋의 파일과 다릅니다.');
@@ -78,7 +114,7 @@ if (noRebuild) {
     if (compat !== manifest.compatibility_date) fail('❌ 서명하지 않았습니다: 호환 날짜가 커밋의 wrangler.toml 과 다릅니다.');
     const ver = (/VERSION = '([^']+)'/.exec(readFileSync(join(site, 'src', 'version.js'), 'utf8')) || [])[1];
     if (ver !== manifest.version) fail(`❌ 서명하지 않았습니다: 커밋의 version.js(${ver})와 update.json 의 버전(${manifest.version})이 다릅니다.`);
-    console.log(`  ✓ 서버 코드·정적 파일 ${manifest.assets.length}개·캐시 규칙·호환 날짜 모두 일치`);
+    console.log(`  ✓ 서버 코드·정적 파일 ${manifest.assets.length}개(지문·구분값)·캐시 규칙·호환 날짜 모두 일치`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFileSync, existsSync } from 'node:fs';
 import { join, relative, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
 for (const k of ['version', 'commit', 'repo', 'worker', 'out']) if (!args[k]) { console.error(`--${k} 가 필요합니다`); process.exit(1); }
@@ -24,10 +25,16 @@ function walk(dir) {
     return ignore.has(name) ? [] : [p];
   });
 }
-const assets = walk(PUBLIC).map((p) => {
+// Cloudflare 정적 파일 구분값: wrangler 와 같은 방식(BLAKE3(base64 내용 + 확장자) 앞 32자리).
+// 같은 값을 쓰면 `npx wrangler deploy` 로 올린 파일을 버튼 업데이트가 다시 올리지 않음 (바뀐 파일만 올림)
+const { blake3 } = createRequire(join(ROOT, 'site', 'package.json'))('hash-wasm');
+export const wranglerHash = async (b, path) => (await blake3(b.toString('base64') + (/\.([^./]+)$/.exec(path) || ['', ''])[1])).slice(0, 32);
+
+const assets = (await Promise.all(walk(PUBLIC).map(async (p) => {
   const b = readFileSync(p);
-  return { path: '/' + relative(PUBLIC, p).split(sep).join('/'), size: b.length, sha256: sha(b) };
-}).sort((a, b) => (a.path < b.path ? -1 : 1));
+  const path = '/' + relative(PUBLIC, p).split(sep).join('/');
+  return { path, size: b.length, sha256: sha(b), cf: await wranglerHash(b, path) };
+}))).sort((a, b) => (a.path < b.path ? -1 : 1));
 
 const toml = readFileSync(join(ROOT, 'site', 'wrangler.toml'), 'utf8');
 const compat = (/^compatibility_date\s*=\s*"([^"]+)"/m.exec(toml) || [])[1];
