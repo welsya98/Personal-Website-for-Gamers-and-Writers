@@ -357,13 +357,16 @@ npx wrangler deploy
    ```
    결과물의 예시는 아래와 같습니다.
    ```toml
-   CANONICAL_HOST = "myblog.com"   # 내 도메인 (workers.dev 주소로 온 방문자를 이 주소로 보냄)
+   CANONICAL_HOST = "dalpang.daltest.com"   # 내 도메인 (workers.dev 주소로 온 방문자를 이 주소로 보냄)
    CF_WORKER_NAME = "site"         # 내 도메인을 쓸 때: 맨 위 name 과 같은 값 (원버튼 업데이트용)
    ```
-   - `myblog.com` 자리에는 연결할 도메인 주소를 입력하세요.
+   - `myblog.com` 자리에는 연결할 도메인 주소를 입력하세요. `dalpang.daltest.com`는 테스트 사이트의 도메인입니다.
       - ⚠️ `CANONICAL_HOST`는 workers.dev 주소로 들어온 방문자를 연결한 도메인으로 자동 이동 시켜 줍니다. 실제로 연결한 도메인만을 적으세요. 잘못 적으면 사이트가 엉뚱한 주소로 넘어갑니다.
-   - `site` 자리에는 `wrangler.toml` 맨 위의 name과 같은 값을 입력해야만 연결한 도메인에서 버전 업데이트 기능이 작동합니다.
-4. 터미널에서 `npx wrangler deploy` 명령어를 실행합니다.
+   - `site` 자리에는 `wrangler.toml` 맨 위의 name과 같은 값을 입력해야만 연결한 도메인에서 버전 업데이트 기능이 작동합니다. 따로 수정한 적이 없다면 내버려 두세요.
+4. 터미널에서 아래 명령어를 실행합니다.
+```powershell
+npx wrangler deploy
+```
 <br>
 
 </details>
