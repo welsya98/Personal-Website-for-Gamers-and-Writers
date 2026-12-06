@@ -110,7 +110,7 @@ node -v
 
 만약 폴더 이름이 `site`와 다를 시 직접 수정하고, 폴더 내에 곧바로 `wrangler.toml` 파일이 보여야만 합니다.<br>
    - `README 등 .md` 파일, `LICENSE` 파일, `.gitignore` 파일, `.github` 폴더, `tests` 폴더, `tools` 폴더는 설치에 필요하지 않습니다.
-<br>
+
 이후부터 모든 명령어는 **터미널에서** 입력 후 Enter를 칩니다.
 
 <br>
