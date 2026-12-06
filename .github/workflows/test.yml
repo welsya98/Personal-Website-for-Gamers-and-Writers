@@ -45,3 +45,7 @@ jobs:
       - name: 원버튼 업데이트 시험 (가짜 GitHub·Cloudflare)
         working-directory: tests
         run: npm run update-e2e
+
+      - name: 설치 도우미 시험 (가짜 GitHub·Cloudflare)
+        working-directory: tests
+        run: npm run installer-e2e
