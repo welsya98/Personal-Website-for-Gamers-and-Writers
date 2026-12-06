@@ -131,9 +131,15 @@ export async function logoutAllDevices(c) {
     { 'Set-Cookie': keepThis ? await makeSessionCookie(c.env, isSecure(c.request)) : clearSessionCookie(isSecure(c.request)) });
 }
 
-/** 이 브라우저에서만 로그아웃 (톱니바퀴를 누르면 펼쳐지는 문 아이콘). 보안 토큰이 맞을 때만, 끝나면 첫 페이지로 */
+/**
+ * 이 브라우저에서만 로그아웃 (톱니바퀴를 누르면 펼쳐지는 문 아이콘). 끝나면 첫 페이지로
+ * 문 아이콘(버튼)으로 보낸 POST + 보안 토큰일 때만 → 링크를 미리 열어 보는 확장 프로그램 등이 주소만 열어서는 로그아웃되지 않음
+ */
 export async function logout(c) {
-  const t = c.url.searchParams.get('t');
-  if (c.session.admin && !(await csrfOk(c.session, t))) return redirect('/');
+  if (c.request.method !== 'POST') return redirect('/');
+  if (c.session.admin) {
+    const f = await c.request.formData().catch(() => null);
+    if (!f || !(await csrfOk(c.session, f.get('csrf')))) return redirect('/');
+  }
   return redirect('/', { 'Set-Cookie': clearSessionCookie(isSecure(c.request)) });
 }

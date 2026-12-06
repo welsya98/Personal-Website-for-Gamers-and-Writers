@@ -63,9 +63,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 /* 문 아이콘: 크기·색을 (펼쳐진 상태의) 톱니바퀴와 똑같이 */
 .admin-drop .icon-btn { color: var(--text-strong); }
-.admin-drop[hidden] { display: none; }
-/* PC 의 왼쪽 메뉴 기둥은 스크롤 상자라 펼친 아이콘이 잘리므로, 펼친 동안에만 잘라내지 않음 */
-.side:has(.admin-drop:not([hidden])) { overflow: visible; }
+/* PC 의 왼쪽 메뉴 기둥은 스크롤 상자라 펼친 아이콘이 잘리므로, 펼친 동안에만 잘라내지 않음 (site.js 가 drop-open 을 붙임) */
+.side.drop-open { overflow: visible; }
 #admin-gear[aria-expanded="true"] { background: var(--soft); color: var(--text-strong); }
 .icon-btn {
   width: 38px; height: 38px;

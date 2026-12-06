@@ -367,19 +367,34 @@ async function startServer() {
   // 로그아웃
   // 톱니바퀴: 첫 번째 누름 → 문 아이콘만 펼쳐짐(이동 없음), 바깥 누름 → 접힘, 펼친 채 한 번 더 → 관리자 페이지
   await A.goto(B + '/list');
-  check('설정 화면 보안 탭에는 이 브라우저 로그아웃 버튼 없음', await (async () => { const P = await A.context().newPage(); await P.goto(B + '/settings'); const n = await P.locator('#subpanel-security a[href^="/logout"]').count(); await P.close(); return n === 0; })());
+  check('설정 화면 보안 탭에는 이 브라우저 로그아웃 버튼 없음 (스크립트가 켜져 있으면)', await (async () => { const P = await A.context().newPage(); await P.goto(B + '/settings'); const n = await P.locator('#subpanel-security form[action="/logout"]').count(); await P.close(); return n === 0; })());
+  await A.goto(B + '/logout'); // 주소만 열어서는(GET) 로그아웃되지 않음
+  check('로그아웃 주소를 그냥 열면 로그아웃 안 됨', await A.locator('a[aria-label="설정"]').count() === 1);
+  await A.goto(B + '/list');
   check('톱니바퀴 처음엔 문 아이콘 숨김', await A.locator('#admin-drop').isHidden());
-  await A.click('#admin-gear'); await A.waitForTimeout(300);
-  check('톱니바퀴 1번 누름 → 문 아이콘 펼침 (이동 없음)', A.url() === B + '/list' && await A.locator('#admin-drop a[href^="/logout"]').isVisible() && await A.getAttribute('#admin-gear', 'aria-expanded') === 'true');
-  await A.click('main'); 
+  await A.click('#admin-gear');
+  check('톱니바퀴 1번 누름 → 문 아이콘 펼침 (이동 없음)', A.url() === B + '/list' && await A.locator('#admin-drop button').isVisible() && await A.getAttribute('#admin-gear', 'aria-expanded') === 'true');
+  await A.click('main');
   check('바깥 누름 → 접힘', await A.locator('#admin-drop').isHidden());
   await A.click('#admin-gear'); await Promise.all([A.waitForNavigation(), A.click('#admin-gear')]);
   check('펼친 채 톱니바퀴 한 번 더 → 관리자 페이지', A.url().startsWith(B + '/settings'));
   await A.click('#admin-gear'); await A.keyboard.press('Escape');
   check('Esc → 접힘', await A.locator('#admin-drop').isHidden());
   await A.click('#admin-gear');
-  await Promise.all([A.waitForNavigation(), A.click('#admin-drop a[href^="/logout"]')]);
+  await Promise.all([A.waitForNavigation(), A.click('#admin-drop button')]);
   check('이 브라우저 로그아웃 → 첫 페이지', A.url() === B + '/' && await A.locator('a[aria-label="관리자 로그인"]').count() === 1);
+  check('다른 기기는 로그인 유지', (await other.goto(B + '/list'), await other.locator('a[aria-label="설정"]').count() === 1));
+  // 스크립트를 끈 브라우저: 문 아이콘을 펼칠 수 없으므로 설정 → 보안에 로그아웃 버튼이 나옴
+  {
+    const nc = await b.newContext({ javaScriptEnabled: false, userAgent: UA }); const N = await nc.newPage();
+    await N.goto(B + '/login'); await N.fill('input[name=password]', PW2); await Promise.all([N.waitForNavigation(), N.click('button[type=submit]')]);
+    await N.goto(B + '/settings');
+    const btn = N.locator('#subpanel-security form[action="/logout"] button');
+    check('스크립트 꺼짐: 설정 → 보안에 이 브라우저 로그아웃 버튼', await btn.count() === 1);
+    await Promise.all([N.waitForNavigation(), btn.click()]);
+    check('스크립트 꺼짐: 로그아웃 → 첫 페이지', N.url() === B + '/' && await N.locator('a[aria-label="관리자 로그인"]').count() === 1);
+    await nc.close();
+  }
 
   // ---------- 14. 사진 정리 화면 ----------
   await other.goto(B + '/settings/images');

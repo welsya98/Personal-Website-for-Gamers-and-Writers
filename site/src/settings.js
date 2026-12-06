@@ -220,12 +220,13 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
     <h2 class="nojs-only">보안</h2>
     ${c.url.searchParams.has('loggedout') ? '<p class="notice">다른 모든 기기에서 로그아웃했습니다. 이 기기는 로그인 상태가 유지됩니다.</p>' : ''}
     <p class="hint">지금 보고 있는 이 브라우저에서만 로그아웃하려면 <b>톱니바퀴</b>를 눌러 아래에 펼쳐지는 <b>문</b> 아이콘을 누르세요. 아래 버튼은 PC방·다른 사람 기기 등에서 로그인해 두고 잊었을 때 사용하세요.</p>
+    <noscript><form method="post" action="/logout" class="logout-all"><input type="hidden" name="csrf" value="${h(c.csrf)}"><button type="submit" class="btn">이 브라우저에서만 로그아웃</button></form></noscript>
     <form method="post" action="/settings/logout-all" class="logout-all">
       <input type="hidden" name="csrf" value="${h(c.csrf)}">
       <button type="submit" class="btn" name="keep_this" value="1" data-confirm="이 기기를 뺀 다른 모든 기기에서 로그아웃할까요?">다른 모든 기기에서 로그아웃</button>
       <button type="submit" class="btn danger" name="keep_this" value="0" data-confirm="이 기기를 포함해 모든 기기에서 로그아웃할까요?">이 기기 포함 모두 로그아웃</button>
     </form>
-    <p class="hint">      · 다른 모든 기기: 이 기기만 남기고 전부 로그아웃<br>
+    <p class="hint">· 다른 모든 기기: 이 기기만 남기고 전부 로그아웃<br>
       · 이 기기 포함 모두: 지금까지 로그인한 모든 기기 로그아웃</p>
   </section>
   <section class="set-group" id="password">

@@ -29,7 +29,12 @@
   var gear = document.getElementById('admin-gear');
   var drop = document.getElementById('admin-drop');
   if (gear && drop) {
-    var setDrop = function (open) { drop.hidden = !open; gear.setAttribute('aria-expanded', String(open)); };
+    var side = gear.closest('.side');
+    var setDrop = function (open) {
+      drop.hidden = !open;
+      gear.setAttribute('aria-expanded', String(open));
+      if (side) side.classList.toggle('drop-open', open);
+    };
     gear.addEventListener('click', function (e) {
       if (!drop.hidden || e.ctrlKey || e.metaKey || e.shiftKey) return; // 펼친 상태(또는 새 탭으로 열기)면 그대로 이동
       e.preventDefault();
