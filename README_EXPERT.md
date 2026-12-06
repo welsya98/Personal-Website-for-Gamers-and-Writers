@@ -346,7 +346,10 @@ npx wrangler deploy
 도메인은 Cloudflare에 등록된(Cloudflare에서 샀거나 Cloudflare로 옮긴) 도메인이어야 합니다.
 
 1. [Cloudflare 대시보드](https://dash.cloudflare.com/) → **컴퓨트** → **Workers 및 Pages** → `site` → **도메인** → **도메인 추가**
-2. `wrangler.toml` 파일의 `[vars]`에서 아래 두 줄 맨 앞의 `#`을 지우고 값을 고칩니다.
+2. 브라우저에서 `https://연결한 도메인`이 **열리는지 먼저 확인합니다.**
+   - Cloudflare가 도메인의 보안 인증서(HTTPS)를 만드는 데 보통 15분~몇 시간, 길면 24시간까지 걸립니다. 그동안은 `ERR_SSL_VERSION_OR_CIPHER_MISMATCH` 같은 오류가 나옵니다.
+   - ⚠️ 열리기 전에 아래 3번의 `CANONICAL_HOST`를 켜면, workers.dev 주소로 들어와도 아직 열리지 않는 도메인으로 넘어가서 **사이트 전체에 들어갈 수 없게 됩니다.** 반드시 도메인이 열린 다음에 진행하세요.
+3. `wrangler.toml` 파일의 `[vars]`에서 아래 두 줄 맨 앞의 `#`을 지우고 값을 고칩니다.
    ```toml
    # CANONICAL_HOST = "myblog.com"   # 내 도메인 (workers.dev 주소로 온 방문자를 이 주소로 보냄)
    # CF_WORKER_NAME = "site"         # 내 도메인을 쓸 때: 맨 위 name 과 같은 값 (원버튼 업데이트용)
@@ -359,7 +362,7 @@ npx wrangler deploy
    - `myblog.com` 자리에는 연결할 도메인 주소를 입력하세요.
       - ⚠️ `CANONICAL_HOST`는 workers.dev 주소로 들어온 방문자를 연결한 도메인으로 자동 이동 시켜 줍니다. 실제로 연결한 도메인만을 적으세요. 잘못 적으면 사이트가 엉뚱한 주소로 넘어갑니다.
    - `site` 자리에는 `wrangler.toml` 맨 위의 name과 같은 값을 입력해야만 연결한 도메인에서 버전 업데이트 기능이 작동합니다.
-3. 터미널에서 `npx wrangler deploy` 명령어를 실행합니다.
+4. 터미널에서 `npx wrangler deploy` 명령어를 실행합니다.
 <br>
 
 </details>
@@ -483,6 +486,13 @@ npx wrangler d1 execute site --remote --command "DELETE FROM settings WHERE k='a
 - **Cloudflare API 토큰**: [3-12. 사이트에 토큰 넣기](#3-12-사이트에-토큰-넣기) 단계를 다시 시도해 보세요.
 - **Cloudflare 계정 ID**: `wrangler.toml`의 `CF_ACCOUNT_ID`를 확인하고 `npx wrangler deploy`를 실행하세요.
 - **이 사이트의 Worker 이름**: 내 도메인 주소로 관리자 페이지에 들어갔을 때 나옵니다. `wrangler.toml`의 `# CF_WORKER_NAME = "site"` 줄 맨 앞의 `#`을 지우고(`site` 자리에는 `wrangler.toml` 맨 위 `name` 값) `npx wrangler deploy`를 실행하세요.
+<br>
+
+### 내 도메인으로 들어가면 `ERR_SSL_VERSION_OR_CIPHER_MISMATCH`가 나와요
+Cloudflare가 아직 도메인의 보안 인증서(HTTPS)를 만들지 않았습니다. 도메인을 연결하고 보통 15분~몇 시간(길면 24시간) 안에 저절로 만들어집니다.
+1. 그동안 workers.dev 주소로도 들어갈 수 없다면, `wrangler.toml`의 `CANONICAL_HOST` 줄 맨 앞에 다시 `#`을 붙이고 `npx wrangler deploy`를 실행하세요.
+2. [Cloudflare 대시보드](https://dash.cloudflare.com/) → 내 도메인 → **SSL/TLS**에서 암호화 모드가 **꺼짐(Off)** 이 아닌지, **에지 인증서**의 Universal SSL이 켜져 있고 상태가 **활성**인지 확인하세요.
+3. 도메인이 열리면 `CANONICAL_HOST`의 `#`을 다시 지우고 `npx wrangler deploy`를 실행하세요.
 <br>
 
 ### "로그인 시도가 너무 많습니다" 라고 나와요
