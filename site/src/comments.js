@@ -147,7 +147,7 @@ export async function renderComments(c, post, back) {
 
     return `<li class="cmt${parent ? ' cmt-reply' : ''}${r.is_admin ? ' cmt-admin' : ''}" id="c${r.id}"${secret ? ' data-secret="1"' : ''}>
       <div class="cmt-head">
-        <span class="cmt-name">${h(r.is_admin ? adminName(c) : r.name)}</span>${r.is_admin ? '<span class="cmt-badge">작성자</span>' : ''}${secret ? `<span class="cmt-badge lock"${canRead ? '' : ' hidden'}>비밀</span>` : ''}
+        <span class="cmt-name">${h(r.is_admin ? adminName(c) : r.name)}</span>${r.is_admin ? '<span class="cmt-badge">관리자</span>' : ''}${secret ? `<span class="cmt-badge lock"${canRead ? '' : ' hidden'}>비밀</span>` : ''}
         <span class="cmt-date">${h(fmtDate(r.created_at))}${edited}</span>
         ${btns.length ? `<span class="cmt-btns">${btns.join('')}</span>` : ''}
       </div>

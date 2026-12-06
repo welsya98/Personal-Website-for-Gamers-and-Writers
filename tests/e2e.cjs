@@ -225,7 +225,7 @@ async function startServer() {
   await aLi.locator('[data-act=reply]').click();
   await aLi.locator('form[data-for=reply] textarea').fill('감사합니다!');
   await Promise.all([A.waitForNavigation(), aLi.locator('form[data-for=reply] button[type=submit]').click()]);
-  check('관리자 답글 (작성자 배지)', (await A.content()).includes('감사합니다!') && await A.locator('.cmt-reply .cmt-badge').count() >= 1);
+  check('관리자 답글 (관리자 배지)', (await A.content()).includes('감사합니다!') && (await A.locator('.cmt-reply .cmt-badge:not(.lock)').first().textContent()) === '관리자');
   const seen = A.waitForRequest((q) => q.url().includes('/notifications/seen'), { timeout: 15000 }).catch(() => null);
   await A.locator('#notify [data-notify-read]').click().catch(() => {});
   await seen; await A.waitForTimeout(1000); await A.goto(B + '/list');
