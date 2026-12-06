@@ -2,7 +2,7 @@
 import { THUMB_WIDTH } from './config.js';
 import { migrate } from './migrate.js';
 import {
-  h, getSetting, setSetting, randomHex, hashPassword, sameOrigin,
+  h, getSetting, randomHex, hashPassword, sameOrigin,
 } from './lib.js';
 import { HttpError, page, redirect } from './http.js';
 import { LOGIN_FAILS_SQL } from './auth.js';
@@ -66,14 +66,18 @@ export async function install(c) {
     if (Array.from(pw).length < 8) err = '비밀번호는 8자 이상이어야 합니다.';
     else if (pw !== pw2) err = '비밀번호 확인이 일치하지 않습니다.';
     else {
-      // 동시에 두 번 설치되지 않도록 비어 있을 때만 저장
-      const r = await c.env.DB.prepare('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO NOTHING')
-        .bind('admin_hash', await hashPassword(pw)).run();
+      // 비밀번호와 로그인 서명 비밀값을 한 묶음(하나의 처리)으로 저장 → 둘 중 하나만 저장되는 일이 없음
+      //  - 비밀번호: 동시에 두 번 설치되지 않도록 비어 있을 때만
+      //  - 비밀값: 방금 저장한 비밀번호가 내 것일 때만 새로 (동시에 들어온 다른 설치가 바꾸지 못하게).
+      //    "비밀번호를 잊었어요"로 다시 설치하면 그 전에 로그인해 둔 기기(비밀번호가 새어 나갔다면 다른 사람의 기기도)의 로그인이 모두 끊김
+      const hash = await hashPassword(pw);
+      const [r] = await c.env.DB.batch([
+        c.env.DB.prepare('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO NOTHING').bind('admin_hash', hash),
+        c.env.DB.prepare(`INSERT INTO settings (k, v) SELECT 'secret', ? WHERE (SELECT v FROM settings WHERE k = 'admin_hash') = ?
+          ON CONFLICT(k) DO UPDATE SET v = excluded.v`).bind(randomHex(32), hash),
+      ]);
       installed = true;
       justDone = r.meta.changes > 0;
-      // 로그인 서명 비밀값은 비밀번호를 정할 때마다 새로: "비밀번호를 잊었어요"로 다시 설치하면
-      // 그 전에 로그인해 둔 기기(비밀번호가 새어 나갔다면 다른 사람의 기기도)의 로그인이 모두 끊김
-      if (justDone) await setSetting(c.env, 'secret', randomHex(32));
     }
   }
 

@@ -276,3 +276,29 @@ test('릴리스 설명: 번호 목록은 번호로, 점·번호가 섞여도 단
   assert.equal(notesToHtml('- 점\n1. 번호'), '<ul><li>점</li></ul><ol><li>번호</li></ol>');
   assert.equal(notesToHtml('\n  \n'), '');
 });
+
+test('설치: 비밀번호와 로그인 서명 비밀값을 한 묶음으로 저장, 다시 설치하면 비밀값도 새로 (실제 SQL)', async () => {
+  const { install } = await import('../site/src/install.js');
+  const { loadSite } = await import('../site/src/lib.js');
+  const DB = await sqliteD1();
+  const env = { DB };
+  const get = (k) => (DB.raw.prepare('SELECT v FROM settings WHERE k = ?').get(k) || {}).v;
+  const post = async (pw) => {
+    const body = new URLSearchParams({ password: pw, password2: pw });
+    const request = new Request('https://site.example.workers.dev/install', { method: 'POST', body });
+    const c = { request, env, url: new URL(request.url), cfg: siteConfig({}), session: { admin: false }, csrf: '', nonce: 'n', site: await loadSite(env) };
+    return install(c);
+  };
+  await post('first-password-1');
+  const hash1 = get('admin_hash'); const secret1 = get('secret');
+  assert.ok(hash1 && /^[0-9a-f]{64}$/.test(secret1), '처음 설치: 비밀번호·비밀값 모두 저장');
+  // 이미 설치된 뒤의 설치 요청은 아무것도 바꾸지 않음
+  await post('other-password-2');
+  assert.equal(get('admin_hash'), hash1);
+  assert.equal(get('secret'), secret1);
+  // "비밀번호를 잊었어요": 비밀번호를 지우고 다시 설치하면 비밀값도 바뀜 (예전 로그인이 모두 끊김)
+  DB.raw.exec("DELETE FROM settings WHERE k = 'admin_hash'");
+  await post('third-password-3');
+  assert.notEqual(get('admin_hash'), hash1);
+  assert.ok(/^[0-9a-f]{64}$/.test(get('secret')) && get('secret') !== secret1);
+});

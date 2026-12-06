@@ -28,7 +28,7 @@ function walk(dir) {
 // Cloudflare 정적 파일 구분값: wrangler 와 같은 방식(BLAKE3(base64 내용 + 확장자) 앞 32자리).
 // 같은 값을 쓰면 `npx wrangler deploy` 로 올린 파일을 버튼 업데이트가 다시 올리지 않음 (바뀐 파일만 올림)
 const { blake3 } = createRequire(join(ROOT, 'site', 'package.json'))('hash-wasm');
-export const wranglerHash = async (b, path) => (await blake3(b.toString('base64') + (/\.([^./]+)$/.exec(path) || ['', ''])[1])).slice(0, 32);
+const wranglerHash = async (b, path) => (await blake3(b.toString('base64') + (/\.([^./]+)$/.exec(path) || ['', ''])[1])).slice(0, 32);
 
 const assets = (await Promise.all(walk(PUBLIC).map(async (p) => {
   const b = readFileSync(p);
