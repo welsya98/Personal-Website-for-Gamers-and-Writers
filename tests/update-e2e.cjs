@@ -330,6 +330,7 @@ async function startSite() {
     check('배포: 서버 코드 그대로', d.code && sha(d.code) === manifest.worker.sha256);
     check('배포: 정적 파일 완료 표시 사용', d.metadata.assets && d.metadata.assets.jwt === 'completion-jwt');
     check('배포: 호환 날짜·진입 파일', d.metadata.main_module === 'worker.js' && d.metadata.compatibility_date === manifest.compatibility_date);
+    check('배포: Workers 로그 켠 채로', d.metadata.observability && d.metadata.observability.enabled === true);
     check('배포: DB·사진·비밀값 연결 유지', ['d1', 'r2_bucket', 'secret_text', 'plain_text'].every((k) => (d.metadata.keep_bindings || []).includes(k)));
     check('배포: 캐시 규칙(_headers)은 배포 정보 안에', d.metadata.assets && d.metadata.assets.config && d.metadata.assets.config._headers === manifest.headers && d.extraParts.length === 0);
     await A.waitForLoadState('load');

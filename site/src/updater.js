@@ -301,6 +301,9 @@ async function doDeploy(c, s) {
     // 정적 파일의 캐시 규칙(public/_headers)은 배포 정보 안에 글자로 넣음 (wrangler 와 같은 방식)
     assets: { jwt: job.completion, config: job.headers ? { _headers: job.headers } : {} },
     keep_bindings: KEEP_BINDINGS,
+    // 대시보드의 Workers 로그(서버 오류 확인용): 서버 코드를 통째로 올리면 Cloudflare 가 이 설정을 꺼 버리므로
+    // 설치기(installer/installer.js)처럼 매번 켜서 보냄
+    observability: { enabled: true },
   };
   const form = new FormData();
   form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
