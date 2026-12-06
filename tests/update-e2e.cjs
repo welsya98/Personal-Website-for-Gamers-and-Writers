@@ -321,6 +321,12 @@ async function startSite() {
     }
     check('되돌리기: 업데이트 직전 버전(v-old)으로, 두 번 눌러도 같은 곳', JSON.stringify(mock.rollbacks) === '["v-old","v-old"]', JSON.stringify(mock.rollbacks));
     check('기록에 "0.9.0(으)로 되돌림"', (await A.locator('.update-history').innerText()).includes('0.9.0(으)로 되돌림'));
+    // 같은 버전을 다시 설치(복구)한 기록이 맨 위에 있어도, 되돌리기는 그 전의 진짜 업데이트 기준
+    const same = JSON.stringify({ from: CUR, to: CUR, at: Date.now(), prev: 'v-same' });
+    d1(`UPDATE settings SET v = '[${same},' || substr(v, 2) WHERE k = 'update_history'`);
+    await A.goto(B + '/settings/update');
+    check('다시 설치 기록은 "다시 설치"로 표시', (await A.locator('.update-history li').first().innerText()).includes(`${CUR} 다시 설치`));
+    check('다시 설치 뒤에도 되돌리기 버튼은 업데이트 전 버전(0.9.0) 기준', (await A.locator('[data-update-rollback]').innerText()).includes('0.9.0'));
 
     // 다른 사람이 Cloudflare 요청을 흉내 낼 수 없음: 토큰은 서버에만, 화면에는 나오지 않음
     check('화면에 API 토큰이 드러나지 않음', !(await A.content()).includes(TOKEN));

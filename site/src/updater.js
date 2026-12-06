@@ -151,6 +151,10 @@ async function cf(s, path, init = {}, bearer = s.token) {
 // (없는 예전 update.json 이면 SHA-256 의 뒤 32자리. 1.0.1 까지 파일 종류 없이 올린 앞 32자리 구분값은 다시 쓰지 않음)
 const cfKey = (a) => a.cf || a.sha256.slice(32, 64);
 
+// 기록 중 "진짜 업데이트"(버전이 바뀐 것)만: 되돌리기는 이 기록의 업데이트 전 버전으로 감.
+// 되돌리기 기록과, 같은 버전을 다시 설치한 기록(복구)은 건너뜀
+const isUpdate = (x) => x.to !== 'rollback' && x.from !== x.to;
+
 // 파일 종류 (wrangler 와 같은 값). 이게 틀리면 브라우저가 CSS·JS 를 쓰지 않음 (보안 헤더 nosniff 때문)
 const TYPES = {
   css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
@@ -305,7 +309,7 @@ async function currentVersionId(s) {
 /** 가장 최근 업데이트 직전의 버전으로 되돌림 (여러 번 눌러도 같은 버전으로) */
 async function doRollback(c, s) {
   const hist = await history(c.env);
-  const last = hist.find((x) => x.to !== 'rollback');
+  const last = hist.find(isUpdate);
   if (!last || !last.prev) throw new UpdateError('되돌릴 업데이트 기록이 없습니다.');
   if (last.from === VERSION) throw new UpdateError(`이미 업데이트 전 버전(${last.from})입니다.`);
   await cf(s, `/accounts/${s.accountId}/workers/scripts/${encodeURIComponent(s.script)}/deployments`, {
@@ -386,7 +390,7 @@ export async function updatePage(c, page) {
   const why = (k) => (s.why[k] ? `<br><small class="why">${h(s.why[k])}</small>` : '');
   const step = (ok, text) => `<li class="${ok ? 'ok' : 'ng'}">${text}</li>`;
   const ready = !s.missing.length;
-  const lastUpdate = hist.find((x) => x.to !== 'rollback');
+  const lastUpdate = hist.find(isUpdate);
   const canRollback = !!(lastUpdate && lastUpdate.prev && lastUpdate.from !== VERSION);
   const body = `<div class="form-page settings-page" id="update-page" data-csrf="${h(c.csrf)}">
   <h1>업데이트</h1>
@@ -421,7 +425,7 @@ export async function updatePage(c, page) {
 
   ${hist.length ? `<section class="set-group">
     <h2>기록</h2>
-    <ul class="update-history">${hist.map((x) => `<li>${h(fmt(x.at))} · ${x.to === 'rollback' ? `${h(x.from)}에서 ${x.back ? h(x.back) : '이전 배포'}(으)로 되돌림` : `${h(x.from)} → ${h(x.to)}`}</li>`).join('')}</ul>
+    <ul class="update-history">${hist.map((x) => `<li>${h(fmt(x.at))} · ${x.to === 'rollback' ? `${h(x.from)}에서 ${x.back ? h(x.back) : '이전 배포'}(으)로 되돌림` : x.from === x.to ? `${h(x.to)} 다시 설치` : `${h(x.from)} → ${h(x.to)}`}</li>`).join('')}</ul>
     ${ready && canRollback ? `<p><button type="button" class="btn" data-update-rollback>업데이트 전 버전(${h(lastUpdate.from)})으로 되돌리기</button></p>` : ''}
     <p class="hint">되돌려도 글·사진·설정은 그대로입니다.</p>
   </section>` : ''}
