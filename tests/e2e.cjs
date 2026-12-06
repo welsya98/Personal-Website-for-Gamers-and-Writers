@@ -77,6 +77,11 @@ async function startServer() {
   // ---------- 3. 설정 ----------
   await A.goto(B + '/settings');
   check('설정: 사이트 제목 칸은 비어 있음', (await A.inputValue('input[name=site_title]')) === '');
+  // 저장이 실패해 화면을 다시 그려도 예전 주소(diary·game)는 그대로 → 고쳐서 다시 저장할 때 글이 엉뚱한 카테고리로 옮겨지지 않음
+  await A.fill('input[name=site_title]', '   ');
+  await Promise.all([A.waitForNavigation(), A.click('[data-save-actions] button[type=submit]')]);
+  const keysAfterFail = await A.$$eval('.cat-row', (rs) => rs.map((r) => r.dataset.key));
+  check('설정 저장 실패 → 다시 그린 화면의 카테고리 주소는 원래대로', (await A.content()).includes('사이트 제목을 입력하세요') && JSON.stringify(keysAfterFail) === '["diary","game"]', keysAfterFail.join(','));
   await A.fill('input[name=site_title]', '시험 사이트');
   await A.fill('input[name=site_desc]', '자동 시험용 사이트');
   await A.click('#tab-category');
@@ -126,6 +131,24 @@ async function startServer() {
   const gameId = await write(GAME, { title: '별의 잔향 엔딩 감상', game_title: '별의 잔향', platform: 'PC', playtime: '120시간' },
     `<p>마지막 보스 앞에서 몇 번을 쓰러졌는지 모르겠다.</p><p><img src="${up.j.location}" alt=""></p><p><span style="color:red">빨간 메모</span></p>`);
   check('게임 글 저장', gameId > 0);
+  check('저장 뒤 주소 끝 #saved 표시는 감춤', !A.url().includes('#'), A.url());
+  // 글을 쓰는 동안 로그인이 끊겨도(14일 지남·다른 기기에서 모두 로그아웃 등) 쓴 내용은 임시 저장본으로 남음
+  {
+    const dc = await b.newContext({ userAgent: UA }); const D = await dc.newPage();
+    await D.goto(B + '/login'); await D.fill('input[name=password]', PW); await Promise.all([D.waitForNavigation(), D.click('button[type=submit]')]);
+    await D.goto(B + '/write');
+    await D.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+    await D.fill('input[name=title]', '끊긴 글');
+    await D.evaluate(() => { const ed = tinymce.get('editor-area'); ed.setContent('<p>로그인이 끊긴 사이에 쓴 긴 글</p>'); ed.setDirty(true); });
+    await dc.clearCookies(); // 로그인 끊김
+    await Promise.all([D.waitForNavigation(), D.click('.write-bar button[type=submit]')]);
+    check('로그인이 끊긴 채 저장 → 로그인 화면', new URL(D.url()).pathname === '/login');
+    await D.fill('input[name=password]', PW); await Promise.all([D.waitForNavigation(), D.click('button[type=submit]')]);
+    await D.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+    await D.waitForTimeout(300);
+    check('다시 로그인하면 쓰던 글이 되살아남', new URL(D.url()).pathname === '/write' && (await D.evaluate(() => tinymce.get('editor-area').getContent())).includes('로그인이 끊긴 사이에 쓴 긴 글'));
+    await dc.close();
+  }
   await A.goto(B + '/post?id=' + gameId);
   check('게임 정보 카드', (await A.content()).includes('<dt>게임</dt>') && (await A.content()).includes('120시간'));
   const up2 = await upload(FX('clean.png'), 'image/png');
@@ -245,6 +268,11 @@ async function startServer() {
     limited = (await V.content()).includes('너무 자주');
   }
   check('댓글 도배 제한 (10분 5개)', limited);
+  // 양식이 아닌 요청은 "잘못된 요청"(400)으로 끝남 → 관리자 서버 오류 기록에 쌓이지 않음
+  {
+    const bad = await Promise.all(['/comment', '/login'].map((u) => V.request.post(B + u, { data: 'x', headers: { 'Content-Type': 'text/plain', Origin: B }, maxRedirects: 0 })));
+    check('양식이 아닌 댓글·로그인 요청 → 400 (서버 오류 아님)', bad.every((r) => r.status() === 400), bad.map((r) => r.status()).join(','));
+  }
 
   // ---------- 8. 프로필·첫 페이지·파비콘 ----------
   // 프로필 페이지 편집 버튼: 첫 페이지처럼 프로필 페이지 오른쪽 위에 (설정 화면에는 안내만)
@@ -285,7 +313,7 @@ async function startServer() {
 
 
   // ---------- 9-2. 작품명 합치기: 이미 있는 작품명이면 확인을 받고, 합치면 원래 작품 정보 유지 ----------
-  const epX = await write(NOVEL, { title: '외전 1화', series: '외전' }, '<p>외전 이야기</p>');
+  await write(NOVEL, { title: '외전 1화', series: '외전' }, '<p>외전 이야기</p>');
   await A.goto(B + `/series/edit?cat=${NOVEL}&series=` + encodeURIComponent('외전'));
   await A.fill('textarea[name=synopsis]', '외전 줄거리');
   await Promise.all([A.waitForNavigation(), A.click('#series-form button[type=submit]')]);

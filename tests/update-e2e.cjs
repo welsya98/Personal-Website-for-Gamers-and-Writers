@@ -370,6 +370,23 @@ async function startSite() {
     check('직접 배포 기록', (await A.locator('.update-history li').first().innerText()).includes(`0.9.0 → ${CUR} (직접 배포)`));
     check('동시 요청이어도 직접 배포 기록은 한 줄', (await A.locator('.update-history li', { hasText: '(직접 배포)' }).count()) === 1);
     check('직접 배포 뒤에는 되돌리기 버튼 없음', (await A.locator('[data-update-rollback]').count()) === 0);
+    // 업데이트 버튼이 이 버전으로 배포하는 중(작업 기록이 이 버전)이면, 새 코드로 먼저 들어온 요청은 "직접 배포"를 덧붙이지 않음
+    //  (기록은 배포를 마친 업데이트 쪽이 남김). 되돌리는 중 표시가 있을 때도 같음
+    for (const [label, sql] of [
+      ['업데이트 중', `INSERT INTO settings (k, v) VALUES ('update_job', '{"version":"${CUR}","chunks":[],"next":0}') ON CONFLICT(k) DO UPDATE SET v = excluded.v`],
+      ['되돌리는 중', `INSERT INTO settings (k, v) VALUES ('update_rollback', '{"to":"${CUR}","at":${Date.now()}}') ON CONFLICT(k) DO UPDATE SET v = excluded.v`],
+    ]) {
+      d1(`UPDATE settings SET v = '' WHERE k IN ('update_job', 'update_rollback')`);
+      // 기록의 마지막은 0.9.5 로 간 업데이트 → 지금 버전(CUR)과 달라서, 표시가 없으면 "직접 배포"로 기록되는 상황
+      const to095 = JSON.stringify({ from: '0.9.0', to: '0.9.5', at: Date.now(), prev: 'v-y' });
+      d1(`UPDATE settings SET v = '[${to095},' || substr(v, 2) WHERE k = 'update_history'`);
+      d1(`UPDATE settings SET v = '0.9.5' WHERE k = 'code_version'`);
+      d1(sql);
+      await fetch(B + '/');
+      await A.goto(B + '/settings/update');
+      check(`${label}에 새 코드로 들어온 요청은 "직접 배포" 기록을 남기지 않음`, (await A.locator('.update-history li', { hasText: '(직접 배포)' }).count()) === 1);
+    }
+    d1(`UPDATE settings SET v = '' WHERE k IN ('update_job', 'update_rollback')`);
 
     // 다른 사람이 Cloudflare 요청을 흉내 낼 수 없음: 토큰은 서버에만, 화면에는 나오지 않음
     check('화면에 API 토큰이 드러나지 않음', !(await A.content()).includes(TOKEN));

@@ -62,6 +62,26 @@ test('구조를 읽지 못했는데 EXIF 가 들어 있으면 null (업로드 �
   assert.equal(stripMetadata(cut, 'jpg'), null);
 });
 
+test('점진적(progressive) JPEG 도 그대로 둠 (화상 데이터 사이의 표식을 건너뛰고 끝을 찾음)', () => {
+  const b = fixture('progressive.jpg');
+  assert.equal(stripMetadata(b, 'jpg'), b);
+});
+
+test('그림 끝 뒤에 덧붙은 내용(모션 포토·두 번째 사진 등)은 잘라 냄 — 거기 든 위치 정보까지 사라짐', () => {
+  const join = (x, y) => { const r = new Uint8Array(x.length + y.length); r.set(x); r.set(y, x.length); return r; };
+  const jpg = fixture('clean.jpg');
+  assert.equal(sha(stripMetadata(join(jpg, fixture('gps.jpg')), 'jpg')), sha(jpg)); // 뒤에 GPS 든 사진이 붙은 JPEG
+  const png = fixture('clean.png');
+  assert.equal(sha(stripMetadata(join(png, fixture('gps.jpg')), 'png')), sha(png));
+});
+
+test('GIF: 메타데이터(XMP 등) 표시가 있으면 null, 없으면 그대로', () => {
+  const gif = Uint8Array.from(Buffer.from('R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=', 'base64')); // 1×1 GIF
+  assert.equal(stripMetadata(gif, 'gif'), gif);
+  const xmp = Buffer.concat([Buffer.from(gif.subarray(0, gif.length - 1)), Buffer.from('!\xff\x0bXMP DataXMPhttp://ns.adobe.com/xap/1.0/', 'latin1'), Buffer.from([0x3b])]);
+  assert.equal(stripMetadata(new Uint8Array(xmp), 'gif'), null);
+});
+
 test('siteConfig: 기본값, wrangler.toml [vars] 우선, 범위 제한', () => {
   const d = siteConfig({});
   assert.deepEqual(d, { canonicalHost: '', postsPerPage: POSTS_PER_PAGE, maxUploadMb: MAX_UPLOAD_MB, sessionDays: SESSION_DAYS });

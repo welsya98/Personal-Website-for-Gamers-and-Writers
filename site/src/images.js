@@ -23,11 +23,24 @@ function extractKeys(html) {
   return [...keys];
 }
 
+// postId 가 null 이면 "방금 새로 넣은 글"(같은 묶음 안에서 바로 앞에 저장한 새 글 = 가장 큰 번호)
 function rowsFor(env, postId, html, thumb, isPrivate) {
   const keys = new Set(extractKeys(html));
   if (thumb && String(thumb).startsWith('/uploads/')) keys.add(String(thumb).slice('/uploads/'.length));
-  return [...keys].map((k) => env.DB.prepare('INSERT OR REPLACE INTO post_images (key, post_id, is_private) VALUES (?, ?, ?)')
-    .bind(k, postId, isPrivate ? 1 : 0));
+  return [...keys].map((k) => (postId == null
+    ? env.DB.prepare('INSERT OR REPLACE INTO post_images (key, post_id, is_private) VALUES (?, (SELECT MAX(id) FROM posts), ?)').bind(k, isPrivate ? 1 : 0)
+    : env.DB.prepare('INSERT OR REPLACE INTO post_images (key, post_id, is_private) VALUES (?, ?, ?)').bind(k, postId, isPrivate ? 1 : 0)));
+}
+
+/**
+ * 글 저장과 같은 묶음(한 번의 처리)에 넣을 이미지 기록 문장. 사진이 너무 많으면 null (→ 저장 뒤 syncPostImages 로 따로)
+ * 한 묶음이면 글만 저장되고 이미지 기록이 빠지는 일이 없음 (빠지면 비공개 글 사진이 공개되거나 "사진 정리"에서 지워질 수 있음)
+ * postId: 고치는 글의 번호. 새 글이면 null (새 글 INSERT 바로 뒤에 넣어야 함)
+ */
+export function postImagesStmts(env, postId, html, thumb, isPrivate) {
+  const rows = rowsFor(env, postId, html, thumb, isPrivate);
+  if (rows.length > 80) return null;
+  return postId == null ? rows : [env.DB.prepare('DELETE FROM post_images WHERE post_id = ?').bind(postId), ...rows];
 }
 
 /** 설치(/install) 때 한 번 실행 */

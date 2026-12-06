@@ -24,6 +24,7 @@ const HISTORY_KEY = 'update_history';
 const NOTICE_KEY = 'update_notice';               // 새 버전 알림: 마지막으로 물어본 때와 그때의 최신 버전
 const DISMISS_KEY = 'update_notice_dismissed';    // 새 버전 알림: 관리자가 닫은 버전 (그 버전은 다시 띄우지 않음)
 const NOTICE_EVERY = 12 * 3600e3;                 // GitHub 에 물어보는 간격 (12시간)
+const ROLLBACK_KEY = 'update_rollback';  // 되돌리는 중 표시 { to: 되돌아갈 버전, at } (noteVersionChange 가 "직접 배포"로 착각하지 않게)
 const MANIFEST_KEY = 'update_manifest'; // "확인" 단계에서 서명까지 확인한 새 버전 정보 (설치 시작 때 다시 받지 않으려고)
 // 묶음 하나의 최대 크기 (이보다 큰 파일은 혼자 한 묶음)와 파일 수.
 // 실제 Cloudflare 에서 재 보니 요청 하나의 CPU 시간은 올리는 바이트 수와 파일 수(받기 요청 수)에 비례 → 무료 요금제 10ms 안팎이 되게 작게
@@ -156,6 +157,8 @@ async function cf(s, path, init = {}, bearer = s.token) {
   let j = null;
   try { j = await res.json(); } catch { /* 본문 없음 */ }
   if (!res.ok || !j || j.success === false) {
+    // 파일 올리기는 API 토큰이 아니라 Cloudflare 가 준 임시 열쇠(jwt)로 함 → 이게 거절되면 올리기 시간이 지난 것
+    if ((res.status === 401 || res.status === 403) && bearer !== s.token) throw new UpdateError('파일 올리기 시간이 지났습니다. 처음부터 다시 시도하세요.');
     if (res.status === 401 || res.status === 403) throw new UpdateError('Cloudflare API 토큰이 맞지 않거나 권한이 부족합니다. 토큰에 "Workers Scripts: Edit" 권한이 있는지 확인하세요.');
     if (transient(res.status)) throw new RetryError(`Cloudflare 가 잠시 요청을 받지 않습니다 (응답 ${res.status}).`);
     const msg = j && Array.isArray(j.errors) && j.errors[0] ? `${j.errors[0].message} (${j.errors[0].code})` : `응답 ${res.status}`;
@@ -181,7 +184,7 @@ const TYPES = {
   gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/vnd.microsoft.icon',
   woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf',
 };
-export const contentType = (path) => TYPES[(/\.([a-z0-9]+)$/i.exec(path) || [])[1]?.toLowerCase()] || 'application/octet-stream';
+const contentType = (path) => TYPES[(/\.([a-z0-9]+)$/i.exec(path) || [])[1]?.toLowerCase()] || 'application/octet-stream';
 
 async function loadJob(env) {
   try { return JSON.parse((await getSetting(env, JOB_KEY)) || 'null'); } catch { return null; }
@@ -213,7 +216,7 @@ export async function updateApi(c, action) {
     if (action === 'rollback') return json(await doRollback(c, s));
     return json({ error: '알 수 없는 요청' }, 404);
   } catch (e) {
-    // 잠깐의 문제는 503: 브라우저(update.js)가 조금 기다렸다가 같은 요청을 다시 보냄
+    // 잠깐의 문제는 503: 브라우저(update-client.js)가 조금 기다렸다가 같은 요청을 다시 보냄
     if (e instanceof RetryError) return json({ error: e.message + ' 잠시 후 다시 시도하세요.' }, 503);
     if (e instanceof UpdateError) return json({ error: e.message }, 400);
     console.error(e && e.stack || e);
@@ -334,12 +337,14 @@ async function doRollback(c, s) {
   const last = hist.find(isUpdate);
   if (!last || !last.prev) throw new UpdateError('되돌릴 업데이트 기록이 없습니다.');
   if (last.from === VERSION) throw new UpdateError(`이미 업데이트 전 버전(${last.from})입니다.`);
+  // 되돌린 코드로 먼저 들어온 요청이 이것을 "직접 배포"로 기록하지 않게 표시 (noteVersionChange)
+  await setSetting(c.env, ROLLBACK_KEY, JSON.stringify({ to: last.from, at: Date.now() }));
   await cf(s, `/accounts/${s.accountId}/workers/scripts/${encodeURIComponent(s.script)}/deployments`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ strategy: 'percentage', versions: [{ version_id: last.prev, percentage: 100 }] }),
   });
   hist.unshift({ from: VERSION, to: 'rollback', back: last.from, at: Date.now() });
-  await setSetting(c.env, HISTORY_KEY, JSON.stringify(hist.slice(0, 10)));
+  await c.env.DB.batch([upsertStmt(c.env, HISTORY_KEY, JSON.stringify(hist.slice(0, 10))), upsertStmt(c.env, ROLLBACK_KEY, '')]);
   return { rolledBack: last.from };
 }
 
@@ -356,6 +361,13 @@ export async function noteVersionChange(env, prevVersion) {
   const claim = await env.DB.prepare(`INSERT INTO settings (k, v) VALUES ('code_version', ?)
       ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE v IS NOT excluded.v`).bind(VERSION).run();
   if (!claim.meta.changes) return;
+  // 업데이트 버튼(또는 되돌리기)이 지금 바로 이 버전으로 바꾸는 중이면, 기록은 그쪽이 남김
+  //  (배포 직후 ~ 기록을 남기기 전 사이에 새 코드로 들어온 요청이 "직접 배포" 줄을 덧붙이거나 기록을 덮어쓰지 않게)
+  const job = await loadJob(env);
+  let rb = null;
+  try { rb = JSON.parse((await getSetting(env, ROLLBACK_KEY)) || 'null'); } catch { rb = null; }
+  const byButton = (job && job.version === VERSION) || (rb && rb.to === VERSION && Date.now() - rb.at < 10 * 60e3);
+  if (byButton) { await setSetting(env, NOTICE_KEY, ''); return; }
   const hist = await history(env);
   const top = hist[0];
   const expected = top && (top.to === 'rollback' ? top.back : top.to);

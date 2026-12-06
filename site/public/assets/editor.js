@@ -6,7 +6,7 @@
 
   var CSRF = form.dataset.csrf;
   var UPLOAD_URL = form.dataset.upload;
-  var MAX_MB = parseInt(form.dataset.maxmb, 10) || 40;
+  var MAX_MB = parseInt(form.dataset.maxmb, 10) || 20;
   var modeSel = document.getElementById('img-mode');
   var statusEl = document.getElementById('upload-status');
   var htmlArea = document.getElementById('html-source');
@@ -310,6 +310,7 @@
     autosave_interval: '20s',
     autosave_retention: '1440m',
     autosave_prefix: form.dataset.draftKey + '-',
+    autosave_restore_when_empty: true, // 새 글 화면이 비어 있으면 임시 저장본을 바로 되살림 (로그인이 끊겨 저장하지 못한 글 등)
     mobile: { toolbar_mode: 'sliding' },
 
     setup: function (editor) {
@@ -461,7 +462,15 @@
     if (!htmlMode) applyUploaded(editor); // 혹시 아직 못 붙인 srcset 이 있으면 저장 직전에
     // HTML 탭에서 저장하면 입력한 소스를 그대로 저장
     contentField.value = htmlMode ? htmlArea.value : editor.getContent();
+    // 임시 저장본은 여기서 지우지 않음: 그사이 로그인이 끊겼으면(14일 지남·다른 기기에서 모두 로그아웃 등)
+    // 저장되지 않고 로그인 화면으로 가므로, 다시 로그인한 뒤 '임시 저장본 복원'으로 되살릴 수 있게 남겨 둠.
+    // 지금 내용을 임시 저장본으로 한 번 더 남기고, 저장이 끝난 화면(글 보기·첫 페이지)에 도착하면 site.js 가 지움
+    if (editor.plugins.autosave && !htmlMode) editor.plugins.autosave.storeDraft();
+    try {
+      sessionStorage.setItem('draft-pending', JSON.stringify({
+        prefix: form.dataset.draftKey + '-', done: form.dataset.draftKey === 'site-draft-home' ? '/' : '/post', at: Date.now(),
+      }));
+    } catch (err) { /* 저장 공간을 못 쓰면 예전처럼 임시 저장본이 남아 있을 뿐 */ }
     editor.setDirty(false);
-    if (editor.plugins.autosave) editor.plugins.autosave.removeDraft(false);
   });
 })();

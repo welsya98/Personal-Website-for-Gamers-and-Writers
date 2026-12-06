@@ -8,7 +8,7 @@ import {
   h, loadSite, findCat, categoryName, stars, mbSubstr, excerpt, plainText, firstImageSrc, renderContent,
   nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, sessionSecret, readSessionSecret, csrfToken, getCookie, countsStaleStmt,
 } from './lib.js';
-import { HttpError, htmlResponse, redirect, isSecure, requireAdmin, requireCsrf, page, notFound } from './http.js';
+import { HttpError, htmlResponse, redirect, isSecure, requireAdmin, requireCsrf, page, notFound, readForm } from './http.js';
 import { settingsForm, settingsSave, cleanImages } from './settings.js';
 import { uploadImage, serveUpload } from './uploads.js';
 import { login, logout, changePassword, logoutAllDevices } from './auth.js';
@@ -20,7 +20,7 @@ import {
   isNovelCat, countChars, nextEpisode, novelCategoryPage, seriesPage, episodeParts, seriesEdit, seriesInfoCleanupStmt,
 } from './novel.js';
 import {
-  syncPostImages, forgetPostImages,
+  syncPostImages, postImagesStmts, forgetPostImages,
 } from './images.js';
 import {
   renderComments, handleComment, deleteCommentsOf,
@@ -238,12 +238,12 @@ async function homeForm(c, draft = null, errors = []) {
 
 async function homeSave(c) {
   requireAdmin(c);
-  const f = await c.request.formData();
+  const f = await readForm(c);
   await requireCsrf(c, f.get('csrf'));
   const content = String(f.get('content') ?? '');
   if (tooLong(content)) return homeForm(c, content, [TOO_LONG_MSG]);
   await setSetting(c.env, HOME_KEY, content);
-  return redirect('/');
+  return redirect('/#saved'); // #saved: 저장이 끝났다는 표시 → 편집기의 임시 저장본을 지움 (site.js)
 }
 
 // ---------- 글 목록 ----------
@@ -688,7 +688,7 @@ async function findThumb(env, html) {
 async function writeSave(c) {
   requireAdmin(c);
   const id = parseInt(c.url.searchParams.get('id'), 10) || 0;
-  const f = await c.request.formData();
+  const f = await readForm(c);
   await requireCsrf(c, f.get('csrf'));
   const old = id ? await loadPost(c, id) : null;
 
@@ -708,7 +708,8 @@ async function writeSave(c) {
     playtime: isGame ? (s('playtime', 100) || null) : null,
     rating: isGame && rating >= 1 && rating <= 5 ? rating : null,
     is_private: f.get('is_private') ? 1 : 0,
-    created_at: validLocalDateTime(dt) ? dt.replace('T', ' ') + ':00' : nowKst(),
+    // 작성일 칸을 비웠거나 잘못 적었으면: 새 글은 지금, 고치는 글은 원래 작성일 그대로
+    created_at: validLocalDateTime(dt) ? dt.replace('T', ' ') + ':00' : (old ? old.created_at : nowKst()),
   };
   // 소설 연재 카테고리: 작품명 + 화수(비우면 그 작품의 다음 화)
   const isNovel = isNovelCat(c.site, category);
@@ -740,18 +741,19 @@ async function writeSave(c) {
     : c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...vals);
   // 회차를 다른 작품·카테고리로 옮겼으면, 회차가 하나도 안 남은 원래 작품의 정보도 정리
   const leftSeries = old && old.series && (old.series !== data.series || old.category !== data.category);
-  const [r] = await c.env.DB.batch([save, countsStaleStmt(c.env), ...(leftSeries ? [seriesInfoCleanupStmt(c.env)] : [])]);
+  // 이 글이 쓰는 이미지 기록 (비공개 글 사진 보호·안 쓰는 사진 정리용): 되도록 글 저장과 같은 묶음으로
+  const imgs = postImagesStmts(c.env, id || null, data.content, data.thumb, data.is_private);
+  const [r] = await c.env.DB.batch([save, ...(imgs || []), countsStaleStmt(c.env), ...(leftSeries ? [seriesInfoCleanupStmt(c.env)] : [])]);
   if (!id) newId = r.meta.last_row_id;
-  // 이 글이 쓰는 이미지 기록 (비공개 글 사진 보호·안 쓰는 사진 정리용)
-  await syncPostImages(c.env, newId, data.content, data.thumb, data.is_private);
-  return redirect(`/post?id=${newId}`);
+  if (!imgs) await syncPostImages(c.env, newId, data.content, data.thumb, data.is_private); // 사진이 아주 많은 글
+  return redirect(`/post?id=${newId}#saved`); // #saved: 저장이 끝났다는 표시 → 편집기의 임시 저장본을 지움 (site.js)
 }
 
 // ---------- 삭제 ----------
 async function deletePost(c) {
   requireAdmin(c);
   if (c.request.method !== 'POST') return redirect('/list');
-  const f = await c.request.formData();
+  const f = await readForm(c);
   await requireCsrf(c, f.get('csrf'));
   const delId = parseInt(f.get('id'), 10) || 0;
   // 글 삭제 + 글 수 다시 세기 표시 + 마지막 회차였다면 그 작품의 정보 정리

@@ -18,9 +18,11 @@ export const DEFAULT_SITE = {
   ],
 };
 
-// 대표 주소 (선택). 내 도메인(예: 'myblog.com')을 연결했다면 여기에 적으세요.
-// 그러면 *.workers.dev 주소로 들어온 방문자를 내 도메인의 같은 페이지로 넘겨 줍니다.
-// 내 도메인이 없으면 '' 그대로 두세요. (잘못 적으면 사이트가 다른 주소로 넘어가 버리니 주의!)
+// ⚠️ 이 파일은 원버튼 업데이트 때 새 버전으로 바뀝니다. 아래 값을 여기서 고치지 말고,
+//    Cloudflare 대시보드 → 이 사이트(Worker) → 설정 → 변수 및 비밀에 같은 이름으로 넣으세요 (README "설정을 바꾸고 싶어요").
+
+// 대표 주소 (기본값 없음). 내 도메인(예: 'myblog.com')을 연결했다면 변수 CANONICAL_HOST 로 넣으세요.
+// 그러면 *.workers.dev 주소로 들어온 방문자를 내 도메인의 같은 페이지로 넘겨 줍니다. (잘못 적으면 사이트가 다른 주소로 넘어가 버리니 주의!)
 export const CANONICAL_HOST = '';
 
 // 목록 한 페이지당 글 수
@@ -35,14 +37,14 @@ export const MAX_UPLOAD_MB = 20;
 export const THUMB_WIDTH = 480;
 
 // CSS·JS를 고쳤는데 반영이 안 되면 숫자를 올리세요.
-export const ASSET_VER = '85';
+export const ASSET_VER = '86';
 
 // 로그인 유지 기간(일)
 export const SESSION_DAYS = 14;
 
 /**
- * 위 값 중 일부는 wrangler.toml 의 [vars] 로도 정할 수 있습니다 (그쪽이 우선).
- * wrangler.toml 은 새 버전으로 업데이트할 때 덮어쓰지 않는 파일이라, 여기 적으면 업데이트 뒤에도 설정이 남습니다.
+ * 위 값은 기본값입니다. 대시보드의 변수(설정 → 변수 및 비밀)로 같은 이름을 넣으면 그쪽이 우선이고, 업데이트 뒤에도 남습니다.
+ * (개발·시험용 wrangler.toml 의 [vars] 도 같은 변수로 들어옴)
  *   CANONICAL_HOST · POSTS_PER_PAGE · MAX_UPLOAD_MB(최대 20) · SESSION_DAYS
  */
 export function siteConfig(env = {}, base = { CANONICAL_HOST, POSTS_PER_PAGE, MAX_UPLOAD_MB, SESSION_DAYS }) {

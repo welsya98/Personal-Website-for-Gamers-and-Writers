@@ -3,6 +3,7 @@ import {
   h, mbSubstr, nowKst, fmtDate, hashPassword, verifyPassword, csrfOk, sameOrigin, baseHeaders, ipHash,
   json,
 } from './lib.js';
+import { readForm } from './http.js';
 
 const NAME_MAX = 20;
 const CONTENT_MAX = 2000;
@@ -197,7 +198,7 @@ function go(url, hash, errCode) {
 
 export async function handleComment(c) {
   if (c.request.method !== 'POST') return go('/', '');
-  const f = await c.request.formData();
+  const f = await readForm(c);
   const admin = c.session.admin;
   const postId = parseInt(f.get('post_id'), 10) || 0;
   const back = safeBack(String(f.get('back') || ''), postId);
@@ -368,7 +369,7 @@ export function notifyHtml(c, n) {
 /** 확인 처리: 이 번호까지의 댓글은 다시 알리지 않음 */
 export async function markCommentsSeen(c) {
   if (!c.session.admin || c.request.method !== 'POST') return new Response(null, { status: 403, headers: baseHeaders() });
-  const f = await c.request.formData();
+  const f = await readForm(c);
   if (!(await csrfOk(c.session, f.get('csrf')))) return new Response(null, { status: 400, headers: baseHeaders() });
   const upto = parseInt(f.get('upto'), 10) || 0;
   await c.env.DB.prepare(`INSERT INTO settings (k, v) VALUES (?, ?)

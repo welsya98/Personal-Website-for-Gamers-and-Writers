@@ -1,7 +1,8 @@
-/* 공통: 다크 모드, 검색창, 메뉴 서랍(1200px 미만), 이미지 라이트박스 */
+/* 공통: 다크 모드, 글 저장 뒤 임시 저장본 정리, 관리자 톱니바퀴, 검색창, 메뉴 서랍(1200px 미만), 이미지 라이트박스 */
 (function () {
   'use strict';
   var root = document.documentElement;
+  var side = document.querySelector('.side'); // 왼쪽 메뉴 (1200px 미만에서는 맨 위 줄)
 
   // ---------- 되돌릴 수 없는 버튼 확인 ----------
   // 지우기·로그아웃 같은 버튼: data-confirm 의 문구로 한 번 더 묻기
@@ -23,13 +24,26 @@
     try { localStorage.setItem('theme', next); } catch (e) {}
   });
 
+  // ---------- 글 저장이 끝났으면 편집기의 임시 저장본 지우기 ----------
+  // 편집기(editor.js)는 저장 버튼을 누를 때 임시 저장본을 남겨 두고 표시만 해 둠.
+  // 서버가 저장을 마치고 보낸 화면(주소 끝 #saved)에 도착했을 때만 지움 → 로그인이 끊겨 저장되지 않았으면 그대로 남음
+  var justSaved = location.hash === '#saved';
+  if (justSaved) history.replaceState(null, '', location.pathname + location.search); // 주소 끝 표시는 감춤
+  try {
+    var pend = JSON.parse(sessionStorage.getItem('draft-pending') || 'null');
+    if (pend && justSaved && location.pathname === pend.done) {
+      localStorage.removeItem(pend.prefix + 'draft');
+      localStorage.removeItem(pend.prefix + 'time');
+      sessionStorage.removeItem('draft-pending');
+    } else if (pend && !(Date.now() - pend.at < 3600000)) sessionStorage.removeItem('draft-pending');
+  } catch (e) { /* 저장 공간을 못 쓰는 브라우저 */ }
+
   // ---------- 관리자 톱니바퀴 ----------
   // 처음 누르면 아래로 문 아이콘(이 브라우저에서 로그아웃)이 펼쳐지고, 펼친 상태에서 한 번 더 누르면 관리자 페이지로.
   // 바깥을 누르거나 Esc 를 누르면 접힘. 스크립트가 없으면 톱니바퀴는 그냥 관리자 페이지 링크
   var gear = document.getElementById('admin-gear');
   var drop = document.getElementById('admin-drop');
   if (gear && drop) {
-    var side = gear.closest('.side');
     var setDrop = function (open) {
       drop.hidden = !open;
       gear.setAttribute('aria-expanded', String(open));
@@ -50,19 +64,18 @@
   var searchBtn = document.getElementById('search-toggle');
   var searchBar = document.querySelector('.search-bar');
   if (searchBtn && searchBar) {
-    if (searchBar.querySelector('input').value) searchBar.hidden = false;
-    var syncSearch = function () { searchBtn.setAttribute('aria-expanded', String(!searchBar.hidden)); };
+    // 닫힘 표시(closed)는 서버가 붙여 둠 (검색어가 있는 화면이면 열린 채로)
+    var syncSearch = function () { searchBtn.setAttribute('aria-expanded', String(!searchBar.classList.contains('closed'))); };
     syncSearch();
     searchBtn.addEventListener('click', function () {
-      searchBar.hidden = !searchBar.hidden;
+      searchBar.classList.toggle('closed');
       syncSearch();
-      if (!searchBar.hidden) searchBar.querySelector('input').focus();
+      if (!searchBar.classList.contains('closed')) searchBar.querySelector('input').focus();
     });
   }
 
   // ---------- 메뉴 서랍 (1200px 미만: ☰ 를 누르면 맨 위 줄 바로 아래에서 왼쪽 서랍이 열림) ----------
   var sideBtn = document.getElementById('side-toggle');
-  var side = document.querySelector('.side');
   var dim = document.querySelector('.side-dim');
   if (sideBtn && side && dim) {
     // 서랍·어두운 막은 맨 위 줄(.side)의 아래 끝에서 시작 → 스크롤 위치에 따라 그 높이를 잼

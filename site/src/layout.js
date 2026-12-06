@@ -2,7 +2,7 @@
 import { ASSET_VER } from './config.js';
 import { h, mbSubstr, HAND_FONTS } from './lib.js';
 
-// 아이콘 (선 그림 SVG). 톱니바퀴·달은 Feather Icons(MIT), 연필은 Lucide(ISC) 모양 — 라이선스는 THIRD-PARTY-NOTICES.md
+// 아이콘 (선 그림 SVG). 톱니바퀴·달은 Feather Icons(MIT), 연필·문은 Lucide(ISC) 모양 — 라이선스는 THIRD-PARTY-NOTICES.md
 const svg = (d, w = 20) => `<svg viewBox="0 0 24 24" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON_SEARCH = svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>');
 const ICON_PENCIL = svg('<path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z"/><path d="m15 5 4 4"/>');
@@ -115,7 +115,7 @@ ${site.accentColor ? `<style>/* 설정에서 고른 포인트 색 (다크 모드
 :root{--accent:${site.accentColor}}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--accent:color-mix(in srgb,${site.accentColor} 60%,#fff)}}
 :root[data-theme="dark"]{--accent:color-mix(in srgb,${site.accentColor} 60%,#fff)}</style>` : ''}
-<script nonce="${h(c.nonce || '')}">(function(){try{var t=localStorage.getItem('theme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<script nonce="${h(c.nonce || '')}">(function(){var d=document.documentElement;d.classList.add('js');try{var t=localStorage.getItem('theme');if(t)d.setAttribute('data-theme',t);}catch(e){}})();</script>
 </head>
 <body class="${h(o.bodyClass || '')}">
 ${banner(site)}
@@ -144,7 +144,8 @@ ${banner(site)}
     </div>`
             : `<a class="icon-btn" href="/login${loginNext}" aria-label="관리자 로그인" title="관리자">${ICON_GEAR}</a>`}
   </div>
-  <form class="search-bar" action="/list" method="get" hidden>
+  <!-- 검색창: 스크립트가 있으면 돋보기를 눌러 열고(closed 를 뗌), 스크립트가 없으면 늘 보임 (style.css 의 .js 규칙) -->
+  <form class="search-bar${q ? '' : ' closed'}" action="/list" method="get">
     <input type="search" name="q" value="${h(q)}" aria-label="검색어">
   </form>
   <div class="side-dim" hidden></div>

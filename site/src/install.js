@@ -4,7 +4,7 @@ import { migrate } from './migrate.js';
 import {
   h, getSetting, randomHex, hashPassword, sameOrigin,
 } from './lib.js';
-import { HttpError, page, redirect } from './http.js';
+import { HttpError, page, redirect, readForm } from './http.js';
 import { LOGIN_FAILS_SQL } from './auth.js';
 import { ensureCommentsTable } from './comments.js';
 import { ensurePostImages } from './images.js';
@@ -60,7 +60,7 @@ export async function install(c) {
 
   if (!installed && c.request.method === 'POST') {
     if (!sameOrigin(c.request)) throw new HttpError(400, '잘못된 요청입니다.');
-    const f = await c.request.formData();
+    const f = await readForm(c);
     const pw = String(f.get('password') ?? '');
     const pw2 = String(f.get('password2') ?? '');
     if (Array.from(pw).length < 8) err = '비밀번호는 8자 이상이어야 합니다.';

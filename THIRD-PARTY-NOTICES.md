@@ -10,7 +10,7 @@
 | 나눔손글씨 5종 (네이버) — 느릿느릿체·배은혜체·손편지체·암스테르담·행복한 도비 | 사이트 이름 글꼴 선택지 | SIL Open Font License 1.1 — © NAVER Corporation | `site/public/assets/fonts/nanum/` 에 파일 포함 (64글자씩 나눈 웹폰트. 나눈 것도 OFL 의 '고친 판'이라 예약 글꼴 이름 'Nanum' 대신 글꼴 내부 이름을 `SiteHand …` 로 바꿈), 라이선스 전문은 [`site/public/assets/fonts/nanum/LICENSE.txt`](site/public/assets/fonts/nanum/LICENSE.txt) |
 | [Noto Serif KR](https://fonts.google.com/noto/specimen/Noto+Serif+KR) | 에디터의 명조 글꼴 | SIL Open Font License 1.1 | Google Fonts에서 불러옴 |
 | [Feather Icons](https://feathericons.com/) | 메뉴의 톱니바퀴(설정)·달(다크 모드) 아이콘 | MIT — © Cole Bemis | 아이콘 모양을 `site/src/layout.js` 안에 SVG로 직접 넣음, 라이선스 전문은 아래 [아이콘 라이선스 전문](#아이콘-라이선스-전문) |
-| [Lucide](https://lucide.dev/) | 메뉴의 연필(글쓰기) 아이콘 | ISC — © Lucide Icons and Contributors | 아이콘 모양을 `site/src/layout.js` 안에 SVG로 직접 넣음, 라이선스 전문은 아래 [아이콘 라이선스 전문](#아이콘-라이선스-전문) |
+| [Lucide](https://lucide.dev/) | 메뉴의 연필(글쓰기)·문(로그아웃) 아이콘 | ISC — © Lucide Icons and Contributors | 아이콘 모양을 `site/src/layout.js` 안에 SVG로 직접 넣음, 라이선스 전문은 아래 [아이콘 라이선스 전문](#아이콘-라이선스-전문) |
 
 ## 알아 두면 좋은 점
 - **마루부리 글꼴 파일**은 네이버가 배포한 원본 OTF를 웹용 WOFF2 형식으로만 바꾼 것입니다(글자 모양·글꼴 이름은 그대로). 글꼴 이름 `MaruBuri`는 네이버의 예약 글꼴 이름(Reserved Font Name)이므로, 글꼴 파일 자체를 고쳐 다시 나눠 줄 때는 다른 이름을 붙여야 합니다.

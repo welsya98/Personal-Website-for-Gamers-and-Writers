@@ -2,7 +2,7 @@
 // 필요한 칸(series·episode·char_count)과 series_info 표는 설치(/install) 때 install.js 의 SCHEMA 가 만듦
 import { ASSET_VER } from './config.js';
 import { h, mbSubstr, fmtDate, decodeEntities, findCat, categoryName } from './lib.js';
-import { HttpError, page, redirect, requireAdmin, requireCsrf } from './http.js';
+import { HttpError, page, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
 
 const STATUSES = ['연재중', '완결', '휴재'];
 
@@ -192,7 +192,7 @@ export async function seriesEdit(c) {
   let mergeInto = '';   // 이미 있는 작품명으로 바꾸려 할 때 그 이름 (합치기 확인용)
 
   if (c.request.method === 'POST') {
-    const f = await c.request.formData();
+    const f = await readForm(c);
     await requireCsrf(c, f.get('csrf'));
     const newName = mbSubstr(String(f.get('name') || '').trim().replace(/\s+/g, ' '), 100);
     const status = STATUSES.includes(String(f.get('status'))) ? String(f.get('status')) : '연재중';

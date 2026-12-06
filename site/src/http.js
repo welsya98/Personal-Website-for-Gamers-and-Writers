@@ -43,6 +43,11 @@ export function requireAdmin(c) {
   }
 }
 
+/** 보낸 양식 읽기. 양식이 아닌 요청(형식이 잘못된 요청 등)은 "잘못된 요청"으로 끝냄 → 서버 오류로 기록되지 않음 */
+export async function readForm(c) {
+  try { return await c.request.formData(); } catch { throw new HttpError(400, '잘못된 요청입니다.'); }
+}
+
 export async function requireCsrf(c, token) {
   if (!(await csrfOk(c.session, token))) throw new HttpError(400, '잘못된 요청입니다. 페이지를 새로고침한 뒤 다시 시도하세요.');
 }

@@ -2,7 +2,7 @@
 import {
   h, setSetting, randomHex, hashPassword, verifyPassword, makeSessionCookie, clearSessionCookie, csrfOk, sameOrigin, ipHash,
 } from './lib.js';
-import { HttpError, page, redirect, isSecure, safeNext, requireAdmin, requireCsrf } from './http.js';
+import { HttpError, page, redirect, isSecure, safeNext, requireAdmin, requireCsrf, readForm } from './http.js';
 
 // ---------- 로그인 / 로그아웃 ----------
 export async function login(c) {
@@ -15,7 +15,7 @@ export async function login(c) {
   let err = '';
   let next = safeNext(getNext);
   if (c.request.method === 'POST') {
-    const f = await c.request.formData();
+    const f = await readForm(c);
     next = safeNext(f.get('next'));
     if (!sameOrigin(c.request)) throw new HttpError(400, '잘못된 요청입니다.');
     // 로그인 시도 제한: 같은 사람(IP)이 10분 안에 5번 틀리면 그 사람만 10분 잠금
@@ -42,6 +42,9 @@ export async function login(c) {
 
 const LOGIN_MAX_FAILS = 5;
 const LOGIN_LOCK_SEC = 600;
+// 사이트 전체 한도: 여러 IP(주소를 많이 가진 공격자)로 나눠 맞혀 보는 것을 막음. 모든 곳의 로그인 실패가 10분에 이만큼 넘으면 잠시 모두 잠금
+// (관리자 본인도 잠길 수 있으나, 이미 로그인해 둔 기기는 그대로이고 10분 뒤 풀림)
+const LOGIN_GLOBAL_MAX = 100;
 // 비밀번호 변경의 시도 횟수를 세는 칸 이름. IP 해시는 secret 이 섞여 있어, 같은 화면의 "다른 모든 기기에서 로그아웃"
 // (secret 을 새로 바꿈)을 누를 때마다 횟수가 0으로 돌아감 → 로그인된 기기를 손에 넣은 사람이 무한히 맞혀 볼 수 있으므로
 // 비밀번호 변경은 IP 와 상관없이 이 이름 하나로 셈
@@ -60,13 +63,15 @@ async function checkAdminPassword(c, password, bucket) {
   const db = c.env.DB;
   const now = Math.floor(Date.now() / 1000);
   const since = now - LOGIN_LOCK_SEC;
-  const [mine, , counted] = await db.batch([
+  const [mine, , counted, all] = await db.batch([
     db.prepare('INSERT INTO login_fails (ip_hash, t) VALUES (?, ?) RETURNING rowid AS id').bind(bucket, now),
     db.prepare('DELETE FROM login_fails WHERE t < ?').bind(since - 3600), // 오래된 기록 정리
     db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(bucket, since),
+    db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash != ? AND t >= ?').bind(PW_CHANGE_BUCKET, since), // 사이트 전체 (로그인만)
   ]);
   const n = counted.results[0].n; // 이번 시도 포함
-  if (n > LOGIN_MAX_FAILS) {
+  const global = bucket !== PW_CHANGE_BUCKET && all.results[0].n > LOGIN_GLOBAL_MAX;
+  if (n > LOGIN_MAX_FAILS || global) {
     await db.prepare('DELETE FROM login_fails WHERE rowid = ?').bind(mine.results[0].id).run();
     return { ok: false, wasLocked: true, left: 0 };
   }
@@ -102,7 +107,7 @@ export const pwError = (k) => (k && Object.hasOwn(PW_ERRORS, k) ? PW_ERRORS[k] :
 export async function changePassword(c) {
   requireAdmin(c);
   if (c.request.method !== 'POST') return redirect('/settings#manage');
-  const f = await c.request.formData();
+  const f = await readForm(c);
   await requireCsrf(c, f.get('csrf'));
   const back = (err) => redirect(`/settings?pwerr=${err}#manage`);
   const pw = String(f.get('password') ?? '');
@@ -123,7 +128,7 @@ export async function changePassword(c) {
 export async function logoutAllDevices(c) {
   requireAdmin(c);
   if (c.request.method !== 'POST') return redirect('/settings');
-  const f = await c.request.formData();
+  const f = await readForm(c);
   await requireCsrf(c, f.get('csrf'));
   await setSetting(c.env, 'secret', randomHex(32));
   const keepThis = f.get('keep_this') === '1';

@@ -79,8 +79,14 @@ if (noRebuild) {
     const site = join(work, top, 'site');
     // 2. 서버 코드 다시 묶기 (package-lock.json 에 적힌 같은 도구 버전으로)
     console.log('  2/3 서버 코드를 다시 묶는 중… (npm ci · wrangler)');
+    // 이 PC 에는 서명 키가 있으므로, 커밋 안의 코드가 묶는 도중에 실행되지 않게:
+    //  - 패키지 설치 스크립트를 돌리지 않음 (--ignore-scripts. 없어도 묶은 결과는 같음)
+    //  - wrangler.toml 에 [build](묶기 전에 명령을 실행하는 설정)가 있으면 서명하지 않음
+    if (/^\s*\[build\]/m.test(readFileSync(join(site, 'wrangler.toml'), 'utf8'))) {
+      fail('❌ 서명하지 않았습니다: 커밋의 wrangler.toml 에 [build] 설정이 있습니다 (묶기 전에 명령을 실행하는 설정이라 이 PC 에서 돌리지 않음).');
+    }
     try {
-      run('npm ci --no-audit --no-fund', site);
+      run('npm ci --ignore-scripts --no-audit --no-fund', site);
       run(`npx wrangler deploy --dry-run --outdir "${join(work, 'bundle')}"`, site);
     } catch (e) {
       fail(`서버 코드를 묶지 못했습니다.\n${String(e.stderr || e.message).slice(-1500)}`);

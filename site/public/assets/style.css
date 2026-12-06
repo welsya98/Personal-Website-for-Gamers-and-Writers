@@ -144,6 +144,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .gnb a { padding: 10px 0; font-size: 16px; }
 }
 
+/* 스크립트가 꺼진 브라우저 (머리말의 스크립트가 <html> 에 js 를 붙임)
+   - 검색창: 스크립트가 있으면 돋보기로 열고 닫음. 없으면 늘 보이고 돋보기는 감춤
+   - 1200px 미만: ☰ 서랍을 열 수 없으므로 메뉴를 맨 위 줄 아래에 펼쳐 둠 */
+.js .search-bar.closed { display: none; }
+html:not(.js) #search-toggle { display: none; }
+@media (max-width: 1199px) {
+  html:not(.js) .side { flex-wrap: wrap; height: auto; min-height: 56px; padding-top: 8px; padding-bottom: 8px; }
+  html:not(.js) .side-burger { display: none; }
+  html:not(.js) .side-drawer {
+    position: static; order: 3; width: 100%; max-width: none; padding: 4px 0;
+    transform: none; visibility: visible; transition: none; border-radius: 0;
+  }
+}
+
 /* ---------- 목록 ---------- */
 .list-head { display: flex; align-items: baseline; gap: 10px; padding-bottom: 18px; border-bottom: 2px solid var(--text-strong); }
 .list-head h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.03em; color: var(--text-strong); }
@@ -515,7 +529,6 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
   .cat-row { grid-template-columns: auto 1fr auto; grid-template-areas: "move name del" "move game count"; row-gap: 6px; }
   .cat-move { grid-area: move; }
   .cat-row .cat-name { grid-area: name; }
-  .cat-row .check { grid-area: game; }
   .cat-count { grid-area: count; text-align: right; }
   .cat-row [data-act=del] { grid-area: del; }
 }
@@ -632,7 +645,6 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .cat-row .cat-opts { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 @media (max-width: 760px) {
   .cat-row .cat-opts { grid-area: game; }
-  .cat-row .cat-opts .check { grid-area: auto; }
 }
 
 /* =========================================================
@@ -641,7 +653,6 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 /* 소설: 카테고리 › 작품명 (일반 글의 카테고리 이름과 같은 포인트 색·크기) */
 .nv-crumb { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--accent); }
 .nv-crumb a { color: inherit; text-decoration: none; }
-.nv-crumb a:hover { text-decoration: none; }
 .nv-status { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; vertical-align: 2px; border: 1px solid var(--line); color: var(--sub); }
 .nv-status.s-연재중 { color: #1a8f4c; border-color: color-mix(in srgb, #1a8f4c 40%, transparent); }
 .nv-status.s-완결 { color: #3b6fd8; border-color: color-mix(in srgb, #3b6fd8 40%, transparent); }
@@ -905,5 +916,4 @@ article.post > .entry:not(.nv-entry), article.post > .game-card { max-width: 760
 
 /* 첫 페이지(관리자가 "첫 페이지 편집"에서 쓴 내용) */
 .home-tools { display: flex; justify-content: flex-end; margin: 0 0 12px; }
-.page-home .empty { text-align: center; }
 .home-edit-title { font-size: 20px; margin: 0 0 6px; }

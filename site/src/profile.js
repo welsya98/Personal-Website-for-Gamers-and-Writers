@@ -3,7 +3,7 @@ import { ASSET_VER } from './config.js';
 import {
   h, mbSubstr, getSetting, upsertStmt, normColor, colorField, DEFAULT_PF_SOFT, DEFAULT_PF_INK,
 } from './lib.js';
-import { page, notFound, redirect, requireAdmin, requireCsrf } from './http.js';
+import { page, notFound, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
 
 const LIMITS = {
   eyebrow: 40, nickname: 30, tagline: 120, title: 30, intro: 3000,
@@ -207,7 +207,7 @@ const rowBtns = `<span class="pe-btns">
 
 export async function profileSave(c) {
   requireAdmin(c);
-  const f = await c.request.formData();
+  const f = await readForm(c);
   await requireCsrf(c, f.get('csrf'));
   let raw;
   try { raw = JSON.parse(String(f.get('profile_json') || '')); } catch { raw = null; }

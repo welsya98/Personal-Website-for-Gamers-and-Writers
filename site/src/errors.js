@@ -4,7 +4,7 @@
 //   - (선택) 비밀값 ALERT_WEBHOOK 에 디스코드·슬랙 웹후크 주소를 넣으면 그쪽으로도 알림 (10분에 한 번까지)
 // 방문자 정보(IP·쿠키·검색어 등)는 남기지 않음: 주소는 경로만, 오류는 메시지 앞부분만
 import { h, getSetting, upsertStmt } from './lib.js';
-import { page, redirect, requireCsrf } from './http.js';
+import { page, redirect, requireCsrf, readForm } from './http.js';
 
 const LOG_KEY = 'error_log';
 const UNSEEN_KEY = 'error_unseen';      // 관리자가 아직 확인하지 않은 오류 수 (loadSite 가 함께 읽음)
@@ -83,7 +83,7 @@ export function errorNotice(c) {
 /** GET /settings/errors: 기록 보기 · POST: 모두 확인(팝업 끄기) 또는 기록 지우기 */
 export async function errorsPage(c) {
   if (c.request.method === 'POST') {
-    const f = await c.request.formData();
+    const f = await readForm(c);
     await requireCsrf(c, f.get('csrf'));
     const stmts = [upsertStmt(c.env, UNSEEN_KEY, '0')];
     if (f.get('clear')) stmts.push(upsertStmt(c.env, LOG_KEY, '[]'));
@@ -104,7 +104,8 @@ export async function errorsPage(c) {
     ${n ? '<button type="submit" class="btn primary">모두 확인 (알림 끄기)</button>' : ''}
     ${log.length ? '<button type="submit" class="btn danger" name="clear" value="1" data-confirm="오류 기록을 모두 지울까요?">기록 지우기</button>' : ''}
   </form>
-  <p class="hint">디스코드·슬랙으로도 알림을 받으려면, 웹후크 주소를 비밀값으로 넣으세요: <code>npx wrangler secret put ALERT_WEBHOOK</code> (10분에 한 번까지 보냄)</p>
+  <p class="hint">디스코드·슬랙으로도 알림을 받으려면: Cloudflare 대시보드 → Workers 및 Pages → 이 사이트 → 설정 → 변수 및 비밀 → <b>+ 변수 추가</b>에서
+    유형 <b>비밀</b>, 이름 <code>ALERT_WEBHOOK</code>, 값에 웹후크 주소를 넣고 배포하세요. (10분에 한 번까지 보냄)</p>
 </div>`;
   return page(c, { title: '서버 오류 기록', noIndex: true, mainClass: 'container' }, body);
 }

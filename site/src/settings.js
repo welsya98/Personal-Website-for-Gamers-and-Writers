@@ -5,7 +5,7 @@ import {
   h, findCat, mbSubstr, randomHex, normColor, colorField, DEFAULT_ACCENT, upsertStmt, countsStaleStmt, TITLE_FONTS, HAND_FONTS, titleFontOf, subTabs,
 } from './lib.js';
 import { titleFontClass } from './layout.js';
-import { page, redirect, requireAdmin, requireCsrf } from './http.js';
+import { page, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
 import { pwError } from './auth.js';
 import { countRows } from './counts.js';
 import { findUnusedImages, deleteImages, CLEAN_MIN_AGE_DAYS } from './images.js';
@@ -211,7 +211,7 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
   <section class="set-group" id="update">
     <h2 class="nojs-only">업데이트</h2>
     <p class="hint">지금 버전: <b>${h(VERSION)}</b>. 새 버전이 나왔는지 확인하고, 버튼 하나로 설치할 수 있습니다. 글·사진·설정은 그대로 남습니다.</p>
-    <p><a class="btn" href="/settings/update">업데이트 확인</a></p>
+    <p><a class="btn" href="/settings/update">업데이트 확인</a> <a class="btn" href="/settings/errors">서버 오류 기록</a></p>
   </section>
   </div>
 
@@ -262,7 +262,7 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
 
 export async function settingsSave(c) {
   requireAdmin(c);
-  const f = await c.request.formData();
+  const f = await readForm(c);
   await requireCsrf(c, f.get('csrf'));
   const str = (k, max) => mbSubstr(String(f.get(k) ?? '').trim().replace(/\s+/g, ' '), max);
 
@@ -277,6 +277,9 @@ export async function settingsSave(c) {
   const used = new Set();
   const renames = {}; // 예전 주소 → 새 코드 (글을 옮기는 데만 사용)
   const cats = [];
+  const shown = []; // 저장에 실패해 화면을 다시 그릴 때 쓸 목록: 주소를 바꾸려던 카테고리는 원래 주소 그대로
+  //  (새 주소를 화면에 넣으면, 고쳐서 다시 저장할 때 원래 주소의 글을 "삭제된 카테고리"의 글로 보고 엉뚱한 카테고리로 옮겨 버림)
+  if (input.length > MAX_CATEGORIES) errors.push(`카테고리는 ${MAX_CATEGORIES}개까지 만들 수 있습니다.`);
   for (const x of input.slice(0, MAX_CATEGORIES)) {
     const name = mbSubstr(String(x && x.name || '').trim().replace(/\s+/g, ' '), 30);
     if (!name) continue;
@@ -289,6 +292,7 @@ export async function settingsSave(c) {
     used.add(key);
     // 소설 연재와 게임 정보는 함께 쓰지 않음 (소설 연재가 우선)
     cats.push({ key, name, game: !!x.game && !x.novel, novel: !!x.novel });
+    shown.push({ ...cats[cats.length - 1], key: renames[oldKey] ? oldKey : key });
   }
   if (!cats.length) errors.push('카테고리는 하나 이상 있어야 합니다.');
 
@@ -296,7 +300,7 @@ export async function settingsSave(c) {
     title: str('site_title', 60), desc: str('site_desc', 160),
     allLabel: str('all_label', 20) || '전체', profileLabel: str('profile_label', 20) || '프로필',
     profileEnabled: !!f.get('profile_enabled'),
-    categories: cats.length ? cats : c.site.categories,
+    categories: cats.length ? shown : c.site.categories,
     favicon: /^\/uploads\/\d{4}\/\d{2}\/[\w-]+\.png$/.test(String(f.get('favicon') || '')) ? String(f.get('favicon')) : '',
     titleAlign: ['center', 'right'].includes(String(f.get('title_align'))) ? String(f.get('title_align')) : 'left',
     titleFont: titleFontOf(String(f.get('title_font'))),
@@ -359,15 +363,17 @@ export async function settingsSave(c) {
 export async function cleanImages(c) {
   requireAdmin(c);
   const fmtSize = (n) => (n >= 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB');
-  let done = '';
   if (c.request.method === 'POST') {
-    const f = await c.request.formData();
+    const f = await readForm(c);
     await requireCsrf(c, f.get('csrf'));
     // 지우기 직전에 다시 계산 (그 사이 새 글에 쓰인 사진은 지우지 않도록)
     const unusedNow = await findUnusedImages(c.env);
     await deleteImages(c.env, unusedNow.map((x) => x.key));
-    done = `사진 ${unusedNow.length}개(${fmtSize(unusedNow.reduce((a, x) => a + x.size, 0))})를 지웠습니다.`;
+    // 결과는 주소로 넘기고 화면은 다시 열어서 보여 줌 → 한 요청에서 사진 전체를 두 번 훑지 않음 (사진이 많으면 처리 시간 한도에 걸릴 수 있음)
+    return redirect(`/settings/images?deleted=${unusedNow.length}&bytes=${unusedNow.reduce((a, x) => a + x.size, 0)}`);
   }
+  const deleted = parseInt(c.url.searchParams.get('deleted'), 10);
+  const done = deleted >= 0 ? `사진 ${deleted}개(${fmtSize(parseInt(c.url.searchParams.get('bytes'), 10) || 0)})를 지웠습니다.` : '';
   const unused = await findUnusedImages(c.env);
   const total = unused.reduce((a, x) => a + x.size, 0);
   const photos = unused.filter((x) => !/_[tm]\.\w+$/.test(x.key)); // 미리보기는 원본 사진만 (목록 썸네일 _t·휴대폰용 중간 크기 _m 은 같은 사진의 사본이라 뺌)
