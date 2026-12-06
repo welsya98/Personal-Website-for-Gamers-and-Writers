@@ -50,6 +50,8 @@ test('siteConfig: 기본값, wrangler.toml [vars] 우선, 범위 제한', () => 
   assert.deepEqual(d, { canonicalHost: '', postsPerPage: POSTS_PER_PAGE, maxUploadMb: MAX_UPLOAD_MB, sessionDays: SESSION_DAYS });
   const v = siteConfig({ CANONICAL_HOST: ' myblog.com ', POSTS_PER_PAGE: '5', MAX_UPLOAD_MB: '15', SESSION_DAYS: '30' });
   assert.deepEqual(v, { canonicalHost: 'myblog.com', postsPerPage: 5, maxUploadMb: 15, sessionDays: 30 });
+  // 내 도메인: https:// · 끝의 / · 경로 · 공백은 지우고 주소만
+  for (const v of ['https://MyBlog.com/', ' http://myblog.com/path?x=1 ', 'myblog.com', 'myblog.com/']) assert.equal(siteConfig({ CANONICAL_HOST: v }).canonicalHost, 'myblog.com', v);
   const clamp = siteConfig({ POSTS_PER_PAGE: '0', MAX_UPLOAD_MB: '100', SESSION_DAYS: 'abc' });
   assert.equal(clamp.postsPerPage, 1);
   assert.equal(clamp.maxUploadMb, 20); // Workers 메모리 한도 때문에 20MB 넘게는 안 됨

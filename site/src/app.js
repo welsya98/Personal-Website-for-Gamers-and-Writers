@@ -146,7 +146,8 @@ export async function handle(request, env, ctx) {
   if (cfg.canonicalHost && url.hostname.endsWith('.workers.dev')) {
     return new Response(null, {
       status: 301,
-      headers: { Location: `https://${cfg.canonicalHost}${url.pathname}${url.search}`, 'Cache-Control': 'public, max-age=86400' },
+      // 브라우저가 이 이동을 기억하는 시간은 1시간만: 잘못 설정했다가 고쳐도 하루 동안 엉뚱한 곳으로 가지 않게
+      headers: { Location: `https://${cfg.canonicalHost}${url.pathname}${url.search}`, 'Cache-Control': 'public, max-age=3600' },
     });
   }
 

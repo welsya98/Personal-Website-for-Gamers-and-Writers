@@ -53,7 +53,8 @@ export function siteConfig(env = {}, base = { CANONICAL_HOST, POSTS_PER_PAGE, MA
   };
   const pick = (key, hardDefault, min, max) => num(env[key], num(base[key], hardDefault, min, max), min, max);
   return {
-    canonicalHost: String(env.CANONICAL_HOST ?? base.CANONICAL_HOST ?? '').trim(),
+    // 주소만 남김: "https://myblog.com/" 처럼 적어도 myblog.com (그대로 쓰면 https://https://… 같은 깨진 주소로 보냄)
+    canonicalHost: String(env.CANONICAL_HOST ?? base.CANONICAL_HOST ?? '').trim().replace(/^[a-z]+:\/\//i, '').replace(/[/?#].*$/, '').toLowerCase(),
     postsPerPage: pick('POSTS_PER_PAGE', 10, 1, 100),
     maxUploadMb: pick('MAX_UPLOAD_MB', 20, 1, 20), // 20MB 넘게는 안 됨 (Workers 메모리 한도)
     sessionDays: pick('SESSION_DAYS', 14, 1, 365),
