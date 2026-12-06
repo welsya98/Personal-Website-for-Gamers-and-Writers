@@ -16,6 +16,12 @@ on:
 permissions:
   contents: write
 
+# 릴리스를 공개하면 "공개됨"과 "수정됨"이 동시에 와서 두 번 돌 수 있음.
+# 같은 릴리스는 한 번에 하나씩 차례로 (동시에 돌면 한쪽이 바꿔 붙이는 사이에 다른 쪽이 지워 파일이 사라짐)
+concurrency:
+  group: release-notes-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
 jobs:
   notes:
     runs-on: ubuntu-latest
@@ -30,5 +36,10 @@ jobs:
           if [ "$DRAFT" = "true" ]; then echo "초안은 건너뜀 (공개할 때 붙임)"; exit 0; fi
           echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "태그는 v1.0.5 처럼 입력하세요"; exit 1; }
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
-          gh release upload "$TAG" notes.md --repo "$GITHUB_REPOSITORY" --clobber
+          # 잠깐의 오류에 대비해 몇 번 더 시도
+          for i in 1 2 3; do
+            gh release upload "$TAG" notes.md --repo "$GITHUB_REPOSITORY" --clobber && break
+            [ "$i" = 3 ] && exit 1
+            echo "다시 시도합니다 ($i)"; sleep 5
+          done
           echo "$TAG 에 notes.md 를 붙였습니다 ($(wc -c < notes.md) 바이트)"
