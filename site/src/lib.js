@@ -28,7 +28,7 @@ export const titleFontOf = (v) => (TITLE_FONTS.some(([k]) => k === v) ? v : 'pre
 export async function loadSite(env) {
   let s = {};
   try {
-    const { results } = await env.DB.prepare("SELECT k, v FROM settings WHERE k NOT IN ('home_html', 'update_job', 'update_history', 'update_manifest', 'error_log')").all(); // 업데이트 작업 기록은 매 요청마다 읽을 필요 없음
+    const { results } = await env.DB.prepare("SELECT k, v FROM settings WHERE k NOT IN ('home_html', 'update_job', 'update_history', 'update_manifest', 'update_rollback', 'error_log')").all(); // 업데이트 작업 기록은 매 요청마다 읽을 필요 없음
     s = Object.fromEntries(results.map((r) => [r.k, r.v]));
   } catch (e) {
     if (!/no such table/i.test(String(e && e.message))) throw e; // 설치 전
@@ -182,7 +182,8 @@ export function renderContent(html) {
 const YT_URL = String.raw`https?:\/\/(?:www\.|m\.)?(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:[^\s<"]*?&(?:amp;)?)?v=|shorts\/|live\/|embed\/))([\w-]{11})([^\s<"]*)`;
 const YT_MARK = String.raw`#\s*(?:<a\b[^>]*>\s*)?` + YT_URL + String.raw`\s*(?:<\/a>)?`;
 // 한 문단에 #주소만 있으면 문단째 영상으로 바꿈 (빈 문단이 남지 않게)
-const YT_PARA_RE = new RegExp(String.raw`<p\b[^>]*>\s*(?:&nbsp;|\s)*` + YT_MARK + String.raw`(?:&nbsp;|\s|<br\s*\/?>)*<\/p>`, 'gi');
+// (문단 앞 공백은 (?:&nbsp;|\s)* 하나로만 셈: \s* 를 앞에 또 두면 공백이 아주 길 때 맞춰 보는 경우의 수가 제곱으로 늘어 느려짐)
+const YT_PARA_RE = new RegExp(String.raw`<p\b[^>]*>(?:&nbsp;|\s)*` + YT_MARK + String.raw`(?:&nbsp;|\s|<br\s*\/?>)*<\/p>`, 'gi');
 const YT_INLINE_RE = new RegExp(YT_MARK, 'gi');
 
 function ytEmbed(id, rest) {

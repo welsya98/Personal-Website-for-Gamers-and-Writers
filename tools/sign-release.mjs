@@ -10,13 +10,21 @@
 //   2. 서버 코드를 이 PC 에서 다시 묶어(wrangler) 지문이 update.json 과 같은지
 //   3. 정적 파일(지문·Cloudflare 구분값)·캐시 규칙·호환 날짜가 그 커밋의 파일과 같은지
 // 인터넷 연결과 1~3분이 필요함. 확인을 건너뛰려면 --no-rebuild (권장하지 않음)
+//
+// 서명 열쇠가 있는 PC 이므로, 받은 커밋 안의 코드·도구는 실행하지 않음:
+//   - 서버 코드는 이 tools 폴더에 고정해 둔 wrangler 로 묶음 (커밋의 package-lock.json·node_modules 는 쓰지 않음).
+//     처음 실행할 때(또는 tools/package-lock.json 이 바뀌었을 때) 이 폴더에 한 번 설치함 (설치 스크립트는 돌리지 않음)
+//   - 묶기 전에 명령을 실행하게 하는 설정(build), 다른 설정 파일(wrangler.json·.jsonc), 환경 변수 파일(.env·.dev.vars)이
+//     커밋에 있으면 서명하지 않음
+//   - 비밀 열쇠는 확인이 모두 끝난 뒤, 서명하기 직전에 읽음
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline/promises';
 import { execSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 const noRebuild = args.includes('--no-rebuild');
@@ -33,13 +41,42 @@ if (!existsSync(keyPath)) {
 const data = readFileSync(mPath);
 let manifest;
 try { manifest = JSON.parse(data.toString('utf8')); } catch { fail('update.json 을 읽지 못했습니다. 릴리스에서 받은 파일이 맞는지 확인하세요.'); }
-let privateKey;
-try { privateKey = createPrivateKey(readFileSync(keyPath)); } catch { fail(`비밀 열쇠 파일을 읽지 못했습니다: ${keyPath}\n열쇠를 만들 때 생긴 site-release-key.pem 파일이 맞는지 확인하세요.`); }
 
 // 이 도구가 서명해도 되는 저장소 (site/src/version.js 의 RELEASE_REPO 와 같아야 함)
 const REPO = 'welsya98/Personal-Website-for-Gamers-and-Writers';
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const run = (cmd, cwd) => execSync(cmd, { cwd, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } });
+
+// 이 스크립트가 있는 tools 폴더 (고정해 둔 wrangler·hash-wasm 을 여기에 설치해 씀)
+const TOOLS = dirname(fileURLToPath(import.meta.url));
+
+/** tools 폴더에 고정해 둔 wrangler 의 실행 파일. 없거나 package-lock.json 과 버전이 다르면 이 폴더에 설치 (설치 스크립트는 돌리지 않음) */
+function toolsWrangler() {
+  const bin = join(TOOLS, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
+  const want = JSON.parse(readFileSync(join(TOOLS, 'package-lock.json'), 'utf8')).packages['node_modules/wrangler'].version;
+  const have = existsSync(bin) ? JSON.parse(readFileSync(join(TOOLS, 'node_modules', 'wrangler', 'package.json'), 'utf8')).version : '';
+  if (have !== want) {
+    console.log(`      (처음 한 번: 이 tools 폴더에 wrangler ${want} 설치 중…)`);
+    try { run('npm ci --ignore-scripts --no-audit --no-fund', TOOLS); } catch (e) { fail(`도구를 설치하지 못했습니다 (tools 폴더에서 npm ci).\n${String(e.stderr || e.message).slice(-1500)}`); }
+  }
+  return bin;
+}
+
+/** 묶는 도중에 커밋의 내용이 명령으로 실행될 수 있는 설정이 있으면 서명하지 않음 */
+function checkCommitConfig(top, site) {
+  const no = (why) => fail(`❌ 서명하지 않았습니다: ${why}\n(묶는 도중에 커밋 안의 명령·설정이 이 PC 에서 실행될 수 있어 거부합니다. 일부러 넣은 것이 아니라면 저장소를 확인하세요)`);
+  for (const d of [site, top]) {
+    for (const n of readdirSync(d)) {
+      if (/^wrangler\.jsonc?$/i.test(n)) no(`커밋에 ${n} 파일이 있습니다.`);
+      if (d === site && /^\.(env|dev\.vars)/i.test(n)) no(`커밋에 ${n} 파일이 있습니다.`);
+    }
+  }
+  const toml = readFileSync(join(site, 'wrangler.toml'), 'utf8').split('\n').map((l) => l.replace(/#.*$/, '')).join('\n');
+  // [build] · [env.x.build] · build.command = … · build = { … } 등 build 설정이 어떤 모양이든
+  if (/^\s*\[\[?\s*(?:[\w"-]+\s*\.\s*)*"?build"?\s*[.\]]/m.test(toml) || /^\s*(?:[\w"-]+\s*\.\s*)*"?build"?\s*[.=]/m.test(toml)) {
+    no('커밋의 wrangler.toml 에 build(묶기 전에 명령을 실행하는 설정)가 있습니다.');
+  }
+}
 
 // 0. 저장소·커밋 확인 (제작자가 직접)
 if (manifest.repo !== REPO) fail(`❌ 서명하지 않았습니다: 다른 저장소(${manifest.repo})의 릴리스입니다.`);
@@ -77,17 +114,12 @@ if (noRebuild) {
     run('tar -xzf src.tar.gz', work);
     const top = readdirSync(work).find((n) => n !== 'src.tar.gz' && statSync(join(work, n)).isDirectory());
     const site = join(work, top, 'site');
-    // 2. 서버 코드 다시 묶기 (package-lock.json 에 적힌 같은 도구 버전으로)
-    console.log('  2/3 서버 코드를 다시 묶는 중… (npm ci · wrangler)');
-    // 이 PC 에는 서명 키가 있으므로, 커밋 안의 코드가 묶는 도중에 실행되지 않게:
-    //  - 패키지 설치 스크립트를 돌리지 않음 (--ignore-scripts. 없어도 묶은 결과는 같음)
-    //  - wrangler.toml 에 [build](묶기 전에 명령을 실행하는 설정)가 있으면 서명하지 않음
-    if (/^\s*\[build\]/m.test(readFileSync(join(site, 'wrangler.toml'), 'utf8'))) {
-      fail('❌ 서명하지 않았습니다: 커밋의 wrangler.toml 에 [build] 설정이 있습니다 (묶기 전에 명령을 실행하는 설정이라 이 PC 에서 돌리지 않음).');
-    }
+    // 2. 서버 코드 다시 묶기 (이 tools 폴더에 고정해 둔 wrangler 로. 커밋의 도구는 쓰지 않음)
+    console.log('  2/3 서버 코드를 다시 묶는 중… (wrangler)');
+    checkCommitConfig(join(work, top), site);
+    const wrangler = toolsWrangler();
     try {
-      run('npm ci --ignore-scripts --no-audit --no-fund', site);
-      run(`npx wrangler deploy --dry-run --outdir "${join(work, 'bundle')}"`, site);
+      run(`node "${wrangler}" deploy --dry-run --config wrangler.toml --outdir "${join(work, 'bundle')}"`, site);
     } catch (e) {
       fail(`서버 코드를 묶지 못했습니다.\n${String(e.stderr || e.message).slice(-1500)}`);
     }
@@ -105,7 +137,7 @@ if (noRebuild) {
     // Cloudflare 구분값(cf)은 wrangler 와 같은 방식(BLAKE3(base64 내용 + 확장자) 앞 32자리)인지도 확인 — 다른 파일의 구분값을 적어 바꿔치기하지 못하게
     // (구분값이 없는 예전 update.json 이면 건너뜀)
     const withCf = manifest.assets.some((a) => a.cf !== undefined);
-    const blake3 = withCf ? createRequire(join(site, 'package.json'))('hash-wasm').blake3 : null;
+    const blake3 = withCf ? createRequire(join(TOOLS, 'package.json'))('hash-wasm').blake3 : null; // 이 tools 폴더의 것
     const files = new Map();
     for (const p of walk(pub)) {
       const b = readFileSync(p);
@@ -126,6 +158,9 @@ if (noRebuild) {
   }
 }
 
+// 비밀 열쇠는 확인이 모두 끝난 뒤에 읽음
+let privateKey;
+try { privateKey = createPrivateKey(readFileSync(keyPath)); } catch { fail(`비밀 열쇠 파일을 읽지 못했습니다: ${keyPath}\n열쇠를 만들 때 생긴 site-release-key.pem 파일이 맞는지 확인하세요.`); }
 const sig = sign(null, data, privateKey);
 if (!verify(null, data, createPublicKey(privateKey), sig)) fail('서명 확인에 실패했습니다.');
 const out = mPath + '.sig';

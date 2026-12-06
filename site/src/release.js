@@ -84,12 +84,14 @@ export function notesToHtml(md) {
       flushPara();
       const ind = item[1].length;
       const tag = /\d/.test(item[2]) ? 'ol' : 'ul';
+      let sibling = false;
       if (lists.length && ind <= top().ind) {
         while (lists.length > 1 && ind < top().ind) closeOne(); // 바깥 단계로
-        if (top().tag === tag) out += '</li>'; // 같은 목록의 다음 항목
+        if (top().tag === tag) { out += '</li>'; sibling = true; } // 같은 목록의 다음 항목
         else closeOne(); // 같은 단계에서 점 ↔ 번호가 바뀌면 목록을 새로
       }
-      if (!lists.length || ind > top().ind) { out += `<${tag}>`; lists.push({ ind, tag }); } // 새 목록 또는 한 단계 안쪽
+      // 새 목록 또는 한 단계 안쪽. (두 단계 사이 들여쓰기로 바깥으로 나온 항목은 바깥 목록의 다음 항목으로 — <ul> 안에 바로 <ul> 이 생기지 않게)
+      if (!lists.length || (ind > top().ind && !sibling)) { out += `<${tag}>`; lists.push({ ind, tag }); }
       out += `<li>${inline(item[3])}`;
       continue;
     }

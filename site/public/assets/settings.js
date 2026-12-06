@@ -96,7 +96,8 @@
   var jsonField = document.getElementById('categories-json');
   var moveSel = document.getElementById('move-to');
   var moveWrap = document.getElementById('move-wrap');
-  var removedWithPosts = 0;
+  // 저장에 실패해 다시 그린 화면이면, 그 전에 지운 "글이 있는 카테고리"의 글 수와 고른 "옮길 곳"을 서버가 적어 둠
+  var removedWithPosts = parseInt(list.dataset.removed, 10) || 0;
 
   function rows() { return Array.prototype.slice.call(list.querySelectorAll('.cat-row')); }
 
@@ -128,7 +129,7 @@
       '<span class="cat-move">' +
       '<button type="button" class="icon-btn sm" data-act="up" aria-label="위로">▲</button>' +
       '<button type="button" class="icon-btn sm" data-act="down" aria-label="아래로">▼</button></span>' +
-      '<input type="text" class="cat-name" maxlength="30" required aria-label="카테고리 이름" placeholder="새 카테고리 이름">' +
+      '<input type="text" class="cat-name" maxlength="30" required pattern=".*\\S.*" title="카테고리 이름을 입력하세요 (공백만은 안 됩니다)" aria-label="카테고리 이름" placeholder="새 카테고리 이름">' +
       '<span class="cat-opts"><label class="check"><input type="checkbox" class="cat-game"> 게임 정보</label>' +
       '<label class="check"><input type="checkbox" class="cat-novel"> 소설 연재</label></span>' +
       '<span class="cat-count">새 카테고리</span>' +
@@ -185,6 +186,10 @@
   });
 
   refreshMove();
+  if (list.dataset.move !== '' && list.dataset.move !== undefined) {
+    var mv = parseInt(list.dataset.move, 10);
+    if (mv >= 0 && mv < moveSel.options.length) moveSel.selectedIndex = mv;
+  }
 
   // ---------- 파비콘: 고르기(가운데 정사각형 → 192×192 PNG, 투명 유지) · 지우기 · 미리보기 (기본 아이콘 없음) ----------
   var favFile = form.querySelector('[data-fav-file]');

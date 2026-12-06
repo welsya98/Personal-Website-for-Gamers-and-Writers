@@ -36,7 +36,7 @@ export async function uploadImage(c) {
   // 사진 속 위치(GPS) 등 개인정보 메타데이터 제거 ("원본 그대로"로 올려도 적용)
   const buf = stripMetadata(raw, type[0]);
   // 파일 구조를 읽지 못했는데 위치 정보 같은 메타데이터가 들어 있을 수 있으면 저장하지 않음
-  if (!buf) return fail('사진 속 위치 정보 등을 지울 수 없는 파일이라 올리지 않았습니다 (위치 정보가 든 AVIF, 또는 구조가 특이한 파일). 이미지 옵션을 "WebP 변환"으로 두고 올리거나, 다른 프로그램에서 JPEG·PNG 로 다시 저장한 뒤 올려 주세요.');
+  if (!buf) return fail('사진 속 위치 정보 등을 지울 수 없는 파일이라 올리지 않았습니다 (위치 정보가 든 AVIF, 또는 구조가 특이한 파일). 이미지 옵션을 "WebP 변환"으로 두고 올리거나(GIF 는 변환하지 않음), 다른 프로그램에서 JPEG·PNG 로 다시 저장한 뒤 올려 주세요.');
 
   const now = nowKst(); // 'YYYY-MM-DD HH:MM:SS'
   const sub = now.slice(0, 4) + '/' + now.slice(5, 7);
@@ -49,9 +49,11 @@ export async function uploadImage(c) {
   let thumb = null;
   const t = form.get('thumb');
   if (t && typeof t !== 'string' && t.size > 0 && t.size < 2 * 1024 * 1024) {
-    const tb = new Uint8Array(await t.arrayBuffer());
-    const tt = sniffImage(tb);
-    if (tt && (tt[0] === 'webp' || tt[0] === 'jpg')) {
+    const tr = new Uint8Array(await t.arrayBuffer());
+    const tt = sniffImage(tr);
+    // 브라우저가 새로 그린 그림이라 보통 메타데이터가 없지만, 직접 보낸 파일일 수도 있으므로 같은 제거를 거침
+    const tb = tt && stripMetadata(tr, tt[0]);
+    if (tb && (tt[0] === 'webp' || tt[0] === 'jpg')) {
       const tkey = `${sub}/${name}_t.${tt[0]}`;
       await c.env.BUCKET.put(tkey, tb, { httpMetadata: { ...cache, contentType: tt[1] } });
       thumb = '/uploads/' + tkey;
@@ -63,9 +65,10 @@ export async function uploadImage(c) {
   const midWidth = parseInt(form.get('mid_width'), 10) || 0;
   const mf = form.get('mid');
   if (mf && typeof mf !== 'string' && mf.size > 0 && mf.size < 4 * 1024 * 1024 && midWidth > 0 && midWidth <= 4000) {
-    const mb = new Uint8Array(await mf.arrayBuffer());
-    const mt = sniffImage(mb);
-    if (mt && (mt[0] === 'webp' || mt[0] === 'jpg')) {
+    const mr = new Uint8Array(await mf.arrayBuffer());
+    const mt = sniffImage(mr);
+    const mb = mt && stripMetadata(mr, mt[0]); // 썸네일과 같은 이유로 메타데이터 제거
+    if (mb && (mt[0] === 'webp' || mt[0] === 'jpg')) {
       const mkey = `${sub}/${name}_m.${mt[0]}`;
       await c.env.BUCKET.put(mkey, mb, { httpMetadata: { ...cache, contentType: mt[1] } });
       mid = '/uploads/' + mkey;
@@ -106,15 +109,18 @@ export async function serveUpload(c, path) {
       return new Response(hit.body, { headers: hh });
     }
   }
-  // 비공개 글에만 쓰인 사진은 관리자에게만 보여줌 (방문자가 주소를 알아도 열리지 않음)
-  // vis: 'private'(비공개 글에만 쓰임) / 'public'(누구나 보는 사진) / 'unused'(아직 어디에도 안 쓰임 — 글쓰기 중 등)
+  // 비공개 글에만 쓰인 사진·어디에도 안 쓰인 사진은 관리자에게만 보여줌 (방문자가 주소를 알아도 열리지 않음)
+  // vis: 'private'(비공개 글에만 쓰임) / 'public'(누구나 보는 사진) / 'unused'(아직 어디에도 안 쓰임 — 비공개 글을 쓰는 중이거나,
+  //      비공개 글을 지웠거나 그 글에서 뺀 사진일 수 있음)
   const vis = await imageVisibility(c.env, key);
-  if (vis === 'private') {
+  if (vis !== 'public') {
     const site = await loadSite(c.env);
     const session = await readSession(c.request, sessionSecret(site));
     if (!session.admin) return new Response('Not found', { status: 404, headers: baseHeaders({ 'Cache-Control': 'no-store' }) });
   }
-  const obj = await c.env.BUCKET.get(key, { onlyIf: c.request.headers });
+  // 조건부 요청(If-None-Match 등)은 R2 가 처리. 머리글이 형식에 맞지 않으면 R2 가 오류를 내므로(→ 서버 오류 기록이 쌓임), 그때는 조건 없이 다시 읽음
+  let obj;
+  try { obj = await c.env.BUCKET.get(key, { onlyIf: c.request.headers }); } catch { obj = await c.env.BUCKET.get(key); }
   if (obj === null) return new Response('Not found', { status: 404, headers: baseHeaders() });
 
   const headers = new Headers(baseHeaders());
@@ -129,7 +135,11 @@ export async function serveUpload(c, path) {
     headers.set('Cache-Control', 'private, max-age=600');
   }
   headers.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
-  if (!('body' in obj) || !obj.body) return new Response(null, { status: 304, headers });
+  if (!('body' in obj) || !obj.body) {
+    // 조건이 맞지 않아 본문이 없음: "바뀌지 않음"(If-None-Match·If-Modified-Since) → 304, 그 밖(If-Match 등)은 412
+    const notModified = c.request.headers.has('If-None-Match') || c.request.headers.has('If-Modified-Since');
+    return new Response(null, { status: notModified ? 304 : 412, headers });
+  }
   if (c.request.method === 'HEAD') return new Response(null, { headers });
   if (vis === 'public' && useEdge) {
     // 한 번 읽은 내용을 둘로 나눠 하나는 방문자에게, 하나는 Cloudflare 서버 보관용으로 (응답을 기다리게 하지 않음)

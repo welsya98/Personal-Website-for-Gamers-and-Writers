@@ -311,12 +311,22 @@ async function doDeploy(c, s) {
   const form = new FormData();
   form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
   form.append('worker.js', new Blob([code], { type: 'application/javascript+module' }), 'worker.js');
-  // 지금 돌고 있는 버전(업데이트 전)의 번호를 적어 둠 → 되돌리기는 정확히 이 버전으로 (그사이 비밀값 변경 등으로 생긴 배포와 헷갈리지 않게)
-  const prev = await currentVersionId(s);
-  await cf(s, `/accounts/${s.accountId}/workers/scripts/${encodeURIComponent(s.script)}`, { method: 'PUT', body: form });
+  // 배포(PUT)는 됐는데 기록을 남기기 전에 이 요청이 끊긴 경우: 다시 보낸 요청은 이미 새 코드(job.version)가 받음
+  //  → 또 배포하지 않고, 배포 전에 적어 둔 정보로 기록만 남김 (그러지 않으면 "업데이트 전 버전"이 사라져 되돌리기가 엉뚱한 곳을 가리킴)
+  //  ("다시 설치"는 처음부터 같은 버전이므로 job.from 도 같은 버전 → 여기에 해당하지 않음)
+  const resumed = job.deployingAt && job.version === VERSION && job.from && job.from !== VERSION;
+  if (!resumed) {
+    // 지금 돌고 있는 버전(업데이트 전)의 번호를 적어 둠 → 되돌리기는 정확히 이 버전으로 (그사이 비밀값 변경 등으로 생긴 배포와 헷갈리지 않게).
+    // 배포하는 중이라는 표시(deployingAt)도 함께 → 배포 직후 새 코드로 먼저 들어온 요청이 "직접 배포"로 착각하지 않게 (noteVersionChange)
+    job.prev = await currentVersionId(s);
+    job.from = VERSION;
+    job.deployingAt = Date.now();
+    await saveJob(c.env, job);
+    await cf(s, `/accounts/${s.accountId}/workers/scripts/${encodeURIComponent(s.script)}`, { method: 'PUT', body: form });
+  }
   // 배포가 끝난 뒤에 기록 (이 요청은 끝까지 예전 코드로 처리됨). 실패한 업데이트는 기록에 남지 않음
   const hist = await history(c.env);
-  hist.unshift({ from: VERSION, to: job.version, at: Date.now(), prev });
+  hist.unshift({ from: job.from, to: job.version, at: Date.now(), prev: job.prev });
   await setSetting(c.env, HISTORY_KEY, JSON.stringify(hist.slice(0, 10)));
   await saveJob(c.env, null);
   await setSetting(c.env, MANIFEST_KEY, '');
@@ -337,6 +347,8 @@ async function doRollback(c, s) {
   const last = hist.find(isUpdate);
   if (!last || !last.prev) throw new UpdateError('되돌릴 업데이트 기록이 없습니다.');
   if (last.from === VERSION) throw new UpdateError(`이미 업데이트 전 버전(${last.from})입니다.`);
+  // 지금 버전이 마지막 버튼 업데이트로 설치한 버전이 아니면(그 뒤에 다른 방법으로 배포 등) 되돌리면 엉뚱한 버전으로 감
+  if (last.to !== VERSION) throw new UpdateError(`지금 버전(${VERSION})은 마지막 업데이트로 설치한 버전(${last.to})이 아니라 되돌릴 수 없습니다.`);
   // 되돌린 코드로 먼저 들어온 요청이 이것을 "직접 배포"로 기록하지 않게 표시 (noteVersionChange)
   await setSetting(c.env, ROLLBACK_KEY, JSON.stringify({ to: last.from, at: Date.now() }));
   await cf(s, `/accounts/${s.accountId}/workers/scripts/${encodeURIComponent(s.script)}/deployments`, {
@@ -356,6 +368,14 @@ async function doRollback(c, s) {
  * 새 버전 알림 기록도 지워서 다음 화면에서 다시 확인 (없는 버전을 알리지 않게)
  */
 export async function noteVersionChange(env, prevVersion) {
+  // 되돌리는 중 표시 (되돌리기 버튼이 남김. 10분 동안만 믿음)
+  let rb = null;
+  try { rb = JSON.parse((await getSetting(env, ROLLBACK_KEY)) || 'null'); } catch { rb = null; }
+  const rolling = rb && Date.now() - rb.at < 10 * 60e3;
+  // 배포가 전 세계로 퍼지는 동안에는 예전 코드와 새 코드가 번갈아 요청을 받음 → 서로 "내 버전"을 적으며 기록이 꼬이지 않게
+  //  - 되돌리는 중이 아니면: 버전이 올라갈 때만 적음 (예전 코드는 새 버전을 덮어쓰지 않음)
+  //  - 되돌리는 중이면: 되돌아갈 그 버전만 적음
+  if (rolling ? rb.to !== VERSION : (prevVersion && compareVersions(VERSION, prevVersion) <= 0)) return;
   // 먼저 지금 버전을 적으면서 "내가 처음인지" 확인: 새 버전으로 처음 들어온 요청 여러 개가 동시에 와도
   // 실제로 값을 바꾼 요청 하나만 아래 기록을 남김 (그러지 않으면 "직접 배포" 기록이 두 줄 생길 수 있음)
   const claim = await env.DB.prepare(`INSERT INTO settings (k, v) VALUES ('code_version', ?)
@@ -364,9 +384,8 @@ export async function noteVersionChange(env, prevVersion) {
   // 업데이트 버튼(또는 되돌리기)이 지금 바로 이 버전으로 바꾸는 중이면, 기록은 그쪽이 남김
   //  (배포 직후 ~ 기록을 남기기 전 사이에 새 코드로 들어온 요청이 "직접 배포" 줄을 덧붙이거나 기록을 덮어쓰지 않게)
   const job = await loadJob(env);
-  let rb = null;
-  try { rb = JSON.parse((await getSetting(env, ROLLBACK_KEY)) || 'null'); } catch { rb = null; }
-  const byButton = (job && job.version === VERSION) || (rb && rb.to === VERSION && Date.now() - rb.at < 10 * 60e3);
+  const deploying = job && job.version === VERSION && job.deployingAt && Date.now() - job.deployingAt < 10 * 60e3;
+  const byButton = deploying || rolling;
   if (byButton) { await setSetting(env, NOTICE_KEY, ''); return; }
   const hist = await history(env);
   const top = hist[0];
@@ -455,7 +474,8 @@ export async function updatePage(c) {
   const step = (ok, text) => `<li class="${ok ? 'ok' : 'ng'}">${text}</li>`;
   const ready = !s.missing.length;
   const lastUpdate = hist.find(isUpdate);
-  const canRollback = !!(lastUpdate && lastUpdate.prev && lastUpdate.from !== VERSION);
+  // 되돌리기: 마지막 버튼 업데이트로 설치한 버전이 지금 돌고 있을 때만 (그래야 "업데이트 전 버전"이 바로 앞 버전)
+  const canRollback = !!(lastUpdate && lastUpdate.prev && lastUpdate.from !== VERSION && lastUpdate.to === VERSION);
   const body = `<div class="form-page settings-page" id="update-page" data-csrf="${h(c.csrf)}">
   <h1>업데이트</h1>
   <p class="hint">지금 버전: <b>${h(VERSION)}</b></p>

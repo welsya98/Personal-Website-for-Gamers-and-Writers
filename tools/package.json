@@ -1,0 +1,9 @@
+{
+  "name": "site-release-tools",
+  "private": true,
+  "description": "서명 도구(sign-release.mjs)가 서버 코드를 다시 묶을 때 쓰는 도구. 서명하는 커밋 안의 도구 대신 이 폴더에 고정해 둔 것만 씀. 버전은 site/package-lock.json 과 같아야 함 (tests/unit.test.mjs 가 확인)",
+  "devDependencies": {
+    "hash-wasm": "4.12.0",
+    "wrangler": "4.171.0"
+  }
+}

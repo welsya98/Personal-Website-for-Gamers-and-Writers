@@ -243,9 +243,11 @@
     cache_suffix: '?v=' + tinymce.majorVersion + '.' + tinymce.minorVersion,
     branding: false,
     skin: dark ? 'oxide-dark' : 'oxide',
+    // 편집 화면 안(iframe)의 글꼴. Pretendard 는 사이트 화면(layout.js)과 같은 .css 주소 (.min.css 는 내용이 바뀔 수 있음).
+    // 편집기가 불러오는 파일에는 지문(integrity)을 붙일 수 없어, 지문이 걸린 사이트 화면과 같은 고정 주소를 씀
     content_css: [
-      '/assets/fonts/maruburi.css',
-      'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css',
+      '/assets/fonts/maruburi.css?' + ((form.dataset.contentCss || '').split('?')[1] || ''), // 사이트 파일이 바뀌면 새로 받게
+      'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css',
       'https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;700&display=swap',
       form.dataset.contentCss
     ],
@@ -314,7 +316,12 @@
     mobile: { toolbar_mode: 'sliding' },
 
     setup: function (editor) {
-      editor.on('init', function () { if (window.siteSyncCategory) window.siteSyncCategory(); });
+      editor.on('init', function () {
+        if (window.siteSyncCategory) window.siteSyncCategory();
+        // 편집기가 떴으니 내용은 저장 직전에 채우는 content-field 로 보냄 (편집기가 안 뜨면 글쓰기 칸 그대로 보냄)
+        contentField.name = 'content';
+        document.getElementById('editor-area').removeAttribute('name');
+      });
       // 메모장 등에서 복사한 긴 일반 텍스트를 붙여 넣으면 줄마다 <div>로 들어옴.
       // <div>는 문단(<p>)이 아니라 소설 들여쓰기·문단 간격이 안 먹으므로, 에디터에 들어가기 직전에 맨 바깥 <div>를 <p>로 바꿈
       editor.on('PastePostProcess', function (e) {
@@ -465,7 +472,13 @@
     // 임시 저장본은 여기서 지우지 않음: 그사이 로그인이 끊겼으면(14일 지남·다른 기기에서 모두 로그아웃 등)
     // 저장되지 않고 로그인 화면으로 가므로, 다시 로그인한 뒤 '임시 저장본 복원'으로 되살릴 수 있게 남겨 둠.
     // 지금 내용을 임시 저장본으로 한 번 더 남기고, 저장이 끝난 화면(글 보기·첫 페이지)에 도착하면 site.js 가 지움
-    if (editor.plugins.autosave && !htmlMode) editor.plugins.autosave.storeDraft();
+    // (HTML 탭에서는 편집기 내용이 아니라 HTML 칸의 내용을 편집기 임시 저장본과 같은 자리에 직접 남김)
+    if (htmlMode) {
+      try {
+        localStorage.setItem(form.dataset.draftKey + '-draft', htmlArea.value);
+        localStorage.setItem(form.dataset.draftKey + '-time', String(Date.now()));
+      } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
+    } else if (editor.plugins.autosave) editor.plugins.autosave.storeDraft();
     try {
       sessionStorage.setItem('draft-pending', JSON.stringify({
         prefix: form.dataset.draftKey + '-', done: form.dataset.draftKey === 'site-draft-home' ? '/' : '/post', at: Date.now(),

@@ -53,7 +53,7 @@ async function seriesInfoMap(env, cat) {
 export async function novelCategoryPage(c, cat) {
   const vis = c.session.admin ? '' : 'AND is_private = 0';
   const { results: works } = await c.env.DB.prepare(
-    `SELECT series, COUNT(*) AS n, MAX(created_at) AS last, MAX(episode) AS lastEp
+    `SELECT series, COUNT(*) AS n, MAX(created_at) AS last
      FROM posts WHERE category = ? AND series IS NOT NULL AND series <> '' ${vis}
      GROUP BY series ORDER BY last DESC`).bind(cat).all();
   const { results: loose } = await c.env.DB.prepare(

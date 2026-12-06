@@ -55,7 +55,7 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
           <button type="button" class="icon-btn sm" data-act="up" aria-label="위로">▲</button>
           <button type="button" class="icon-btn sm" data-act="down" aria-label="아래로">▼</button>
         </span>
-        <input type="text" class="cat-name" value="${h(x.name)}" maxlength="30" required aria-label="카테고리 이름">
+        <input type="text" class="cat-name" value="${h(x.name)}" maxlength="30" required pattern=".*\\S.*" title="카테고리 이름을 입력하세요 (공백만은 안 됩니다)" aria-label="카테고리 이름">
         <span class="cat-opts">
           <label class="check"><input type="checkbox" class="cat-game" ${x.game ? 'checked' : ''}> 게임 정보</label>
           <label class="check"><input type="checkbox" class="cat-novel" ${x.novel ? 'checked' : ''}> 소설 연재</label>
@@ -73,7 +73,8 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
   ${errors.map((e) => `<p class="error">${h(e)}</p>`).join('')}
   <form id="settings-form" method="post" action="/settings" class="stack" autocomplete="off">
     <input type="hidden" name="csrf" value="${h(c.csrf)}">
-    <input type="hidden" name="categories_json" id="categories-json">
+    <!-- 카테고리 목록: 스크립트가 저장 직전에 화면의 목록으로 채움. 스크립트가 없으면 지금 목록 그대로 보냄(카테고리는 바뀌지 않음) -->
+    <input type="hidden" name="categories_json" id="categories-json" value="${h(JSON.stringify(s.categories.map((x) => ({ key: x.key, name: x.name, game: !!x.game, novel: !!x.novel }))))}">
     <input type="hidden" name="tab" value="${tab}" data-tab-input>
 
     <div class="set-site">
@@ -179,7 +180,7 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
       <label>전체 글 메뉴 이름
         <input type="text" name="all_label" value="${h(s.allLabel)}" maxlength="20" placeholder="전체">
       </label>
-      <ul class="cat-list" id="cat-list">${rows}
+      <ul class="cat-list" id="cat-list" data-removed="${s.removed || 0}" data-move="${Number.isInteger(s.moveTo) ? s.moveTo : ''}">${rows}
       </ul>
       <button type="button" class="btn" id="cat-add">+ 카테고리 추가</button>
       <p class="hint"><b>게임 정보</b>에 체크한 카테고리는 글쓰기에서 게임명·플랫폼·플레이 시간·평점 입력란이 나옵니다.<br>
@@ -280,8 +281,10 @@ export async function settingsSave(c) {
   const shown = []; // 저장에 실패해 화면을 다시 그릴 때 쓸 목록: 주소를 바꾸려던 카테고리는 원래 주소 그대로
   //  (새 주소를 화면에 넣으면, 고쳐서 다시 저장할 때 원래 주소의 글을 "삭제된 카테고리"의 글로 보고 엉뚱한 카테고리로 옮겨 버림)
   if (input.length > MAX_CATEGORIES) errors.push(`카테고리는 ${MAX_CATEGORIES}개까지 만들 수 있습니다.`);
+  const catAt = []; // 화면의 줄 번호 → 그 줄의 카테고리 ("옮길 곳"은 줄 번호로 오므로, 이름이 빈 줄을 건너뛰어도 번호가 밀리지 않게)
   for (const x of input.slice(0, MAX_CATEGORIES)) {
     const name = mbSubstr(String(x && x.name || '').trim().replace(/\s+/g, ' '), 30);
+    catAt.push(null);
     if (!name) continue;
     const oldKey = String(x.key || '');
     let key = oldKey;
@@ -293,6 +296,7 @@ export async function settingsSave(c) {
     // 소설 연재와 게임 정보는 함께 쓰지 않음 (소설 연재가 우선)
     cats.push({ key, name, game: !!x.game && !x.novel, novel: !!x.novel });
     shown.push({ ...cats[cats.length - 1], key: renames[oldKey] ? oldKey : key });
+    catAt[catAt.length - 1] = cats[cats.length - 1];
   }
   if (!cats.length) errors.push('카테고리는 하나 이상 있어야 합니다.');
 
@@ -313,7 +317,15 @@ export async function settingsSave(c) {
   };
   if (String(f.get('accent_color') || '').trim() && !form.accentColor) errors.push('포인트 색상 코드는 #7044C4 처럼 # 뒤에 6자리(0~9, A~F)로 입력하세요.');
   if (!form.title) errors.push('사이트 제목을 입력하세요.');
-  if (errors.length) return settingsForm(c, form, errors);
+  if (errors.length) {
+    // 다시 그린 화면에서도 "글이 있는 카테고리를 지움"과 고른 "옮길 곳"이 이어지게 (그러지 않으면 선택칸이 숨고 첫 카테고리로 옮겨짐)
+    const counts = await postCounts(c.env);
+    const shownKeys = new Set(form.categories.map((x) => x.key));
+    form.removed = c.site.categories.filter((x) => !shownKeys.has(x.key)).reduce((a, x) => a + (counts[x.key] || 0), 0);
+    const mv = parseInt(f.get('move_to'), 10);
+    form.moveTo = Number.isInteger(mv) ? mv : null;
+    return settingsForm(c, form, errors);
+  }
 
   // 삭제된(또는 원래 어디에도 속하지 않은) 카테고리의 글 → 선택한 카테고리로 이동
   const counts = await postCounts(c.env);
@@ -321,7 +333,7 @@ export async function settingsSave(c) {
   // 주소만 바뀐 카테고리의 글은 "삭제된 카테고리"로 보지 않음 (아래에서 새 코드로 옮김)
   const orphanKeys = Object.keys(counts).filter((k) => !keep.has(k) && !renames[k]);
   const moveIdx = parseInt(f.get('move_to'), 10);
-  const target = (cats[moveIdx] || cats[0]).key;
+  const target = (catAt[moveIdx] || cats[0]).key;
 
   const stmts = [
     upsertStmt(c.env, 'site_title', form.title),

@@ -212,7 +212,7 @@ async function homeForm(c, draft = null, errors = []) {
   const body = `<form id="write-form" method="post" action="/home/edit" autocomplete="off"
       ${editorFormAttrs(c, 'site-draft-home')}>
   <input type="hidden" name="csrf" value="${h(c.csrf)}">
-  <input type="hidden" name="content" id="content-field" value="${h(content)}">
+  <input type="hidden" id="content-field" value="${h(content)}">
   <h1 class="home-edit-title">첫 페이지 편집</h1>
   <p class="hint">여기에 쓴 내용이 사이트 첫 페이지(헤더의 사이트 이름을 누르면 오는 곳)에 그대로 나옵니다. 글쓰기와 같은 에디터라 사진·영상·표·접기도 넣을 수 있어요. 모두 지우고 저장하면 빈 페이지가 됩니다.</p>
   ${errors.map((e) => `<p class="error">${h(e)}</p>`).join('')}
@@ -285,8 +285,26 @@ function markQuery(text, q) {
   return out + h(t.slice(i));
 }
 
+// 방문자 검색 횟수 제한: 검색은 글 전체를 훑어 D1 읽기 사용량이 많으므로, 같은 곳(IP)에서 1분에 30번까지.
+// 이 서버(Cloudflare 의 한 처리 단위)의 메모리에만 잠깐 셈 (DB 에 쓰지 않음 → 비용 없음. 서버가 여럿이면 각자 셈)
+const SEARCH_LIMIT = 30;
+const searchHits = new Map();
+function searchTooOften(request) {
+  const ip = request.headers.get('CF-Connecting-IP') || '';
+  if (!ip) return false;
+  const now = Date.now();
+  if (searchHits.size > 5000) searchHits.clear(); // 메모리가 계속 늘지 않게
+  const recent = (searchHits.get(ip) || []).filter((t) => now - t < 60e3);
+  recent.push(now);
+  searchHits.set(ip, recent);
+  return recent.length > SEARCH_LIMIT;
+}
+
 async function listPage(c) {
   const p = c.url.searchParams;
+  if (p.get('q') && !c.session.admin && searchTooOften(c.request)) {
+    throw new HttpError(429, '검색을 너무 자주 했습니다. 1분쯤 뒤에 다시 시도하세요.');
+  }
   let cat = p.get('cat') || '';
   if (!findCat(c.site, cat)) cat = '';
   const q = mbSubstr((p.get('q') || '').trim(), 100); // 검색어는 100자까지 (너무 긴 검색어로 쿼리가 무거워지지 않게)
@@ -320,19 +338,35 @@ async function listPage(c) {
   }
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
 
-  // 검색·게임별이 아니면 세어 둔 글 수로 (글 전체를 다시 훑지 않음)
-  const total = q || game ? (await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM posts ${w}`).bind(...params).first()).n : await listTotal(c, cat);
   const per = c.cfg.postsPerPage;
-  const pages = Math.max(1, Math.ceil(total / per));
-  pageNo = Math.min(pageNo, pages);
   // 글마다 조회수·댓글 수(삭제된 댓글 제외)도 함께.
   // 검색 중이면 본문에서 검색어가 처음 나온 곳부터(앞 15자 포함) 150자(snip)도 함께 → 목록 미리보기에 글 앞부분 대신 보여 줌
   const snipCols = q ? `, CASE WHEN instr(lower(body_text), lower(?)) > 0
          THEN substr(body_text, max(1, instr(lower(body_text), lower(?)) - 15), 150) END AS snip,
        max(1, instr(lower(body_text), lower(?)) - 15) AS snip_from, length(body_text) AS body_len` : '';
-  const { results: posts } = await c.env.DB.prepare(`SELECT id, category, title, excerpt, thumb, game_title, platform, is_private, created_at, views, series,
-       (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = posts.id AND cm.is_deleted = 0) AS cmt_count${snipCols}
-     FROM posts ${w} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`).bind(...(q ? [q, q, q] : []), ...params, per, (pageNo - 1) * per).all();
+  // 검색·게임별: 맞는 글 수(total_n)를 같은 쿼리에서 함께 셈 → 글 전체를 한 번만 훑음 (D1 읽기 사용량 절반)
+  const countCol = q || game ? ', COUNT(*) OVER () AS total_n' : '';
+  const pageRows = async (pg) => (await c.env.DB.prepare(`SELECT id, category, title, excerpt, thumb, game_title, platform, is_private, created_at, views, series,
+       (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = posts.id AND cm.is_deleted = 0) AS cmt_count${snipCols}${countCol}
+     FROM posts ${w} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`).bind(...(q ? [q, q, q] : []), ...params, per, (pg - 1) * per).all()).results;
+  let total;
+  let posts;
+  if (q || game) {
+    posts = await pageRows(pageNo);
+    if (posts.length) total = posts[0].total_n;
+    else {
+      // 마지막 쪽보다 뒤를 연 경우(또는 결과 없음): 그때만 따로 세어 마지막 쪽으로
+      total = pageNo > 1 ? (await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM posts ${w}`).bind(...params).first()).n : 0;
+      const last = Math.max(1, Math.ceil(total / per));
+      if (total && pageNo > last) { pageNo = last; posts = await pageRows(pageNo); }
+    }
+  } else {
+    // 검색·게임별이 아니면 세어 둔 글 수로 (글 전체를 다시 훑지 않음)
+    total = await listTotal(c, cat);
+    pageNo = Math.min(pageNo, Math.max(1, Math.ceil(total / per)));
+    posts = await pageRows(pageNo);
+  }
+  const pages = Math.max(1, Math.ceil(total / per));
   // 미리보기 HTML: 검색 중이면 검색어가 나온 문장(앞뒤가 잘렸으면 …, 검색어는 강조). 본문에 없으면(제목에서만 찾음) 원래 요약문
   const previewOf = (r) => {
     if (r.snip == null) return r.excerpt === '' ? '' : (q ? markQuery(r.excerpt, q) : h(r.excerpt));
@@ -555,7 +589,9 @@ function editorBlock(content) {
     <span class="tab-help">사진은 끌어다 놓거나 붙여넣기, 또는 <b>사진 여러 장</b> 버튼</span>
   </div>
   <div class="editor-wrap">
-    <textarea id="editor-area">${h(content)}</textarea>
+    <!-- 내용은 처음엔 이 칸(name=content)으로 보냄 → 편집기(TinyMCE)를 못 불러와도 이 칸에 쓴 HTML 이 그대로 저장됨.
+         편집기가 뜨면 editor.js 가 보내는 칸을 위의 content-field 로 바꿈 -->
+    <textarea id="editor-area" name="content">${h(content)}</textarea>
     <textarea id="html-source" class="html-source" spellcheck="false" hidden aria-label="HTML 소스"></textarea>
   </div>`;
 }
@@ -622,7 +658,7 @@ async function writeForm(c, post = null, errors = []) {
       data-game-cats="${h(JSON.stringify(gameCats))}"
       data-novel-cats="${h(JSON.stringify(novelCats))}">
   <input type="hidden" name="csrf" value="${h(c.csrf)}">
-  <input type="hidden" name="content" id="content-field" value="${h(post.content)}">
+  <input type="hidden" id="content-field" value="${h(post.content)}">
 
   ${errors.map((e) => `<p class="error">${h(e)}</p>`).join('')}
 
@@ -709,7 +745,10 @@ async function writeSave(c) {
     rating: isGame && rating >= 1 && rating <= 5 ? rating : null,
     is_private: f.get('is_private') ? 1 : 0,
     // 작성일 칸을 비웠거나 잘못 적었으면: 새 글은 지금, 고치는 글은 원래 작성일 그대로
-    created_at: validLocalDateTime(dt) ? dt.replace('T', ' ') + ':00' : (old ? old.created_at : nowKst()),
+    // 작성일 칸은 분까지만 보이므로, 고치는 글에서 분까지 같으면 원래 값(초 포함)을 그대로 → 같은 분에 쓴 글끼리 순서가 바뀌지 않게
+    created_at: !validLocalDateTime(dt) ? (old ? old.created_at : nowKst())
+      : old && String(old.created_at).slice(0, 16) === dt.replace('T', ' ') ? old.created_at
+      : dt.replace('T', ' ') + ':00',
   };
   // 소설 연재 카테고리: 작품명 + 화수(비우면 그 작품의 다음 화)
   const isNovel = isNovelCat(c.site, category);

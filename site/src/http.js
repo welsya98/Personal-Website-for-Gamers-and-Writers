@@ -45,6 +45,27 @@ export function requireAdmin(c) {
 
 /** 보낸 양식 읽기. 양식이 아닌 요청(형식이 잘못된 요청 등)은 "잘못된 요청"으로 끝냄 → 서버 오류로 기록되지 않음 */
 export async function readForm(c) {
+  // 방문자(댓글·로그인·설치)가 보내는 양식은 작음 → 64KB 까지만 읽음 (아주 큰 요청으로 메모리 한도를 넘기지 못하게).
+  // 크기 머리글(Content-Length)이 없는 요청도 있으므로, 실제로 읽으면서 셈
+  if (!c.session.admin) {
+    const LIMIT = 64 * 1024;
+    const len = c.request.headers.get('Content-Length');
+    if (len !== null && !(Number(len) <= LIMIT)) throw new HttpError(413, '보낸 내용이 너무 큽니다.');
+    const chunks = [];
+    let size = 0;
+    if (c.request.body) {
+      const reader = c.request.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > LIMIT) { reader.cancel().catch(() => {}); throw new HttpError(413, '보낸 내용이 너무 큽니다.'); }
+        chunks.push(value);
+      }
+    }
+    const ct = c.request.headers.get('Content-Type') || '';
+    try { return await new Response(new Blob(chunks), { headers: { 'Content-Type': ct } }).formData(); } catch { throw new HttpError(400, '잘못된 요청입니다.'); }
+  }
   try { return await c.request.formData(); } catch { throw new HttpError(400, '잘못된 요청입니다.'); }
 }
 

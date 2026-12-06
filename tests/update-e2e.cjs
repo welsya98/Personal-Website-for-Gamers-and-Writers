@@ -341,6 +341,10 @@ async function startSite() {
     // 되돌리기: 시험 사이트의 코드는 실제로 바뀌지 않으므로(지금도 CUR), 기록의 "업데이트 전 버전"을 다른 번호로 바꿔 진짜 업데이트 뒤처럼 만듦
     check('업데이트 전 버전이 지금 버전이면 되돌리기 버튼 없음', !(await A.locator('[data-update-rollback]').count()));
     d1(`UPDATE settings SET v = replace(v, '"from":"${CUR}"', '"from":"0.9.0"') WHERE k = 'update_history'`);
+    await A.goto(B + '/settings/update');
+    check('지금 버전이 마지막 업데이트로 설치한 버전이 아니면 되돌리기 버튼 없음 (두 버전 전으로 가지 않게)', !(await A.locator('[data-update-rollback]').count()));
+    // 시험 사이트는 실제로는 CUR 그대로이므로, 기록도 "0.9.0 → CUR" 업데이트로 맞춤
+    d1(`UPDATE settings SET v = replace(v, '"to":"${NEW}"', '"to":"${CUR}"') WHERE k = 'update_history'`);
     mock.current = 'v-secret'; // 업데이트 뒤 비밀값을 바꿔 배포가 하나 더 생긴 상황
     await A.goto(B + '/settings/update');
     check('되돌리기 버튼에 돌아갈 버전 표시', (await A.locator('[data-update-rollback]').innerText()).includes('0.9.0'));
@@ -373,7 +377,7 @@ async function startSite() {
     // 업데이트 버튼이 이 버전으로 배포하는 중(작업 기록이 이 버전)이면, 새 코드로 먼저 들어온 요청은 "직접 배포"를 덧붙이지 않음
     //  (기록은 배포를 마친 업데이트 쪽이 남김). 되돌리는 중 표시가 있을 때도 같음
     for (const [label, sql] of [
-      ['업데이트 중', `INSERT INTO settings (k, v) VALUES ('update_job', '{"version":"${CUR}","chunks":[],"next":0}') ON CONFLICT(k) DO UPDATE SET v = excluded.v`],
+      ['업데이트 중', `INSERT INTO settings (k, v) VALUES ('update_job', '{"version":"${CUR}","chunks":[],"next":0,"deployingAt":${Date.now()}}') ON CONFLICT(k) DO UPDATE SET v = excluded.v`],
       ['되돌리는 중', `INSERT INTO settings (k, v) VALUES ('update_rollback', '{"to":"${CUR}","at":${Date.now()}}') ON CONFLICT(k) DO UPDATE SET v = excluded.v`],
     ]) {
       d1(`UPDATE settings SET v = '' WHERE k IN ('update_job', 'update_rollback')`);
@@ -387,6 +391,13 @@ async function startSite() {
       check(`${label}에 새 코드로 들어온 요청은 "직접 배포" 기록을 남기지 않음`, (await A.locator('.update-history li', { hasText: '(직접 배포)' }).count()) === 1);
     }
     d1(`UPDATE settings SET v = '' WHERE k IN ('update_job', 'update_rollback')`);
+    // 배포가 퍼지는 동안 예전 코드가 요청을 받아도, 이미 적힌 더 새 버전을 덮어쓰거나 "직접 배포" 줄을 남기지 않음
+    d1(`UPDATE settings SET v = '99.0.0' WHERE k = 'code_version'`);
+    await Promise.all(Array.from({ length: 3 }, () => fetch(B + '/')));
+    const cv = JSON.parse(d1(`SELECT v FROM settings WHERE k = 'code_version'`))[0].results[0].v;
+    await A.goto(B + '/settings/update');
+    check('예전 코드는 더 새 버전 기록을 덮어쓰지 않음', cv === '99.0.0' && (await A.locator('.update-history li', { hasText: '(직접 배포)' }).count()) === 1, cv);
+    d1(`UPDATE settings SET v = '${CUR}' WHERE k = 'code_version'`);
 
     // 다른 사람이 Cloudflare 요청을 흉내 낼 수 없음: 토큰은 서버에만, 화면에는 나오지 않음
     check('화면에 API 토큰이 드러나지 않음', !(await A.content()).includes(TOKEN));

@@ -75,11 +75,60 @@ test('그림 끝 뒤에 덧붙은 내용(모션 포토·두 번째 사진 등)�
   assert.equal(sha(stripMetadata(join(png, fixture('gps.jpg')), 'png')), sha(png));
 });
 
-test('GIF: 메타데이터(XMP 등) 표시가 있으면 null, 없으면 그대로', () => {
+test('GIF: 응용 프로그램 확장(XMP 등)·주석은 지우고, 움직이는 GIF 반복 설정은 남김', () => {
   const gif = Uint8Array.from(Buffer.from('R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=', 'base64')); // 1×1 GIF
-  assert.equal(stripMetadata(gif, 'gif'), gif);
-  const xmp = Buffer.concat([Buffer.from(gif.subarray(0, gif.length - 1)), Buffer.from('!\xff\x0bXMP DataXMPhttp://ns.adobe.com/xap/1.0/', 'latin1'), Buffer.from([0x3b])]);
-  assert.equal(stripMetadata(new Uint8Array(xmp), 'gif'), null);
+  assert.equal(stripMetadata(gif, 'gif'), gif); // 지울 것이 없으면 그대로
+  const head = Buffer.from(gif.subarray(0, 13)), rest = Buffer.from(gif.subarray(13));
+  const ext = (label, data) => Buffer.concat([Buffer.from([0x21, label]), ...data.map((d) => Buffer.concat([Buffer.from([d.length]), Buffer.from(d, 'latin1')])), Buffer.from([0])]);
+  const loop = ext(0xff, ['NETSCAPE2.0', '\x01\x00\x00']);
+  const xmp = ext(0xff, ['XMP DataXMP', '<x:xmpmeta xmlns:x="adobe:ns:meta/">http://ns.adobe.com/xap/1.0/ GPS</x:xmpmeta>']);
+  const com = ext(0xfe, ['위치 메모']);
+  const out = stripMetadata(new Uint8Array(Buffer.concat([head, loop, xmp, com, rest, Buffer.from('뒤에 덧붙은 내용')])), 'gif');
+  assert.equal(sha(out), sha(Buffer.concat([head, loop, rest])));
+});
+
+test('JPEG: 점진적 JPEG 의 화상 데이터 사이에 끼워 넣은 XMP 도 지움', () => {
+  const prog = fixture('progressive.jpg');
+  let i = 2; while (prog[i + 1] !== 0xda) i += 2 + ((prog[i + 2] << 8) | prog[i + 3]);
+  let j = prog.indexOf(0xff, i + 2 + ((prog[i + 2] << 8) | prog[i + 3]));
+  while (prog[j + 1] === 0x00 || (prog[j + 1] >= 0xd0 && prog[j + 1] <= 0xd7)) j = prog.indexOf(0xff, j + 2);
+  const xmp = Buffer.from('http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>GPS</x:xmpmeta>', 'latin1');
+  const seg = Buffer.concat([Buffer.from([0xff, 0xe1, (xmp.length + 2) >> 8, (xmp.length + 2) & 255]), xmp]);
+  const crafted = Buffer.concat([Buffer.from(prog.subarray(0, j)), seg, Buffer.from(prog.subarray(j))]);
+  assert.equal(sha(stripMetadata(new Uint8Array(crafted), 'jpg')), sha(prog));
+});
+
+test('JPEG: APP11(C2PA 콘텐츠 인증 정보) 지움, 끝 표시가 없는 잘린 사진은 거절하지 않음', () => {
+  const b = fixture('clean.jpg');
+  const app11 = Buffer.concat([Buffer.from([0xff, 0xeb, 0x00, 0x08]), Buffer.from('JPc2pa', 'latin1')]);
+  const withApp11 = Buffer.concat([Buffer.from(b.subarray(0, 2)), app11, Buffer.from(b.subarray(2))]);
+  assert.equal(sha(stripMetadata(new Uint8Array(withApp11), 'jpg')), sha(b));
+  const ex = fixture('exif_nogps.jpg');
+  const cut = ex.subarray(0, ex.length - 2); // 끝 표시(EOI) 없음
+  assert.equal(stripMetadata(cut, 'jpg'), cut);
+});
+
+test('PNG: 예전 프로그램이 쓰던 exIf 청크도 지움', () => {
+  const png = fixture('clean.png');
+  const data = Buffer.from('Exif GPS', 'latin1');
+  const chunk = Buffer.concat([Buffer.from([0, 0, 0, data.length]), Buffer.from('exIf', 'latin1'), data, Buffer.alloc(4)]);
+  const withExif = Buffer.concat([Buffer.from(png.subarray(0, 33)), chunk, Buffer.from(png.subarray(33))]); // IHDR(8+25) 뒤
+  assert.equal(sha(stripMetadata(new Uint8Array(withExif), 'png')), sha(png));
+});
+
+test('AVIF: 위치 정보 표시가 파일 뒤쪽(256KB 너머)에 있어도 거절', () => {
+  const big = new Uint8Array(1024 * 1024);
+  big.set(Buffer.from('ftypavif', 'latin1'), 4);
+  big.set(Buffer.from('Exif', 'latin1'), 900 * 1024);
+  assert.equal(stripMetadata(big, 'avif'), null);
+});
+
+test('서명 도구(tools)의 wrangler·esbuild·hash-wasm 버전이 사이트(site)와 같음 — 다르면 서명할 때 서버 코드 지문이 달라짐', () => {
+  const lock = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8')).packages;
+  const site = lock('../site/package-lock.json'), tools = lock('../tools/package-lock.json');
+  for (const name of ['wrangler', 'esbuild', 'hash-wasm']) {
+    assert.equal(tools[`node_modules/${name}`]?.version, site[`node_modules/${name}`]?.version, name);
+  }
 });
 
 test('siteConfig: 기본값, wrangler.toml [vars] 우선, 범위 제한', () => {
@@ -274,6 +323,8 @@ test('릴리스 설명(마크다운) → 업데이트 화면 HTML: 정해 둔 �
     '<p><a href="https://github.com/x" target="_blank" rel="noopener">링크</a> [나쁜](javascript:alert(1)) &lt;script&gt;alert(1)&lt;/script&gt; &lt;img src=x onerror=alert(1)&gt;</p>');
   // 링크 주소에 따옴표를 넣어 속성을 깨려 해도 이스케이프됨
   assert.ok(!notesToHtml('[x](https://a.example/"onmouseover="alert(1))').includes('"onmouseover'));
+  // 두 단계 사이 들여쓰기로 바깥으로 나온 항목: <ul> 안에 바로 <ul> 이 생기지 않음
+  assert.equal(notesToHtml('- a\n    - b\n  - c\n- d'), '<ul><li>a<ul><li>b</li></ul></li><li>c</li><li>d</li></ul>');
   assert.equal(notesToHtml(''), '');
 });
 

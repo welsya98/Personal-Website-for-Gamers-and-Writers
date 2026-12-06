@@ -304,14 +304,14 @@ export async function handleComment(c) {
       ]);
       return go(back);
     }
-    const hasReplies = await db.prepare('SELECT 1 AS x FROM comments WHERE parent_id = ? AND is_deleted = 0 LIMIT 1').bind(id).first();
-    if (hasReplies) {
-      // 답글이 달린 댓글: 답글이 함께 사라지지 않도록 자리만 남기고 내용은 지움 → "삭제된 댓글입니다."
-      await db.prepare("UPDATE comments SET is_deleted = 1, content = '', pw_hash = NULL, updated_at = ? WHERE id = ?").bind(now, id).run();
-      return go(back, here);
-    }
-    await db.prepare('DELETE FROM comments WHERE id = ?').bind(id).run();
-    return go(back);
+    // 답글이 달린 댓글: 답글이 함께 사라지지 않도록 자리만 남기고 내용은 지움 → "삭제된 댓글입니다."
+    // 답글이 없으면 통째로 지움. 확인과 지우기를 한 묶음으로 → 그 사이에 관리자가 답글을 달아도 답글이 고아가 되지 않음
+    const replies = 'EXISTS (SELECT 1 FROM comments r WHERE r.parent_id = ? AND r.is_deleted = 0)';
+    const [soft] = await db.batch([
+      db.prepare(`UPDATE comments SET is_deleted = 1, content = '', pw_hash = NULL, updated_at = ? WHERE id = ? AND ${replies}`).bind(now, id, id),
+      db.prepare(`DELETE FROM comments WHERE id = ? AND NOT ${replies}`).bind(id, id),
+    ]);
+    return soft.meta.changes ? go(back, here) : go(back);
   }
 
   if (action === 'reply') {

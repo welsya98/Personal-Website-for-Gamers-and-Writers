@@ -81,6 +81,14 @@ async function startServer() {
   await A.fill('input[name=site_title]', '   ');
   await Promise.all([A.waitForNavigation(), A.click('[data-save-actions] button[type=submit]')]);
   const keysAfterFail = await A.$$eval('.cat-row', (rs) => rs.map((r) => r.dataset.key));
+  {
+    await A.click('#tab-category');
+    const nameBox = A.locator('.cat-row .cat-name').first();
+    const orig = await nameBox.inputValue();
+    await nameBox.fill('   ');
+    check('카테고리 이름을 공백만 넣으면 저장 전에 막힘', !(await A.evaluate(() => document.getElementById('settings-form').checkValidity())));
+    await nameBox.fill(orig);
+  }
   check('설정 저장 실패 → 다시 그린 화면의 카테고리 주소는 원래대로', (await A.content()).includes('사이트 제목을 입력하세요') && JSON.stringify(keysAfterFail) === '["diary","game"]', keysAfterFail.join(','));
   await A.fill('input[name=site_title]', '시험 사이트');
   await A.fill('input[name=site_desc]', '자동 시험용 사이트');
@@ -123,7 +131,9 @@ async function startServer() {
   check('사진 업로드 (GPS 사진)', up.status === 200 && /^\/uploads\//.test(up.j.location), JSON.stringify(up.j));
   const bad = await upload(path.join(__dirname, 'package.json'), 'image/jpeg');
   check('사진 아닌 파일 거부', bad.status === 400, bad.j.error);
-  const served = await V.request.get(B + up.j.location);
+  // 아직 어느 글에도 쓰이지 않은 사진은 관리자만 볼 수 있음 (비공개 글을 쓰는 중일 수 있으므로)
+  check('방문자: 아직 쓰이지 않은 사진은 404', (await V.request.get(B + up.j.location)).status() === 404);
+  const served = await A.request.get(B + up.j.location);
   const servedBody = await served.body();
   check('업로드한 GPS 사진에서 위치 정보가 지워짐', servedBody.length > 0 && !Buffer.from(servedBody).equals(fs.readFileSync(FX('gps.jpg'))));
   check('업로드 사진 응답 헤더(nosniff·CSP sandbox)', served.headers()['x-content-type-options'] === 'nosniff' && /sandbox/.test(served.headers()['content-security-policy'] || ''));
@@ -272,6 +282,43 @@ async function startServer() {
   {
     const bad = await Promise.all(['/comment', '/login'].map((u) => V.request.post(B + u, { data: 'x', headers: { 'Content-Type': 'text/plain', Origin: B }, maxRedirects: 0 })));
     check('양식이 아닌 댓글·로그인 요청 → 400 (서버 오류 아님)', bad.every((r) => r.status() === 400), bad.map((r) => r.status()).join(','));
+  }
+  // 너무 큰 방문자 요청은 읽지 않음 (413)
+  {
+    const big = await V.request.post(B + '/comment', { form: { post_id: String(gameId), name: 'x', content: 'x'.repeat(70 * 1024) }, headers: { Origin: B }, maxRedirects: 0 });
+    check('방문자의 너무 큰 요청 → 413', big.status() === 413, String(big.status()));
+  }
+  // 형식이 잘못된 조건부 머리글(If-None-Match)로 사진을 요청해도 서버 오류가 아님
+  {
+    const odd = await Promise.all(['abc', '"', '"a" "b"'].map((v) => V.request.get(B + up.j.location, { headers: { 'If-None-Match': v } })));
+    check('잘못된 If-None-Match → 사진은 그대로 (서버 오류 아님)', odd.every((r) => r.status() === 200), odd.map((r) => r.status()).join(','));
+  }
+  // 방문자 검색은 같은 곳에서 1분에 30번까지
+  {
+    let last = 0;
+    for (let k = 0; k < 31; k++) last = (await V.request.get(B + '/list?q=' + encodeURIComponent('검색' + k), { headers: { 'CF-Connecting-IP': '203.0.113.9' } })).status();
+    check('방문자 검색 31번째 → 429', last === 429, String(last));
+  }
+  // 다른 사이트에서 보낸 로그아웃 요청은 무시
+  {
+    const x = await A.request.post(B + '/logout', { form: { csrf: 'x' }, headers: { Origin: 'https://evil.example' }, maxRedirects: 0 });
+    await A.goto(B + '/list');
+    check('다른 사이트에서 보낸 로그아웃 → 무시 (로그인 유지)', x.status() === 303 && !(x.headers()['set-cookie'] || '') && await A.locator('#admin-gear').count() === 1);
+  }
+  // 편집기(TinyMCE)를 불러오지 못해도 글쓰기 칸에 쓴 내용이 그대로 저장됨
+  {
+    const fc = await b.newContext({ userAgent: UA }); const F = await fc.newPage();
+    await F.goto(B + '/login'); await F.fill('input[name=password]', PW); await Promise.all([F.waitForNavigation(), F.click('button[type=submit]')]);
+    await F.route('**/tinymce.min.js*', (route) => route.abort());
+    await F.goto(B + '/write');
+    await F.fill('input[name=title]', '편집기 없이 쓴 글');
+    await F.fill('#editor-area', '<p>편집기 없이 쓴 본문</p>');
+    await Promise.all([F.waitForNavigation(), F.click('.write-bar button[type=submit]')]);
+    const fid = Number(new URL(F.url()).searchParams.get('id'));
+    check('편집기를 못 불러와도 글쓰기 칸 내용이 저장됨', fid > 0 && (await F.content()).includes('편집기 없이 쓴 본문'));
+    await F.goto(B + '/settings'); // 보안 토큰이 있는 화면에서 지우기 요청 (다음 시험들의 글 수가 바뀌지 않게)
+    await F.evaluate(async (id) => { const fd = new FormData(); fd.append('csrf', document.querySelector('input[name=csrf]').value); fd.append('id', id); await fetch('/delete', { method: 'POST', body: fd }); }, String(fid));
+    await fc.close();
   }
 
   // ---------- 8. 프로필·첫 페이지·파비콘 ----------
@@ -486,7 +533,7 @@ async function startServer() {
     return res.json();
   }, [fs.readFileSync(FX('clean.jpg')).toString('base64'), await csrf()]);
   check('업로드: 중간 크기 사진도 저장', /_m\.jpg$/.test(midUp.mid || '') && midUp.midWidth === 1280, JSON.stringify(midUp));
-  const midGet = await V.request.get(B + midUp.mid);
+  const midGet = await A.request.get(B + midUp.mid);
   check('중간 크기 사진 열림', midGet.status() === 200);
   // 끌어다 놓기·붙여넣기처럼 편집기가 직접 올린 큰 사진에도 srcset 이 붙음
   await A.goto(B + '/write?cat=' + DIARY);

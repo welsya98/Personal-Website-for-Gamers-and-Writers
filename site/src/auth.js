@@ -18,8 +18,8 @@ export async function login(c) {
     const f = await readForm(c);
     next = safeNext(f.get('next'));
     if (!sameOrigin(c.request)) throw new HttpError(400, '잘못된 요청입니다.');
-    // 로그인 시도 제한: 같은 사람(IP)이 10분 안에 5번 틀리면 그 사람만 10분 잠금
-    // (다른 사람이 틀려도 관리자 본인은 잠기지 않음)
+    // 로그인 시도 제한: 같은 사람(IP)이 10분 안에 5번 틀리면 그 사람만 10분 잠금 (다른 사람이 몇 번 틀려도 관리자 본인은 잠기지 않음)
+    // 다만 사이트 전체에서 10분에 100번 넘게 틀리면(여러 IP로 나눠 맞혀 보는 공격) 잠시 모두 잠금 → 이때는 관리자도 10분 기다려야 함 (LOGIN_GLOBAL_MAX)
     const r = await checkAdminPassword(c, f.get('password'), await ipHash(c.request, c.site.secret, 'login'));
     if (r.ok) return redirect(next, { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) });
     err = r.wasLocked ? '로그인 시도가 너무 많습니다. 10분 후 다시 시도하세요.'
@@ -142,9 +142,11 @@ export async function logoutAllDevices(c) {
  */
 export async function logout(c) {
   if (c.request.method !== 'POST') return redirect('/');
-  if (c.session.admin) {
-    const f = await c.request.formData().catch(() => null);
-    if (!f || !(await csrfOk(c.session, f.get('csrf')))) return redirect('/');
-  }
+  // 다른 사이트가 보낸 요청은 무시 (그런 요청에는 로그인 쿠키가 실려 오지 않아 아래 검사를 건너뛰고 쿠키만 지워질 수 있으므로)
+  if (!sameOrigin(c.request)) return redirect('/');
+  if (!c.session.admin) return redirect('/'); // 이미 로그아웃된 상태
+  const f = await c.request.formData().catch(() => null);
+  // 보안 토큰이 맞지 않음 = 다른 탭에서 비밀번호를 바꾸는 등으로 이 화면이 오래된 것 → 조용히 넘기지 않고 알려 줌
+  if (!f || !(await csrfOk(c.session, f.get('csrf')))) throw new HttpError(400, '화면이 오래되어 로그아웃하지 못했습니다. 새로고침한 뒤 다시 눌러 주세요.');
   return redirect('/', { 'Set-Cookie': clearSessionCookie(isSecure(c.request)) });
 }

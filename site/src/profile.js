@@ -99,11 +99,11 @@ export async function profilePage(c) {
 }
 
 // ---------- 편집 ----------
-export async function profileForm(c, draft = null, errors = []) {
+export async function profileForm(c, errors = []) {
   requireAdmin(c);
   const saved = await loadProfile(c.env);
   // 처음 편집할 때 닉네임 칸은 비워 둠 (예시 문구 '무명'이 보이고, 비운 채 저장하면 '무명'으로 표시)
-  const p = draft || saved || normalize({ eyebrow: "HELLO, I'M" });
+  const p = saved || normalize({ eyebrow: "HELLO, I'M" });
   const likeRow = (x = { label: '', text: '' }) => `<li class="pe-row pe-like">
       <input type="text" data-f="label" value="${h(x.label)}" maxlength="${LIMITS.likeLabel}">
       <input type="text" data-f="text" value="${h(x.text)}" maxlength="${LIMITS.likeText}">
@@ -209,10 +209,13 @@ export async function profileSave(c) {
   requireAdmin(c);
   const f = await readForm(c);
   await requireCsrf(c, f.get('csrf'));
+  const sent = String(f.get('profile_json') || '');
+  // 편집 화면은 스크립트가 입력 칸들을 모아 profile_json 으로 보냄 → 비어 있으면 스크립트가 꺼진(또는 못 불러온) 것
+  if (!sent) return profileForm(c, ['프로필 편집은 자바스크립트가 켜져 있어야 저장됩니다. 브라우저 설정을 확인하고 새로고침한 뒤 다시 시도하세요.']);
   let raw;
-  try { raw = JSON.parse(String(f.get('profile_json') || '')); } catch { raw = null; }
+  try { raw = JSON.parse(sent); } catch { raw = null; }
   const p = normalize(raw);
-  if (!p) return profileForm(c, null, ['내용을 읽지 못했습니다. 페이지를 새로고침한 뒤 다시 시도하세요.']);
+  if (!p) return profileForm(c, ['내용을 읽지 못했습니다. 페이지를 새로고침한 뒤 다시 시도하세요.']);
   await c.env.DB.batch([
     upsertStmt(c.env, 'profile_data', JSON.stringify(p)),
     upsertStmt(c.env, 'profile_has_content', hasContent(p) ? '1' : '0'),
