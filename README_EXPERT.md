@@ -504,7 +504,7 @@ npx wrangler d1 execute site --remote --command "DELETE FROM settings WHERE k='a
 ### 내 도메인으로 들어가면 `ERR_SSL_VERSION_OR_CIPHER_MISMATCH`가 나와요
 Cloudflare가 아직 도메인의 보안 인증서(HTTPS)를 만들지 않았습니다. 도메인을 연결하고 보통 15분~몇 시간(길면 24시간) 안에 저절로 만들어집니다.
 1. 그동안 workers.dev 주소로도 들어갈 수 없다면, `wrangler.toml` 파일의 `CANONICAL_HOST` 줄 맨 앞에 다시 `#`을 붙이고 터미널에서 `npx wrangler deploy`를 실행하세요.
-2. [Cloudflare 대시보드](https://dash.cloudflare.com/) → 내 도메인 → **SSL/TLS**에서 암호화 모드가 **꺼짐(Off)** 이 아닌지, **에지 인증서**의 Universal SSL이 켜져 있고 상태가 **활성**인지 확인해 보세요.
+2. [Cloudflare 대시보드](https://dash.cloudflare.com/) → 도메인 → 개요 → 해당 도메인 오른쪽의 … 버튼 클릭 → SSL/TLS 구성에서 암호화 모드가 **꺼짐(Off)** 이 아닌지, **에지 인증서**의 Universal SSL이 켜져 있고 상태가 **활성**인지 확인해 보세요.
 3. 도메인이 열리면 `CANONICAL_HOST`의 `#`을 다시 지우고 터미널에서 `npx wrangler deploy`를 실행하세요.
 <br>
 
@@ -543,7 +543,7 @@ Cloudflare 대시보드에서 **Workers 및 Pages**의 `site`, **스토리지 �
 - 로그인은 14일간 유지됩니다 (`wrangler.toml`의 `SESSION_DAYS`로 변경). 로그인 쿠키는 서명된 HttpOnly·Secure 쿠키이고, "모든 기기에서 로그아웃"을 누르면 서명 비밀값을 바꿔 기존 로그인을 전부 끊습니다.
 - 로그인 잠금은 IP 기준이며, IPv6는 주소를 바꿔 가며 피하지 못하도록 같은 회선 묶음(/64) 단위로 셉니다. 댓글 도배 방지도 같은 방식입니다.
 - 로그인 후 돌아갈 주소는 이 사이트 안의 주소만 허용합니다 (다른 사이트로 넘기는 피싱 수법 차단).
-- 관리자 동작에는 CSRF 토큰이 걸려 있고, 모든 페이지 응답에 보안 헤더(HSTS, 클릭재킹 방지, 기기 기능 차단, 사이트가 직접 넣은 스크립트만 실행되는 콘텐츠 보안 정책(nonce) 등)가 붙습니다. **본문에 직접 넣은 `<script>`나 `onclick` 같은 코드는 실행되지 않습니다.**
+- 관리자 동작에는 CSRF 토큰이 걸려 있고, 모든 페이지 응답에 보안 헤더(HSTS, 클릭재킹 방지, 기기 기능 차단, 사이트가 직접 넣은 스크립트만 실행되는 콘텐츠 보안 정책(nonce) 등)가 붙습니다. 본문에 직접 넣은 `<script>`나 `onclick` 같은 코드는 실행되지 않습니다.
 - 사진의 위치 정보(GPS)는 업로드할 때 서버에서 지웁니다. JPEG는 GPS만 지우고 회전 정보는 남기며, XMP·IPTC 블록과 PNG·WebP의 EXIF/XMP는 통째로 지웁니다. **AVIF는 위치 정보 제거를 지원하지 않으니** 올리기 전에 주의하세요.
 - 비공개 글에 쓰인 사진은 관리자에게만 보입니다. 같은 사진을 공개 글이나 첫 페이지·프로필 페이지·작품 표지에도 쓰면 타인에게 공개될 수 있습니다.
 - 공개된 사진은 방문자 브라우저에 1년, Cloudflare 서버에는 1시간 동안 저장됩니다. 그렇기에 공개 글을 비공개로 수정하면 늦어도 1시간 뒤부터 해당 사진이 보호됩니다. 비공개 글 사진과 글을 쓰는 중(저장 전)에 올린 사진은 Cloudflare 서버에 저장되지 않습니다.
