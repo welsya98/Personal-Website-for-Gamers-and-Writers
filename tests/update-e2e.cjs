@@ -42,7 +42,7 @@ const workerCode = fs.readFileSync(path.join(OUT, 'worker.js'));
 // Cloudflare 가 "새로 올려야 한다"고 답할 파일: 앞쪽 40개 + 가장 큰 파일 (실제로는 이미 있는 파일은 빼고 알려 줌)
 const bySize = [...manifest.assets].sort((a, b) => b.size - a.size);
 const needAssets = [...new Set([...manifest.assets.slice(0, 40), bySize[0]])];
-const needHashes = needAssets.map((a) => a.sha256.slice(0, 32));
+const needHashes = needAssets.map((a) => a.sha256.slice(32, 64));
 
 // ---------- 가짜 GitHub·Cloudflare ----------
 const mock = {
@@ -51,6 +51,7 @@ const mock = {
   tamper: '',                // 이 경로의 파일 내용을 바꿔서 보냄
   uploaded: new Map(),       // Cloudflare 가 받은 파일 (구분값 → 내용)
   uploadErrors: [],
+  types: {},                 // 확장자 → Cloudflare 에 올라간 파일 종류
   deploy: null,              // 배포 요청 내용
   rollback: null,            // 되돌리기 요청 내용
   rollbacks: [],
@@ -72,6 +73,8 @@ const server = http.createServer(async (req, res) => {
   const buf = await readBody(req);
   mock.calls.push(`${req.method} ${p}`);
   try {
+    // GitHub "최신 릴리스" 주소 → 최신 버전의 태그 주소로 넘김 (새 버전 알림이 씀)
+    if (p === `/gh/${REPO}/releases/latest`) { res.writeHead(302, { Location: `${M}/gh/${REPO}/releases/tag/v${NEW}` }); return res.end(); }
     // GitHub 릴리스 파일
     if (p === `/gh/${REPO}/releases/latest/download/update.json`) return mock.release ? send(res, 200, mock.release.body, 'application/octet-stream') : send(res, 404, 'Not Found', 'text/plain');
     if (p === `/gh/${REPO}/releases/latest/download/update.json.sig`) {
@@ -99,7 +102,7 @@ const server = http.createServer(async (req, res) => {
       if (auth !== `Bearer ${TOKEN}`) return send(res, 403, { success: false, errors: [{ code: 10000, message: 'Authentication error' }] });
       const body = JSON.parse(buf.toString());
       const same = Object.keys(body.manifest).length === manifest.assets.length &&
-        manifest.assets.every((a) => body.manifest[a.path] && body.manifest[a.path].hash === a.sha256.slice(0, 32) && body.manifest[a.path].size === a.size);
+        manifest.assets.every((a) => body.manifest[a.path] && body.manifest[a.path].hash === a.sha256.slice(32, 64) && body.manifest[a.path].size === a.size);
       if (!same) mock.uploadErrors.push('upload-session manifest mismatch');
       mock.uploaded.clear();
       const buckets = [];
@@ -111,9 +114,10 @@ const server = http.createServer(async (req, res) => {
       const form = await formOf(req, buf);
       for (const [k, v] of form.entries()) {
         const bytes = Buffer.from(await v.text(), 'base64');
-        const asset = needAssets.find((a) => a.sha256.slice(0, 32) === k);
+        const asset = needAssets.find((a) => a.sha256.slice(32, 64) === k);
         if (!asset || sha(bytes) !== asset.sha256) mock.uploadErrors.push('wrong content for ' + k);
         mock.uploaded.set(k, bytes);
+        if (asset) mock.types[asset.path.split('.').pop()] = v.type;
       }
       const done = needHashes.every((hh) => mock.uploaded.has(hh));
       return send(res, done ? 201 : 202, { success: true, errors: [], result: done ? { jwt: 'completion-jwt' } : {} });
@@ -183,6 +187,22 @@ async function startSite() {
     await A.goto(B + '/login');
     await A.fill('input[name=password]', PW); await Promise.all([A.waitForNavigation(), A.click('button[type=submit]')]);
 
+    // 새 버전 알림 팝업: 처음 연 화면은 그대로 보내고 그 뒤에 GitHub 에 물어봄 → 다음 화면부터 팝업
+    await A.goto(B + '/');
+    await A.waitForTimeout(1500);
+    await A.goto(B + '/');
+    check('새 버전 알림 팝업', (await A.locator('#notify-update').count()) === 1 && (await A.locator('#notify-update').innerText()).includes(NEW));
+    await A.goto(B + '/list');
+    check('GitHub 에는 12시간에 한 번만 물어봄', mock.calls.filter((x) => x.endsWith('/releases/latest')).length === 1, String(mock.calls.filter((x) => x.endsWith('/releases/latest')).length));
+    check('방문자에게는 알림 없음', !(await (await fetch(B + '/')).text()).includes('notify-update'));
+    await A.goto(B + '/settings/update');
+    check('업데이트 화면에서는 알림 없음', (await A.locator('#notify-update').count()) === 0);
+    await A.goto(B + '/');
+    await A.click('[data-update-dismiss]');
+    await A.waitForTimeout(800);
+    await A.goto(B + '/');
+    check('닫은 버전은 다시 알리지 않음', (await A.locator('#notify-update').count()) === 0);
+
     // 권한·보안 토큰
     let r = await fetch(B + '/settings/update/check', { method: 'POST' });
     check('로그인하지 않으면 업데이트 요청 거부', r.status === 403);
@@ -227,6 +247,14 @@ async function startSite() {
     x = await api('check');
     check('같은 버전이면 새 버전 없음', x.status === 200 && x.j.newer === false);
     check('같은 버전은 설치 시작 거부', (await api('start')).status === 400);
+    // 정적 파일(CSS·JS)이 모두 깨진 사이트에서도 업데이트 화면은 동작하고, 같은 버전을 "다시 설치"로 복구할 수 있음
+    await A.route('**/assets/**', (route) => route.abort());
+    await A.goto(B + '/settings/update');
+    await A.waitForSelector('[data-update-run]:not([hidden])');
+    check('정적 파일이 깨져도 업데이트 화면 동작 + 다시 설치 버튼', (await A.locator('[data-update-run]').innerText()).includes('다시 설치'));
+    await A.unroute('**/assets/**');
+    x = await api('start', { reinstall: true });
+    check('다시 설치: 같은 버전도 설치 시작', x.status === 200 && x.j.version === CUR, JSON.stringify(x.j));
     mock.release = null;
     x = await api('check');
     check('릴리스가 없으면 "없음"', x.status === 200 && x.j.latest === null);
@@ -267,6 +295,7 @@ async function startSite() {
     check('GitHub 429·Cloudflare 503 은 다시 시도해서 넘어감', mock.rateLimited === 1 && mock.put5xx === 0);
     check('필요한 파일만 모두 올림', mock.uploaded.size === needHashes.length && needHashes.every((hh) => mock.uploaded.has(hh)), `${mock.uploaded.size}/${needHashes.length}`);
     check('올린 파일 내용이 모두 지문과 같음', mock.uploadErrors.length === 0, mock.uploadErrors.join(', '));
+    check('올린 파일 종류가 맞음 (CSS·JS·글꼴)', mock.types.css === 'text/css; charset=utf-8' && mock.types.js === 'text/javascript; charset=utf-8' && (!mock.types.woff2 || mock.types.woff2 === 'font/woff2'), JSON.stringify(mock.types));
     const d = mock.deploy || { metadata: {} };
     check('배포: 서버 코드 그대로', d.code && sha(d.code) === manifest.worker.sha256);
     check('배포: 정적 파일 완료 표시 사용', d.metadata.assets && d.metadata.assets.jwt === 'completion-jwt');

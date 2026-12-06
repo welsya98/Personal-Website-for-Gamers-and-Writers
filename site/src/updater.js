@@ -15,9 +15,13 @@
 import { h, getSetting, setSetting, csrfOk, json } from './lib.js';
 import { VERSION, RELEASE_REPO, RELEASE_PUBLIC_KEY } from './version.js';
 import { verifySignature, sha256Hex, compareVersions, checkManifest } from './release.js';
+import { updateClient } from './update-client.js';
 
 const JOB_KEY = 'update_job';
 const HISTORY_KEY = 'update_history';
+const NOTICE_KEY = 'update_notice';               // 새 버전 알림: 마지막으로 물어본 때와 그때의 최신 버전
+const DISMISS_KEY = 'update_notice_dismissed';    // 새 버전 알림: 관리자가 닫은 버전 (그 버전은 다시 띄우지 않음)
+const NOTICE_EVERY = 12 * 3600e3;                 // GitHub 에 물어보는 간격 (12시간)
 const MANIFEST_KEY = 'update_manifest'; // "확인" 단계에서 서명까지 확인한 새 버전 정보 (설치 시작 때 다시 받지 않으려고)
 // 묶음 하나의 최대 크기 (이보다 큰 파일은 혼자 한 묶음)와 파일 수.
 // 실제 Cloudflare 에서 재 보니 요청 하나의 CPU 시간은 올리는 바이트 수와 파일 수(받기 요청 수)에 비례 → 무료 요금제 10ms 안팎이 되게 작게
@@ -149,7 +153,19 @@ const toBase64 = (bytes) => {
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(s);
 };
-const cfHash = (sha) => sha.slice(0, 32); // Cloudflare 가 쓰는 파일 구분값 (32자리 16진수)
+// Cloudflare 가 쓰는 파일 구분값 (32자리 16진수). Cloudflare 는 같은 구분값의 파일을 다시 받지 않고, 처음 올릴 때 붙은 파일 종류를 계속 씀.
+// 1.0.1 까지는 파일 종류를 빠뜨린 채(앞 32자리 구분값으로) 올렸으므로, 그 파일을 다시 쓰지 않게 뒤 32자리를 씀
+const cfHash = (sha) => sha.slice(32, 64);
+
+// 파일 종류 (wrangler 와 같은 값). 이게 틀리면 브라우저가 CSS·JS 를 쓰지 않음 (보안 헤더 nosniff 때문)
+const TYPES = {
+  css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
+  json: 'application/json', map: 'application/json', txt: 'text/plain; charset=utf-8', html: 'text/html; charset=utf-8',
+  xml: 'text/xml; charset=utf-8', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+  gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/vnd.microsoft.icon',
+  woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf',
+};
+export const contentType = (path) => TYPES[(/\.([a-z0-9]+)$/i.exec(path) || [])[1]?.toLowerCase()] || 'application/octet-stream';
 
 async function loadJob(env) {
   try { return JSON.parse((await getSetting(env, JOB_KEY)) || 'null'); } catch { return null; }
@@ -173,8 +189,9 @@ export async function updateApi(c, action) {
   const s = updateSetup(c.env, c.url);
   try {
     if (action === 'check') return json(await doCheck(c, s));
+    if (action === 'dismiss') return json(await doDismiss(c, body));
     if (s.missing.length) return json({ error: '업데이트 설정이 끝나지 않았습니다. 이 화면의 안내를 먼저 따라 주세요.' }, 400);
-    if (action === 'start') return json(await doStart(c, s));
+    if (action === 'start') return json(await doStart(c, s, body));
     if (action === 'upload') return json(await doUpload(c, s, body));
     if (action === 'deploy') return json(await doDeploy(c, s));
     if (action === 'rollback') return json(await doRollback(c, s));
@@ -200,11 +217,14 @@ async function doCheck(c, s) {
   return { ...out, latest: m.version, newer, notes };
 }
 
-async function doStart(c, s) {
+async function doStart(c, s, body = {}) {
   let m = null;
   try { m = JSON.parse((await getSetting(c.env, MANIFEST_KEY)) || 'null'); } catch { /* 없음 */ }
-  if (!m || checkManifest(m)) m = await latestManifest(s); // 확인 단계를 거치지 않았으면 지금 받아 확인
-  if (!m || compareVersions(m.version, VERSION) <= 0) throw new UpdateError('설치할 새 버전이 없습니다.');
+  const reinstall = body.reinstall === true;
+  if (!m || checkManifest(m) || reinstall) m = await latestManifest(s); // 확인 단계를 거치지 않았거나 다시 설치면 지금 받아 확인
+  const cmp = m ? compareVersions(m.version, VERSION) : -1;
+  // 새 버전이거나, "다시 설치"이고 최신 릴리스가 지금 버전과 같을 때만
+  if (!(cmp > 0 || (reinstall && cmp === 0))) throw new UpdateError('설치할 새 버전이 없습니다.');
   // Cloudflare 에 올릴 파일 목록: 경로 → { 구분값, 크기 }
   const manifest = {};
   for (const a of m.assets) manifest[a.path] = { hash: cfHash(a.sha256), size: a.size };
@@ -241,7 +261,7 @@ async function doUpload(c, s, body) {
     const bytes = await ghGet(url, path);
     if (!bytes) throw new UpdateError(`GitHub 에 파일이 없습니다 (${path}).`);
     if ((await sha256Hex(bytes)) !== sha) throw new UpdateError(`받은 파일의 지문이 맞지 않아 중단했습니다 (${path}).`);
-    form.append(cfHash(sha), new Blob([toBase64(bytes)], { type: 'application/octet-stream' }), cfHash(sha));
+    form.append(cfHash(sha), new Blob([toBase64(bytes)], { type: contentType(path) }), cfHash(sha));
   }
   const r = await cf(s, `/accounts/${s.accountId}/workers/assets/upload?base64=true`, { method: 'POST', body: form }, job.jwt);
   job.next = Math.max(job.next, i + 1);
@@ -302,7 +322,65 @@ async function doRollback(c, s) {
   return { rolledBack: last.from };
 }
 
+// ---------- 새 버전 알림 팝업 (관리자가 아무 화면이나 열 때) ----------
+
+/**
+ * GitHub 의 "최신 릴리스" 주소가 어느 버전으로 넘어가는지만 봄 (응답이 아주 작고, API 요청 한도와 무관).
+ * 서명 확인은 하지 않음 — 알림은 안내일 뿐이고, 설치는 업데이트 화면에서 서명이 맞아야만 됨
+ */
+async function refreshNotice(env, url, prev) {
+  const s = updateSetup(env, url);
+  let latest = prev.latest || '';
+  let at = Date.now();
+  try {
+    const res = await fetch(`${s.github}/${RELEASE_REPO}/releases/latest`, { method: 'HEAD', redirect: 'manual', headers: { 'User-Agent': 'site-updater' } });
+    const m = /\/releases\/tag\/v(\d+\.\d+\.\d+)$/.exec(res.headers.get('location') || '');
+    if (m) latest = m[1];
+    else if (res.status !== 404) at -= NOTICE_EVERY - 3600e3; // 알 수 없는 응답(잠깐의 오류 등)이면 1시간 뒤에 다시
+  } catch {
+    at -= NOTICE_EVERY - 3600e3;
+  }
+  await setSetting(env, NOTICE_KEY, JSON.stringify({ at, latest }));
+}
+
+/** 알림 팝업 HTML (없으면 ''). 12시간이 지났으면 화면을 보낸 뒤에 GitHub 에 다시 물어봄 */
+export function updateNotice(c) {
+  let n = {};
+  try { n = JSON.parse(c.site.updateNotice || '{}') || {}; } catch { /* 처음 */ }
+  if (!(Date.now() - (n.at || 0) < NOTICE_EVERY)) {
+    const job = refreshNotice(c.env, c.url, n).catch((e) => console.error(e && e.stack || e));
+    if (c.ctx && c.ctx.waitUntil) c.ctx.waitUntil(job); // 관리자는 기다리지 않음
+  }
+  const v = n.latest;
+  if (!v || compareVersions(v, VERSION) <= 0 || v === c.site.updateDismissed) return '';
+  const ready = !updateSetup(c.env, c.url).missing.length;
+  return `<aside class="notify" id="notify-update" role="status" data-version="${h(v)}" data-csrf="${h(c.csrf)}">
+  <div class="nt-head">
+    <strong>새 버전이 나왔습니다</strong>
+    <button type="button" class="nt-close" data-update-dismiss aria-label="닫기 (이 버전은 다시 알리지 않음)">×</button>
+  </div>
+  <p class="nt-text">지금 ${h(VERSION)} → 새 버전 <b>${h(v)}</b>${ready ? '' : '<br><small>설치하려면 업데이트 설정이 필요합니다.</small>'}</p>
+  <a class="btn sm nt-go" href="/settings/update">업데이트 화면으로</a>
+</aside>`;
+}
+
+/** 알림 닫기: 이 버전은 다시 띄우지 않음 */
+async function doDismiss(c, body) {
+  const v = String(body.version || '');
+  if (!/^\d+\.\d+\.\d+$/.test(v)) throw new UpdateError('버전이 올바르지 않습니다.');
+  await setSetting(c.env, DISMISS_KEY, v);
+  return { dismissed: v };
+}
+
 // ---------- 화면 ----------
+
+const UPDATE_CSS = `
+.update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.update-progress { height: 8px; background: var(--line, #ddd); border-radius: 4px; overflow: hidden; }
+.update-progress > span { display: block; height: 100%; width: 0; background: var(--accent, #7044c4); transition: width .3s; }
+.update-notes pre { white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 14px; background: var(--soft, #f4f4f4); padding: 12px 14px; border-radius: 6px; margin: 8px 0; }
+.update-history { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.8; }
+.checklist .why { color: #b3261e; font-size: 13px; }`;
 
 /** GET /settings/update */
 export async function updatePage(c, page) {
@@ -357,6 +435,8 @@ export async function updatePage(c, page) {
 </div>`;
   return page(c, {
     title: '업데이트', noIndex: true, mainClass: 'container',
-    extraScripts: `<script src="/assets/update.js?v=${c.assetVer}"></script>`,
+    // 정적 파일(CSS·JS)이 깨져도 이 화면은 동작하게: 스크립트와 꼭 필요한 모양은 여기서 직접 넣음
+    // (__name: 서버 코드를 묶는 도구(esbuild)가 함수 이름을 남기려고 끼워 넣는 도우미 — 브라우저에는 없으므로 같은 이름으로 넣어 줌)
+    extraScripts: `<style>${UPDATE_CSS}</style>\n<script>var __name = function (f) { return f; };\n(${updateClient})();</script>`,
   }, body);
 }

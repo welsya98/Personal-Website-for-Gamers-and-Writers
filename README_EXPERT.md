@@ -576,11 +576,12 @@ src/images.js          글별 사진 기록 (비공개 사진 보호·안 쓰는
 src/strip.js           업로드 사진의 위치 정보(GPS) 지우기
 src/config.js          기본 설정 (wrangler.toml 의 [vars] 가 있으면 그 값이 우선)
 src/migrate.js         새 버전에서 바뀐 데이터베이스 구조를 기존 DB 에 적용
-src/updater.js         원버튼 업데이트 (새 버전 확인·파일 올리기·배포·되돌리기)
+src/updater.js         원버튼 업데이트 (새 버전 확인·파일 올리기·배포·되돌리기) · 새 버전 알림
+src/update-client.js   업데이트 화면의 브라우저 쪽 스크립트 (정적 파일이 깨져도 업데이트 화면은 동작하게 서버 코드 안에 둠)
 src/release.js         업데이트 서명·지문 확인
 src/version.js         지금 버전, 릴리스 저장소, 서명 확인용 공개 열쇠
 public/assets/         style.css, entry.css, site.js(공통·메뉴 서랍), editor.js(글쓰기), settings.js(설정),
-                       profile-edit.js(프로필 편집), novel.js, comments.js, notify.js, update.js(업데이트 화면)
+                       profile-edit.js(프로필 편집), novel.js, comments.js, notify.js
 public/assets/header/  헤더 왼쪽 위 모서리 그림 (transparent.png 라이트 / dark.png 다크)
 public/assets/fonts/   마루부리 글꼴, nanum/(사이트 이름용 나눔손글씨 5종)
 public/_headers        정적 파일 캐시 설정

@@ -150,7 +150,7 @@ ${body}
   </div>
 </footer>
 </div>
-${c.notify ? `${c.notify}\n<script src="/assets/notify.js?v=${ASSET_VER}"></script>` : ''}
+${c.notify || c.updateNotify ? `<div class="notify-stack">${c.updateNotify || ''}${c.notify || ''}</div>\n<script src="/assets/notify.js?v=${ASSET_VER}"></script>` : ''}
 <script src="/assets/site.js?v=${ASSET_VER}"></script>
 ${o.extraScripts || ''}
 </body>

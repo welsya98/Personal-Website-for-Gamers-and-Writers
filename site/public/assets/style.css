@@ -321,7 +321,6 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .checklist li::before { content: "• "; color: var(--sub); }
 .checklist li.ok::before { content: "✓ "; color: #1a8f4c; }
 .checklist li.ng::before { content: "✕ "; color: #b3261e; }
-.checklist .why { color: #b3261e; font-size: 13px; }
 
 /* ---------- 글쓰기 ---------- */
 .write-top { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; }
@@ -551,9 +550,13 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 }
 
 /* ---------- 관리자 알림 팝업 (오른쪽 위) ---------- */
-.notify {
+/* 알림이 여러 개면(새 버전 · 새 댓글) 위아래로 쌓음 */
+.notify-stack {
   position: fixed; top: 76px; right: 16px; z-index: 60;
   width: 320px; max-width: calc(100vw - 32px);
+  display: grid; gap: 10px;
+}
+.notify {
   background: var(--bg); color: var(--text);
   border: 1px solid var(--line); border-radius: 12px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, .14);
@@ -576,9 +579,12 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .nt-date { font-size: 11px; color: var(--sub); }
 .nt-more { margin: 4px 8px 0; font-size: 12px; color: var(--sub); }
 .nt-read { margin-top: 8px; width: 100%; }
+.nt-text { margin: 2px 0 0; font-size: 13px; line-height: 1.5; }
+.nt-text small { color: var(--sub); }
+.nt-go { margin-top: 10px; width: 100%; text-align: center; }
 @media (max-width: 760px) {
   /* 모바일: 관리자 버튼 줄 바로 아래, 오른쪽 위 */
-  .notify { top: 140px; right: 12px; width: min(320px, calc(100vw - 24px)); }
+  .notify-stack { top: 140px; right: 12px; width: min(320px, calc(100vw - 24px)); }
 }
 
 /* 목록: 글 제목 옆 댓글 수 */
@@ -886,10 +892,3 @@ article.post > .entry:not(.nv-entry), article.post > .game-card { max-width: 760
 .home-tools { display: flex; justify-content: flex-end; margin: 0 0 12px; }
 .page-home .empty { text-align: center; }
 .home-edit-title { font-size: 20px; margin: 0 0 6px; }
-
-/* 업데이트 화면 */
-.update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.update-progress { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
-.update-progress > span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
-.update-notes pre { white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 14px; background: var(--soft); padding: 12px 14px; border-radius: 6px; margin: 8px 0; }
-.update-history { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.8; }

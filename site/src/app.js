@@ -1,7 +1,7 @@
 // 글러+겜덕후를 위한 무료 개인 홈페이지 — Cloudflare Workers 버전 (D1 = 글·설정, R2 = 이미지, 진입점은 src/worker.js)
 import { THUMB_WIDTH, ASSET_VER, siteConfig } from './config.js';
 import { migrate, SCHEMA_VERSION } from './migrate.js';
-import { updateApi, updatePage } from './updater.js';
+import { updateApi, updatePage, updateNotice } from './updater.js';
 import { VERSION } from './version.js';
 import {
   h, loadSite, findCat, categoryName, stars, mbSubstr, excerpt, plainText, firstImageSrc, renderContent,
@@ -137,7 +137,7 @@ function fitSearchText(text, contentBytes) {
 const TOO_LONG_MSG = '본문이 너무 깁니다 (최대 약 1.9MB). 본문에 직접 붙여넣은 이미지(data:)가 있다면 지우고 업로드 버튼으로 다시 넣어주세요.';
 
 // ---------- 라우터 ----------
-export async function handle(request, env) {
+export async function handle(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
@@ -150,7 +150,7 @@ export async function handle(request, env) {
     });
   }
 
-  const c = { request, env, url, cfg, site: null, session: { admin: false }, csrf: '' };
+  const c = { request, env, ctx, url, cfg, site: null, session: { admin: false }, csrf: '' };
   try {
     if (!env.DB) throw new HttpError(500, 'D1 데이터베이스가 연결되지 않았습니다. wrangler.toml 의 DB 바인딩을 확인하세요.');
     if (path.startsWith('/uploads/')) return await serveUpload(c, path);
@@ -179,6 +179,8 @@ export async function handle(request, env) {
     if (c.session.admin && m === 'GET' && !/^\/(logout|install|upload)/.test(path)) {
       const n = await unseenComments(env);
       if (n) c.notify = notifyHtml(c, n);
+      // 새 버전 알림 (GitHub 에는 12시간에 한 번만 물어봄. 업데이트 화면에서는 띄우지 않음)
+      if (path !== '/settings/update') c.updateNotify = updateNotice(c);
     }
 
     switch (path) {

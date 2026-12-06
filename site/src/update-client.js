@@ -1,5 +1,8 @@
-/* 업데이트 화면: 새 버전 확인 → 파일 올리기(묶음마다 요청 하나) → 배포 → 새 버전이 도는지 확인 */
-(function () {
+// 업데이트 화면의 브라우저 쪽 스크립트: 새 버전 확인 → 파일 올리기(묶음마다 요청 하나) → 배포 → 새 버전이 도는지 확인
+// 정적 파일(public/assets)이 아니라 서버 코드 안에 두고 업데이트 화면에 직접 넣음:
+// 정적 파일이 깨진 사이트(예: CSS·JS 가 안 읽힘)에서도 업데이트 화면만은 동작해서, 업데이트·다시 설치로 고칠 수 있게
+/* eslint-disable */
+export function updateClient() {
   'use strict';
   var root = document.getElementById('update-page');
   if (!root) return;
@@ -68,6 +71,15 @@
       if (!r.latest) { info.innerHTML = '<p class="hint">아직 공개된 새 버전이 없습니다.</p>'; return; }
       if (!r.newer) {
         info.innerHTML = '<p>최신 버전을 쓰고 있습니다. (최신: ' + esc(r.latest) + ')</p>';
+        // 지금 버전과 같으면 "다시 설치"로 복구할 수 있음 (화면의 CSS·JS 가 깨졌을 때 등)
+        if (r.latest === r.current && !(r.missing && r.missing.length)) {
+          info.insertAdjacentHTML('beforeend', '<p class="hint">화면이 깨지는 등 문제가 있으면 이 버전을 다시 설치해 복구할 수 있습니다. 글·사진·설정은 그대로입니다.</p>');
+          runBtn.dataset.version = r.latest;
+          runBtn.dataset.reinstall = '1';
+          runBtn.textContent = '이 버전 다시 설치 (복구)';
+          runBtn.classList.remove('primary');
+          runBtn.hidden = false;
+        }
         return;
       }
       info.innerHTML = '<p class="notice">새 버전이 나왔습니다: <b>' + esc(r.latest) + '</b></p>' + notesHtml(r.notes);
@@ -96,14 +108,15 @@
 
   function run() {
     var v = runBtn.dataset.version;
-    if (busy || !confirm('버전 ' + v + '(으)로 업데이트할까요?\n\n몇 분 걸릴 수 있습니다. 끝날 때까지 이 창을 닫지 마세요.')) return;
+    var again = runBtn.dataset.reinstall === '1';
+    if (busy || !confirm((again ? '버전 ' + v + '을(를) 다시 설치할까요?' : '버전 ' + v + '(으)로 업데이트할까요?') + '\n\n몇 분 걸릴 수 있습니다. 끝날 때까지 이 창을 닫지 마세요.')) return;
     busy = true;
     runBtn.disabled = true;
     if (rollBtn) rollBtn.disabled = true;
     window.addEventListener('beforeunload', guard);
     say('준비하는 중…');
     progress(0, 1);
-    call('start').then(function (r) {
+    call('start', { reinstall: again }).then(function (r) {
       var total = r.chunks;
       var i = 0;
       function next() {
@@ -159,4 +172,4 @@
     });
   }
   check();
-})();
+}
