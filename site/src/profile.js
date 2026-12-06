@@ -95,7 +95,7 @@ export async function profilePage(c) {
     title: p.nickname || c.site.adminNick, activeProfile: true, mainClass: 'container pf-wrap',
     desc: p.tagline || mbSubstr(p.intro.replace(/\s+/g, ' '), 150) || c.site.desc,
     ogImage: p.photo && /\.(jpe?g|png)$/i.test(p.photo) ? p.photo : null,
-  }, `<article class="pf" style="--pf-soft:${p.colors.soft};--pf-ink:${p.colors.ink}">${renderProfileHtml(c, p)}</article>`);
+  }, `${admin ? '<p class="home-tools"><a class="btn sm" href="/about/edit">프로필 페이지 편집</a></p>' : ''}<article class="pf" style="--pf-soft:${p.colors.soft};--pf-ink:${p.colors.ink}">${renderProfileHtml(c, p)}</article>`);
 }
 
 // ---------- 편집 ----------

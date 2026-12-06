@@ -247,13 +247,22 @@ async function startServer() {
   check('댓글 도배 제한 (10분 5개)', limited);
 
   // ---------- 8. 프로필·첫 페이지·파비콘 ----------
-  await A.goto(B + '/about/edit');
+  // 프로필 페이지 편집 버튼: 첫 페이지처럼 프로필 페이지 오른쪽 위에 (설정 화면에는 안내만)
+  await A.goto(B + '/settings');
+  check('설정 → 프로필 탭에는 편집 버튼 대신 안내', await A.locator('#panel-profile a[href="/about/edit"]').count() === 0 && await A.locator('#panel-profile a[href="/about"]').count() === 1);
+  await A.goto(B + '/about');
+  check('관리자: 프로필 페이지 오른쪽 위 편집 버튼', await A.locator('main .home-tools a[href="/about/edit"]').count() === 1);
+  // 방금 도배 시험으로 생긴 새 댓글 알림이 오른쪽 위 버튼을 덮으므로, 사람처럼 ×로 닫고 누름
+  if (await A.locator('#notify [data-notify-close]').count()) { await A.click('#notify [data-notify-close]'); await A.locator('#notify').waitFor({ state: 'detached' }); }
+  await Promise.all([A.waitForNavigation(), A.click('main .home-tools a[href="/about/edit"]')]);
   await A.fill('[data-f=nickname]', '시험관리자'); await A.fill('[data-f=tagline]', '게임과 소설을 좋아함');
   await A.fill('[data-tag-input]', 'RPG'); await A.click('[data-tag-add]');
   await Promise.all([A.waitForNavigation(), A.click('#profile-form .actions button[type=submit]')]);
   check('프로필 저장 → 닉네임·키워드', (await text(A, '.pf-name')) === '시험관리자' && (await A.content()).includes('#RPG'));
   await V.goto(B + '/list');
   check('방문자: 프로필 메뉴 표시', await V.locator('.profile-link').count() === 1);
+  await V.goto(B + '/about');
+  check('방문자: 프로필 페이지에 편집 버튼 없음', (await V.locator('.pf-name').count()) === 1 && await V.locator('a[href="/about/edit"]').count() === 0);
   await A.goto(B + '/home/edit');
   await A.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
   await A.evaluate(() => tinymce.get('editor-area').setContent('<h2>어서 오세요</h2><p>#https://youtu.be/dQw4w9WgXcQ</p>'));
@@ -356,8 +365,20 @@ async function startServer() {
   await other.goto(B + '/login'); await other.fill('input[name=password]', PW2); await Promise.all([other.waitForNavigation(), other.click('button[type=submit]')]);
   check('새 비밀번호로 로그인', await other.locator('a[aria-label="설정"]').count() === 1);
   // 로그아웃
-  await A.goto(B + '/settings#manage'); await A.click('#sub-security');
-  await Promise.all([A.waitForNavigation(), A.click('a.btn[href^="/logout"]')]);
+  // 톱니바퀴: 첫 번째 누름 → 문 아이콘만 펼쳐짐(이동 없음), 바깥 누름 → 접힘, 펼친 채 한 번 더 → 관리자 페이지
+  await A.goto(B + '/list');
+  check('설정 화면 보안 탭에는 이 브라우저 로그아웃 버튼 없음', await (async () => { const P = await A.context().newPage(); await P.goto(B + '/settings'); const n = await P.locator('#subpanel-security a[href^="/logout"]').count(); await P.close(); return n === 0; })());
+  check('톱니바퀴 처음엔 문 아이콘 숨김', await A.locator('#admin-drop').isHidden());
+  await A.click('#admin-gear'); await A.waitForTimeout(300);
+  check('톱니바퀴 1번 누름 → 문 아이콘 펼침 (이동 없음)', A.url() === B + '/list' && await A.locator('#admin-drop a[href^="/logout"]').isVisible() && await A.getAttribute('#admin-gear', 'aria-expanded') === 'true');
+  await A.click('main'); 
+  check('바깥 누름 → 접힘', await A.locator('#admin-drop').isHidden());
+  await A.click('#admin-gear'); await Promise.all([A.waitForNavigation(), A.click('#admin-gear')]);
+  check('펼친 채 톱니바퀴 한 번 더 → 관리자 페이지', A.url().startsWith(B + '/settings'));
+  await A.click('#admin-gear'); await A.keyboard.press('Escape');
+  check('Esc → 접힘', await A.locator('#admin-drop').isHidden());
+  await A.click('#admin-gear');
+  await Promise.all([A.waitForNavigation(), A.click('#admin-drop a[href^="/logout"]')]);
   check('이 브라우저 로그아웃 → 첫 페이지', A.url() === B + '/' && await A.locator('a[aria-label="관리자 로그인"]').count() === 1);
 
   // ---------- 14. 사진 정리 화면 ----------

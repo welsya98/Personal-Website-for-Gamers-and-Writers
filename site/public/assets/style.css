@@ -54,7 +54,19 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* 아이콘 줄: 검색 · (관리자) 글쓰기 · 다크 모드 · 설정(톱니바퀴)
    버튼 크기 고정 → 아이콘이 3개든 4개든 줄어들지 않아 톱니바퀴 위치가 같음 */
 .tools { display: flex; align-items: center; gap: 4px; }
-.tools > .icon-btn { flex: none; width: 36px; height: 36px; }
+.tools > .icon-btn, .admin-menu .icon-btn { flex: none; width: 36px; height: 36px; }
+/* 관리자 톱니바퀴: 누르면 바로 아래에 문(로그아웃) 아이콘이 펼쳐짐 */
+.admin-menu { position: relative; flex: none; }
+.admin-drop {
+  position: absolute; z-index: 70; top: calc(100% + 6px); left: 0;
+  border-radius: 50%; background: var(--bg); box-shadow: 0 4px 14px rgba(0, 0, 0, .12);
+}
+/* 문 아이콘: 크기·색을 (펼쳐진 상태의) 톱니바퀴와 똑같이 */
+.admin-drop .icon-btn { color: var(--text-strong); }
+.admin-drop[hidden] { display: none; }
+/* PC 의 왼쪽 메뉴 기둥은 스크롤 상자라 펼친 아이콘이 잘리므로, 펼친 동안에만 잘라내지 않음 */
+.side:has(.admin-drop:not([hidden])) { overflow: visible; }
+#admin-gear[aria-expanded="true"] { background: var(--soft); color: var(--text-strong); }
 .icon-btn {
   width: 38px; height: 38px;
   display: grid; place-items: center;

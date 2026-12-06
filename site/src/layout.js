@@ -8,6 +8,8 @@ const ICON_SEARCH = svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"
 const ICON_PENCIL = svg('<path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z"/><path d="m15 5 4 4"/>');
 const ICON_MOON = svg('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>');
 const ICON_GEAR = svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>');
+// 문(이 브라우저에서 로그아웃): 관리자 톱니바퀴를 누르면 아래로 펼쳐짐
+const ICON_DOOR = svg('<path d="M13 4h3a2 2 0 0 1 2 2v14"/><path d="M2 20h3"/><path d="M13 20h9"/><path d="M10 12v.01"/><path d="M13 4.56v16.16a1 1 0 0 1-1.24.97L5 20V5.56a2 2 0 0 1 1.52-1.94l4-1A2 2 0 0 1 13 4.56z"/>');
 const ICON_MENU = svg('<path d="M4 6h16M4 12h16M4 18h16"/>', 22);
 
 // 사이트 이름 글꼴 클래스: tf-글꼴 (+ 나눔손글씨는 공통 크기용 tf-hand, 기본 프리텐다드는 없음) + 굵게면 tb
@@ -133,7 +135,12 @@ ${banner(site)}
     <button type="button" class="icon-btn" id="search-toggle" aria-label="검색" aria-expanded="false">${ICON_SEARCH}</button>
     ${admin ? `<a class="icon-btn" href="${writeHref}" aria-label="글쓰기" title="글쓰기">${ICON_PENCIL}</a>` : ''}
     <button type="button" class="icon-btn" id="theme-toggle" aria-label="다크 모드 전환">${ICON_MOON}</button>
-    ${admin ? `<a class="icon-btn" href="/settings" aria-label="설정" title="설정">${ICON_GEAR}</a>`
+    ${admin ? `<div class="admin-menu" id="admin-menu">
+      <a class="icon-btn" id="admin-gear" href="/settings" aria-label="설정" title="설정" aria-expanded="false" aria-controls="admin-drop">${ICON_GEAR}</a>
+      <div class="admin-drop" id="admin-drop" hidden>
+        <a class="icon-btn" href="/logout?t=${h(c.csrf)}" aria-label="이 브라우저에서 로그아웃" title="이 브라우저에서 로그아웃">${ICON_DOOR}</a>
+      </div>
+    </div>`
             : `<a class="icon-btn" href="/login${loginNext}" aria-label="관리자 로그인" title="관리자">${ICON_GEAR}</a>`}
   </div>
   <form class="search-bar" action="/list" method="get" hidden>

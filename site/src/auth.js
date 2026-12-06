@@ -131,7 +131,7 @@ export async function logoutAllDevices(c) {
     { 'Set-Cookie': keepThis ? await makeSessionCookie(c.env, isSecure(c.request)) : clearSessionCookie(isSecure(c.request)) });
 }
 
-/** 이 브라우저에서만 로그아웃 (설정 → 관리 → 보안의 버튼). 보안 토큰이 맞을 때만, 끝나면 첫 페이지로 */
+/** 이 브라우저에서만 로그아웃 (톱니바퀴를 누르면 펼쳐지는 문 아이콘). 보안 토큰이 맞을 때만, 끝나면 첫 페이지로 */
 export async function logout(c) {
   const t = c.url.searchParams.get('t');
   if (c.session.admin && !(await csrfOk(c.session, t))) return redirect('/');

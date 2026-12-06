@@ -23,6 +23,24 @@
     try { localStorage.setItem('theme', next); } catch (e) {}
   });
 
+  // ---------- 관리자 톱니바퀴 ----------
+  // 처음 누르면 아래로 문 아이콘(이 브라우저에서 로그아웃)이 펼쳐지고, 펼친 상태에서 한 번 더 누르면 관리자 페이지로.
+  // 바깥을 누르거나 Esc 를 누르면 접힘. 스크립트가 없으면 톱니바퀴는 그냥 관리자 페이지 링크
+  var gear = document.getElementById('admin-gear');
+  var drop = document.getElementById('admin-drop');
+  if (gear && drop) {
+    var setDrop = function (open) { drop.hidden = !open; gear.setAttribute('aria-expanded', String(open)); };
+    gear.addEventListener('click', function (e) {
+      if (!drop.hidden || e.ctrlKey || e.metaKey || e.shiftKey) return; // 펼친 상태(또는 새 탭으로 열기)면 그대로 이동
+      e.preventDefault();
+      setDrop(true);
+    });
+    document.addEventListener('click', function (e) { if (!drop.hidden && !e.target.closest('#admin-menu')) setDrop(false); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !drop.hidden) { setDrop(false); gear.focus(); } });
+    // 뒤로 가기로 돌아왔을 때 펼친 채로 남아 있지 않게
+    window.addEventListener('pageshow', function () { setDrop(false); });
+  }
+
   // ---------- 검색 ----------
   var searchBtn = document.getElementById('search-toggle');
   var searchBar = document.querySelector('.search-bar');
