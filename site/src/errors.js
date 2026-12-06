@@ -51,8 +51,14 @@ export async function recordError(env, url, err) {
       const turn = await env.DB.prepare(ALERT_SQL).bind(ALERT_AT_KEY, String(now), now - ALERT_EVERY).run();
       if (turn.meta.changes) {
         const text = `[${url && url.hostname}] 서버 오류 ${unseen}건 (확인 안 함)\n최근: ${entry.path} — ${msg}`;
-        // 디스코드는 content, 슬랙은 text 를 읽음
-        await fetch(hook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: text, text }) });
+        // 디스코드는 content, 슬랙은 text 를 읽음.
+        // 주소·오류 글에 @everyone 같은 멘션이 섞여 있어도 알림이 울리지 않게: 디스코드는 allowed_mentions 를 비우고,
+        // 슬랙은 <!channel> 같은 특수 표기를 쓸 수 없게 < > & 를 슬랙 규칙대로 바꿈
+        const slack = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        await fetch(hook, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: text, allowed_mentions: { parse: [] }, text: slack }),
+        });
       }
     }
   } catch (e) {

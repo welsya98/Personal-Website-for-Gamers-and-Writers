@@ -371,7 +371,7 @@ export async function cleanImages(c) {
   }
   const unused = await findUnusedImages(c.env);
   const total = unused.reduce((a, x) => a + x.size, 0);
-  const photos = unused.filter((x) => !/_t\.\w+$/.test(x.key)); // 미리보기는 썸네일 빼고 원본 사진만
+  const photos = unused.filter((x) => !/_[tm]\.\w+$/.test(x.key)); // 미리보기는 원본 사진만 (목록 썸네일 _t·휴대폰용 중간 크기 _m 은 같은 사진의 사본이라 뺌)
   const preview = photos.slice(0, 24);
 
   const body = `<div class="form-page settings-page">

@@ -229,6 +229,15 @@ test('서버 오류 기록: 최근 20건(새것부터) · 확인 안 한 수 · 
   assert.equal(get('error_unseen'), '25');
   assert.equal(sent.length, 1); // 10분에 한 번
   assert.match(sent[0].content, /서버 오류 1건/);
+  // 멘션이 울리지 않게: 디스코드는 allowed_mentions 비움, 슬랙은 < > & 를 바꿈
+  assert.deepEqual(sent[0].allowed_mentions, { parse: [] });
+  // 슬랙의 특수 멘션(<!channel>) 표기는 글자로 바뀜
+  DB.raw.prepare("UPDATE settings SET v = '0' WHERE k = 'error_alert_at'").run();
+  const sent2 = [];
+  globalThis.fetch = async (u, init) => { sent2.push(JSON.parse(init.body)); return new Response('ok'); };
+  try { await recordError(env, new URL('https://a.example/@everyone'), new Error('<!channel> & 오류')); } finally { globalThis.fetch = realFetch; }
+  assert.ok(sent2[0].text.includes('&lt;!channel&gt; &amp; 오류') && !sent2[0].text.includes('<!channel>'));
+  assert.deepEqual(sent2[0].allowed_mentions, { parse: [] });
   // 예전 형식(깨진 값)이 남아 있어도 새로 시작
   DB.raw.prepare("UPDATE settings SET v = '깨진 값' WHERE k = 'error_log'").run();
   await recordError({ DB }, new URL('https://a.example/x'), new Error('새 오류'));
