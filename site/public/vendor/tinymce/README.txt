@@ -2,7 +2,7 @@ TinyMCE 6.8.4 (MIT 라이선스, license.txt 참고)
 
 글쓰기 편집기. 외부 CDN 대신 사이트 안에서 바로 불러오려고 필요한 파일만 복사해 둔 것.
 - tinymce.min.js, models/dom, themes/silver, icons/default
-- skins/ui/oxide, skins/ui/oxide-dark, skins/content/default, skins/content/dark
+- skins/ui/oxide, skins/ui/oxide-dark (skin.min.css, content.min.css 만)
 - plugins/: autoresize autosave code link lists advlist image media table charmap
             wordcount fullscreen searchreplace quickbars accordion
 
