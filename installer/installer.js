@@ -164,7 +164,7 @@ function creds(b, needAccount = true) {
   if (needAccount && !/^[0-9a-f]{32}$/.test(account)) {
     throw new InstallError(/^[0-9a-f]{8}-/.test(account)
       ? '데이터베이스 ID(하이픈이 들어간 36자)가 들어 있습니다. 계정 ID(Account ID, 하이픈 없는 32자)를 넣으세요.'
-      : '계정 ID 는 영문 a~f·숫자 32자입니다. 대시보드의 Workers 및 Pages 화면 오른쪽 "계정 세부 정보"에서 복사하세요.');
+      : '계정 ID 는 영문 a~f·숫자 32자입니다. 대시보드의 Workers 및 Pages 화면 오른쪽(좁은 화면에서는 아래쪽) "계정 세부 정보"에서 복사하세요.');
   }
   return { token, account };
 }
@@ -428,7 +428,7 @@ function page(s, nonce) {
     <div id="account-box" hidden>
       <label for="account">계정 ID (Account ID)</label>
       <input id="account" autocomplete="off" spellcheck="false" placeholder="하이픈 없는 영문·숫자 32자">
-      <p class="hint">토큰으로 계정을 자동으로 찾지 못했습니다. 대시보드의 <b>Workers 및 Pages</b> 화면 오른쪽 <b>계정 세부 정보</b>에서 Account ID 를 복사해 넣어 주세요.</p>
+      <p class="hint">토큰으로 계정을 자동으로 찾지 못했습니다. 대시보드의 <b>Workers 및 Pages</b> 화면 오른쪽(좁은 화면에서는 아래쪽) <b>계정 세부 정보</b>에서 Account ID 를 복사해 넣어 주세요.</p>
     </div>
     <button type="button" id="btn-check" ${s.script ? '' : 'disabled'}>연결 확인</button>
     <p id="check-msg" class="error" hidden></p>
