@@ -582,6 +582,10 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .nt-text { margin: 2px 0 0; font-size: 13px; line-height: 1.5; }
 .nt-text small { color: var(--sub); }
 .nt-go { margin-top: 10px; width: 100%; text-align: center; }
+/* 서버 오류 기록 */
+.error-log { list-style: none; margin: 0 0 20px; padding: 0; display: grid; gap: 10px; font-size: 14px; line-height: 1.6; }
+.error-log li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
+.error-log li.new { border-color: var(--accent); }
 @media (max-width: 760px) {
   /* 모바일: 관리자 버튼 줄 바로 아래, 오른쪽 위 */
   .notify-stack { top: 140px; right: 12px; width: min(320px, calc(100vw - 24px)); }

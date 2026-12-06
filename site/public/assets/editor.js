@@ -48,6 +48,9 @@
   }
 
   var THUMB_W = parseInt(form.dataset.thumb, 10) || 480;
+  // 휴대폰용 중간 크기: 가로가 MID_FROM 보다 큰 사진은 가로 MID_W 짜리를 하나 더 올리고, 본문에 srcset 으로 넣음
+  // (휴대폰 화면 폭 × 화면 배율 ≈ 1080~1240px → 1280px 이면 선명하면서 큰 원본보다 훨씬 가벼움)
+  var MID_W = 1280, MID_FROM = 1600;
 
   /** canvas → WebP (미지원 브라우저는 흰 배경 JPEG) */
   async function encode(c, q) {
@@ -105,6 +108,15 @@
         out.width = w; out.height = h;
       }
     }
+    if (out.width > MID_FROM && (out.file.type === 'image/webp' || out.file.type === 'image/jpeg')) {
+      try {
+        var mc = document.createElement('canvas');
+        mc.width = MID_W; mc.height = Math.round(origH * MID_W / origW);
+        mc.getContext('2d').drawImage(bmp, 0, 0, mc.width, mc.height);
+        out.mid = await encode(mc, 0.86);
+        out.midWidth = MID_W;
+      } catch (e) { out.mid = null; }
+    }
     if (bmp.close) bmp.close();
     return out;
   }
@@ -120,6 +132,7 @@
       fd.append('file', file, file.name);
       if (prep.width) { fd.append('width', prep.width); fd.append('height', prep.height); }
       if (prep.thumb) fd.append('thumb', prep.thumb, 'thumb.' + (prep.thumb.type === 'image/webp' ? 'webp' : 'jpg'));
+      if (prep.mid) { fd.append('mid', prep.mid, 'mid.' + (prep.mid.type === 'image/webp' ? 'webp' : 'jpg')); fd.append('mid_width', prep.midWidth); }
       var x = new XMLHttpRequest();
       x.open('POST', UPLOAD_URL);
       x.setRequestHeader('X-CSRF-Token', CSRF);
@@ -174,7 +187,9 @@
           n.progressBar.value(Math.round((idx + p / 100) / files.length * 100));
         });
         var dims = j.width ? ' width="' + j.width + '" height="' + j.height + '"' : '';
-        editor.insertContent('<p><img src="' + j.location + '"' + dims + ' alt=""></p>');
+        // 휴대폰용 중간 크기가 있으면 브라우저가 화면에 맞는 쪽을 고르게 (본문 폭은 최대 760px)
+        var set = j.mid && j.width ? ' srcset="' + j.mid + ' ' + j.midWidth + 'w, ' + j.location + ' ' + j.width + 'w" sizes="(max-width: 760px) 100vw, 760px"' : '';
+        editor.insertContent('<p><img src="' + j.location + '"' + dims + set + ' alt=""></p>');
         ok++;
       } catch (e) {
         fails.push(e.message);

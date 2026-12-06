@@ -12,10 +12,11 @@
 //   CF_API_TOKEN  (비밀값) : "Workers Scripts: Edit" 권한만 준 API 토큰
 //   CF_ACCOUNT_ID (변수)   : Cloudflare 계정 ID
 //   CF_WORKER_NAME(변수, 선택) : 이 사이트의 Worker 이름. 비우면 *.workers.dev 주소에서 알아냄
-import { h, getSetting, setSetting, csrfOk, json } from './lib.js';
+import { h, getSetting, setSetting, upsertStmt, csrfOk, json } from './lib.js';
 import { VERSION, RELEASE_REPO, RELEASE_PUBLIC_KEY } from './version.js';
 import { verifySignature, sha256Hex, compareVersions, checkManifest } from './release.js';
 import { updateClient } from './update-client.js';
+import { recordError } from './errors.js';
 
 const JOB_KEY = 'update_job';
 const HISTORY_KEY = 'update_history';
@@ -199,6 +200,7 @@ export async function updateApi(c, action) {
     if (e instanceof RetryError) return json({ error: e.message + ' 잠시 후 다시 시도하세요.' }, 503);
     if (e instanceof UpdateError) return json({ error: e.message }, 400);
     console.error(e && e.stack || e);
+    await recordError(c.env, c.url, e);
     return json({ error: '업데이트 중 오류가 났습니다. 사이트는 예전 버전 그대로입니다. 잠시 후 다시 시도하세요.' }, 500);
   }
 }
@@ -321,6 +323,25 @@ async function doRollback(c, s) {
   return { rolledBack: last.from };
 }
 
+// ---------- 버튼이 아닌 방법(직접 배포 등)으로 버전이 바뀌었을 때 ----------
+
+/**
+ * 사이트가 처음 보는 버전으로 돌기 시작하면(app.js 가 부름) 지금 버전을 적어 두고(배포 전 확인용),
+ * 업데이트 기록의 마지막 버전과 다르면 "직접 배포" 기록을 남김 → 되돌리기 버튼이 예전 배포를 가리키지 않게.
+ * 새 버전 알림 기록도 지워서 다음 화면에서 다시 확인 (없는 버전을 알리지 않게)
+ */
+export async function noteVersionChange(env, prevVersion) {
+  const hist = await history(env);
+  const top = hist[0];
+  const expected = top && (top.to === 'rollback' ? top.back : top.to);
+  const stmts = [upsertStmt(env, 'code_version', VERSION), upsertStmt(env, NOTICE_KEY, ''), upsertStmt(env, JOB_KEY, ''), upsertStmt(env, MANIFEST_KEY, '')];
+  if (top && expected !== VERSION) {
+    hist.unshift({ from: prevVersion || '?', to: VERSION, at: Date.now(), manual: true });
+    stmts.push(upsertStmt(env, HISTORY_KEY, JSON.stringify(hist.slice(0, 10))));
+  }
+  await env.DB.batch(stmts);
+}
+
 // ---------- 새 버전 알림 팝업 (관리자가 아무 화면이나 열 때) ----------
 
 /**
@@ -425,7 +446,7 @@ export async function updatePage(c, page) {
 
   ${hist.length ? `<section class="set-group">
     <h2>기록</h2>
-    <ul class="update-history">${hist.map((x) => `<li>${h(fmt(x.at))} · ${x.to === 'rollback' ? `${h(x.from)}에서 ${x.back ? h(x.back) : '이전 배포'}(으)로 되돌림` : x.from === x.to ? `${h(x.to)} 다시 설치` : `${h(x.from)} → ${h(x.to)}`}</li>`).join('')}</ul>
+    <ul class="update-history">${hist.map((x) => `<li>${h(fmt(x.at))} · ${x.to === 'rollback' ? `${h(x.from)}에서 ${x.back ? h(x.back) : '이전 배포'}(으)로 되돌림` : x.from === x.to ? `${h(x.to)} 다시 설치` : `${h(x.from)} → ${h(x.to)}${x.manual ? ' (직접 배포)' : ''}`}</li>`).join('')}</ul>
     ${ready && canRollback ? `<p><button type="button" class="btn" data-update-rollback>업데이트 전 버전(${h(lastUpdate.from)})으로 되돌리기</button></p>` : ''}
     <p class="hint">되돌려도 글·사진·설정은 그대로입니다.</p>
   </section>` : ''}
@@ -436,6 +457,6 @@ export async function updatePage(c, page) {
     title: '업데이트', noIndex: true, mainClass: 'container',
     // 정적 파일(CSS·JS)이 깨져도 이 화면은 동작하게: 스크립트와 꼭 필요한 모양은 여기서 직접 넣음
     // (__name: 서버 코드를 묶는 도구(esbuild)가 함수 이름을 남기려고 끼워 넣는 도우미 — 브라우저에는 없으므로 같은 이름으로 넣어 줌)
-    extraScripts: `<style>${UPDATE_CSS}</style>\n<script>var __name = function (f) { return f; };\n(${updateClient})();</script>`,
+    extraScripts: `<style>${UPDATE_CSS}</style>\n<script nonce="${h(c.nonce)}">var __name = function (f) { return f; };\n(${updateClient})();</script>`,
   }, body);
 }

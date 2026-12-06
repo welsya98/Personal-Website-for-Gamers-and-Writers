@@ -378,6 +378,67 @@ async function startServer() {
     await mctx.close();
   }
 
+  // (앞에서 로그아웃했으므로 바뀐 비밀번호로 다시 로그인)
+  await A.goto(B + '/login');
+  await A.fill('input[name=password]', PW2); await Promise.all([A.waitForNavigation(), A.click('button[type=submit]')]);
+  // ---------- 16. 콘텐츠 보안 정책: 본문에 넣은 스크립트는 실행되지 않고, 사이트 스크립트·확인창은 그대로 ----------
+  const errsBefore = pageErrors.length;
+  const evilId = await write(DIARY, { title: 'CSP 시험' }, '<p>본문</p><script>window.__csp1 = 1</script><p><img src="/nope.png" onerror="window.__csp2 = 1"></p>');
+  const P2 = await visCtx.newPage();
+  const rr = await P2.goto(B + '/post?id=' + evilId);
+  const cspHeader = rr.headers()['content-security-policy'] || '';
+  check('화면 응답에 script-src (nonce)', /script-src 'self' 'nonce-[0-9a-f]{32}'/.test(cspHeader), cspHeader);
+  await P2.waitForTimeout(500);
+  check('본문의 <script>·onerror 는 실행되지 않음', !(await P2.evaluate(() => window.__csp1 || window.__csp2)));
+  check('사이트 스크립트는 동작 (맨 위로 버튼)', (await P2.locator('.to-top').count()) === 1);
+  const nonces = await P2.$$eval('script:not([src])', (ss) => ss.map((x) => x.nonce || x.getAttribute('nonce') || ''));
+  check('사이트가 넣은 인라인 스크립트에는 nonce, 본문 스크립트에는 없음', nonces.filter(Boolean).length === 1 && nonces.length === 2, JSON.stringify(nonces));
+  await P2.close();
+  // 이 시험 글에서 일부러 막힌 스크립트 경고는 오류로 세지 않음
+  // (글쓰기 편집기 안에서도 막히므로 편집 화면의 경고도 포함)
+  for (let i = pageErrors.length - 1; i >= errsBefore; i--) if (pageErrors[i].includes('id=' + evilId) || /Content Security Policy/.test(pageErrors[i])) pageErrors.splice(i, 1);
+
+  // ---------- 17. 글 작성 날짜: 없는 날짜(13월)는 지금 시각으로 ----------
+  await A.goto(B + '/write?cat=' + DIARY);
+  const badDate = await A.evaluate(async (cat) => {
+    const fd = new FormData();
+    fd.append('csrf', document.querySelector('input[name=csrf]').value);
+    fd.append('category', cat); fd.append('title', '날짜 시험'); fd.append('content', '<p>x</p>');
+    fd.append('created_at', '2026-13-45T10:00');
+    const r = await fetch('/write', { method: 'POST', body: fd });
+    return r.url;
+  }, DIARY);
+  const dateRow = d1("SELECT created_at FROM posts WHERE title = '날짜 시험'");
+  check('없는 날짜는 받지 않음', /\/post\?id=\d+/.test(badDate) && !dateRow.includes('2026-13') && /"created_at": "\d{4}-\d{2}-\d{2} /.test(dateRow), dateRow.replace(/\s+/g, ' ').slice(0, 120));
+
+  // ---------- 18. 휴대폰용 중간 크기 사진(srcset) ----------
+  const midUp = await A.evaluate(async ([b64, token]) => {
+    const bin = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+    const fd = new FormData();
+    fd.append('file', new Blob([bin], { type: 'image/jpeg' }), 'x.jpg');
+    fd.append('mid', new Blob([bin], { type: 'image/jpeg' }), 'mid.jpg');
+    fd.append('mid_width', '1280'); fd.append('width', '2000'); fd.append('height', '1000');
+    const res = await fetch('/upload', { method: 'POST', headers: { 'X-CSRF-Token': token }, body: fd });
+    return res.json();
+  }, [fs.readFileSync(FX('clean.jpg')).toString('base64'), await csrf()]);
+  check('업로드: 중간 크기 사진도 저장', /_m\.jpg$/.test(midUp.mid || '') && midUp.midWidth === 1280, JSON.stringify(midUp));
+  const midGet = await V.request.get(B + midUp.mid);
+  check('중간 크기 사진 열림', midGet.status() === 200);
+
+  // ---------- 19. 서버 오류 알림: 팝업 → 기록 화면 → 모두 확인 ----------
+  d1(`INSERT INTO settings (k, v) VALUES ('error_log', '[{"at":${Date.now()},"path":"/post","msg":"시험용 오류"}]'), ('error_unseen', '1') ON CONFLICT(k) DO UPDATE SET v = excluded.v`);
+  await A.goto(B + '/list');
+  check('관리자: 서버 오류 알림 팝업', (await A.locator('#notify-error').innerText().catch(() => '')).includes('서버 오류 1건'));
+  r = await V.goto(B + '/list');
+  check('방문자: 서버 오류 알림 없음', !(await V.content()).includes('notify-error'));
+  await A.goto(B + '/settings/errors');
+  check('오류 기록 화면', (await A.locator('.error-log').innerText()).includes('시험용 오류'));
+  await Promise.all([A.waitForNavigation(), A.click('button.primary')]);
+  await A.goto(B + '/list');
+  check('모두 확인 → 팝업 사라짐', (await A.locator('#notify-error').count()) === 0);
+  r = await V.goto(B + '/settings/errors');
+  check('방문자: 오류 기록 화면은 로그인으로', V.url().includes('/login'));
+
   // ---------- 결과 ----------
   const failed = results.filter((x) => !x.ok);
   console.log(`\n총 ${results.length}개 중 통과 ${results.length - failed.length}, 실패 ${failed.length}`);

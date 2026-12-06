@@ -1,15 +1,16 @@
 // 글러+겜덕후를 위한 무료 개인 홈페이지 — Cloudflare Workers 버전 (D1 = 글·설정, R2 = 이미지, 진입점은 src/worker.js)
 import { THUMB_WIDTH, ASSET_VER, siteConfig } from './config.js';
 import { migrate, SCHEMA_VERSION } from './migrate.js';
-import { updateApi, updatePage, updateNotice } from './updater.js';
+import { updateApi, updatePage, updateNotice, noteVersionChange } from './updater.js';
 import { VERSION } from './version.js';
+import { recordError, errorNotice, errorsPage } from './errors.js';
 import {
   h, loadSite, findCat, categoryName, stars, mbSubstr, excerpt, plainText, firstImageSrc, renderContent,
   nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex,
   hashPassword, verifyPassword, readSession, makeSessionCookie, clearSessionCookie,
   csrfToken, csrfOk, sameOrigin, getCookie, normColor, colorField, DEFAULT_ACCENT,
   baseHeaders, upsertStmt, ipHash, TITLE_FONTS, HAND_FONTS, titleFontOf, subTabs,
-  json,
+  json, pageCsp,
 } from './lib.js';
 import { layout, titleFontClass } from './layout.js';
 import { stripMetadata } from './strip.js';
@@ -78,6 +79,7 @@ function htmlResponse(c, body, status = 200, headers = {}) {
       'Content-Type': 'text/html; charset=utf-8',
       // 관리자 화면은 절대 캐시하지 않음
       'Cache-Control': c.session.admin ? 'no-store' : 'no-cache',
+      'Content-Security-Policy': pageCsp(c.nonce),
       ...headers,
     }),
   });
@@ -120,6 +122,15 @@ function notFound(c) {
 }
 
 const byteLen = (s) => new TextEncoder().encode(String(s)).length;
+/** 글 작성 날짜 칸 값('YYYY-MM-DDTHH:MM')이 실제 있는 날짜·시각인지 (13월·2월 31일 같은 값은 거부 → 지금 시각으로) */
+function validLocalDateTime(v) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(v);
+  if (!m) return false;
+  const [y, mo, d, hh, mi] = m.slice(1).map(Number);
+  const t = new Date(Date.UTC(y, mo - 1, d, hh, mi));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d && t.getUTCHours() === hh && t.getUTCMinutes() === mi;
+}
+
 function tooLong(html) {
   return byteLen(html) > MAX_CONTENT_BYTES;
 }
@@ -151,7 +162,8 @@ export async function handle(request, env, ctx) {
     });
   }
 
-  const c = { request, env, ctx, url, cfg, site: null, session: { admin: false }, csrf: '' };
+  // nonce: 이 응답에 직접 넣는 스크립트에만 붙이는 일회용 표 (콘텐츠 보안 정책이 이 표가 있는 스크립트만 실행)
+  const c = { request, env, ctx, url, cfg, site: null, session: { admin: false }, csrf: '', nonce: randomHex(16) };
   try {
     if (!env.DB) throw new HttpError(500, 'D1 데이터베이스가 연결되지 않았습니다. wrangler.toml 의 DB 바인딩을 확인하세요.');
     if (path.startsWith('/uploads/')) return await serveUpload(c, path);
@@ -165,7 +177,7 @@ export async function handle(request, env, ctx) {
     // 새 버전에서 DB 구조가 바뀌었으면 이미 설치한 DB 에도 적용 (설치 전이면 /install 에서 함)
     if (c.site.adminHash !== null && c.site.schemaVersion < SCHEMA_VERSION) await migrate(env, c.site.schemaVersion);
     // 지금 올라가 있는 코드 버전을 DB 에 적어 둠 → 원버튼 업데이트 뒤 예전 폴더로 직접 배포하려 하면 배포 전에 멈춤 (scripts/check-version.mjs)
-    if (c.site.adminHash !== null && c.site.codeVersion !== VERSION) await setSetting(env, 'code_version', VERSION);
+    if (c.site.adminHash !== null && c.site.codeVersion !== VERSION) await noteVersionChange(env, c.site.codeVersion);
     c.assetVer = ASSET_VER;
     c.session = await readSession(request, c.site.secret);
     c.csrf = await csrfToken(c.session);
@@ -182,6 +194,8 @@ export async function handle(request, env, ctx) {
       if (n) c.notify = notifyHtml(c, n);
       // 새 버전 알림 (GitHub 에는 12시간에 한 번만 물어봄. 업데이트 화면에서는 띄우지 않음)
       if (path !== '/settings/update') c.updateNotify = updateNotice(c);
+      // 처리하지 못한 서버 오류가 있으면 알림 (오류 기록 화면에서는 띄우지 않음)
+      if (path !== '/settings/errors') c.errorNotify = errorNotice(c);
     }
 
     switch (path) {
@@ -202,6 +216,7 @@ export async function handle(request, env, ctx) {
       case '/settings/password': return await changePassword(c);
       case '/settings/images': return await cleanImages(c);
       case '/settings/update': requireAdmin(c); return await updatePage(c, page);
+      case '/settings/errors': requireAdmin(c); return await errorsPage(c, page, redirect);
       case '/series/edit': return await seriesEdit(c, page, redirect, HttpError);
       case '/login':      return await login(c);
       case '/logout':     return await logout(c);
@@ -216,6 +231,9 @@ export async function handle(request, env, ctx) {
     }
     if (e instanceof HttpError) return htmlResponse(c, errorPage(h(msg)), e.status);
     console.error(e && e.stack || e);
+    // 관리자에게 알릴 수 있게 기록 (응답은 기다리지 않고 바로 보냄)
+    const rec = recordError(env, url, e);
+    if (ctx && ctx.waitUntil) ctx.waitUntil(rec); else await rec;
     return htmlResponse(c, errorPage('잠시 후 다시 시도하세요. 계속되면 Cloudflare 대시보드의 로그(Workers 및 Pages → 이 사이트 → 로그)를 확인하세요.'), 500);
   }
 }
@@ -502,7 +520,7 @@ async function postPage(c) {
   const adminLinks = c.session.admin ? `
         <span class="admin-links">
           <a href="/write?id=${post.id}">수정</a>
-          <form method="post" action="/delete" onsubmit="return confirm('이 글을 삭제할까요? 되돌릴 수 없습니다.');">
+          <form method="post" action="/delete" data-confirm="이 글을 삭제할까요? 되돌릴 수 없습니다.">
             <input type="hidden" name="csrf" value="${h(c.csrf)}">
             <input type="hidden" name="id" value="${post.id}">
             <button type="submit" class="link-btn">삭제</button>
@@ -766,7 +784,7 @@ async function writeSave(c) {
     playtime: isGame ? (s('playtime', 100) || null) : null,
     rating: isGame && rating >= 1 && rating <= 5 ? rating : null,
     is_private: f.get('is_private') ? 1 : 0,
-    created_at: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dt) ? dt.replace('T', ' ') + ':00' : nowKst(),
+    created_at: validLocalDateTime(dt) ? dt.replace('T', ' ') + ':00' : nowKst(),
   };
   // 소설 연재 카테고리: 작품명 + 화수(비우면 그 작품의 다음 화)
   const isNovel = isNovelCat(c.site, category);
@@ -1035,13 +1053,11 @@ async function settingsForm(c, form = null, errors = [], saved = false) {
     <h2 class="nojs-only">보안</h2>
     ${c.url.searchParams.has('loggedout') ? '<p class="notice">다른 모든 기기에서 로그아웃했습니다. 이 기기는 로그인 상태가 유지됩니다.</p>' : ''}
     <p class="hint">관리자 로그아웃은 여기서 합니다. PC방·다른 사람 기기 등에서 로그인해 두고 잊었을 때도 사용하세요.</p>
-    <form method="post" action="/settings/logout-all" class="logout-all"
-          onsubmit="return confirm(this.keep_this.value === '1' ? '이 기기를 뺀 다른 모든 기기에서 로그아웃할까요?' : '이 기기를 포함해 모든 기기에서 로그아웃할까요?');">
+    <form method="post" action="/settings/logout-all" class="logout-all">
       <input type="hidden" name="csrf" value="${h(c.csrf)}">
-      <input type="hidden" name="keep_this" value="1">
       <a class="btn" href="/logout?t=${h(c.csrf)}">이 브라우저에서만 로그아웃</a>
-      <button type="submit" class="btn" onclick="this.form.keep_this.value='1'">다른 모든 기기에서 로그아웃</button>
-      <button type="submit" class="btn danger" onclick="this.form.keep_this.value='0'">이 기기 포함 모두 로그아웃</button>
+      <button type="submit" class="btn" name="keep_this" value="1" data-confirm="이 기기를 뺀 다른 모든 기기에서 로그아웃할까요?">다른 모든 기기에서 로그아웃</button>
+      <button type="submit" class="btn danger" name="keep_this" value="0" data-confirm="이 기기를 포함해 모든 기기에서 로그아웃할까요?">이 기기 포함 모두 로그아웃</button>
     </form>
     <p class="hint">· 이 브라우저에서만: 지금 보고 있는 이 브라우저만 로그아웃 (다른 기기는 그대로)<br>
       · 다른 모든 기기: 이 기기만 남기고 전부 로그아웃<br>
@@ -1223,9 +1239,23 @@ async function uploadImage(c) {
     }
   }
 
+  // 휴대폰용 중간 크기 (WebP/JPEG만, 본문 srcset 용). 원본과 같은 이름 + _m
+  let mid = null;
+  const midWidth = parseInt(form.get('mid_width'), 10) || 0;
+  const mf = form.get('mid');
+  if (mf && typeof mf !== 'string' && mf.size > 0 && mf.size < 4 * 1024 * 1024 && midWidth > 0 && midWidth <= 4000) {
+    const mb = new Uint8Array(await mf.arrayBuffer());
+    const mt = sniffImage(mb);
+    if (mt && (mt[0] === 'webp' || mt[0] === 'jpg')) {
+      const mkey = `${sub}/${name}_m.${mt[0]}`;
+      await c.env.BUCKET.put(mkey, mb, { httpMetadata: { ...cache, contentType: mt[1] } });
+      mid = '/uploads/' + mkey;
+    }
+  }
+
   const width = parseInt(form.get('width'), 10) || null;
   const height = parseInt(form.get('height'), 10) || null;
-  return json({ location: '/uploads/' + key, width, height, thumb });
+  return json({ location: '/uploads/' + key, width, height, thumb, mid, midWidth: mid ? midWidth : null });
 }
 
 // ---------- 이미지 제공 (R2 → 브라우저) ----------
@@ -1363,7 +1393,7 @@ async function cleanImages(c) {
   <p><b>${unused.length}개</b> · ${fmtSize(total)} <span class="hint">(목록 썸네일 포함)</span></p>
   <ul class="img-grid">${preview.map((x) => `<li><img src="/uploads/${h(x.key)}" alt="" loading="lazy"></li>`).join('')}</ul>
   ${photos.length > preview.length ? `<p class="hint">사진 ${photos.length}장 중 ${preview.length}장만 미리 보여줍니다.</p>` : ''}
-  <form method="post" action="/settings/images" onsubmit="return confirm('안 쓰는 사진 ${unused.length}개를 지울까요? 되돌릴 수 없습니다.');">
+  <form method="post" action="/settings/images" data-confirm="안 쓰는 사진 ${unused.length}개를 지울까요? 되돌릴 수 없습니다.">
     <input type="hidden" name="csrf" value="${h(c.csrf)}">
     <div class="actions"><a class="btn" href="/settings#manage">돌아가기</a><button type="submit" class="btn danger">모두 지우기</button></div>
   </form>` : `<p class="notice">정리할 사진이 없습니다.</p><p><a class="btn" href="/settings#manage">돌아가기</a></p>`}

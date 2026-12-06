@@ -327,6 +327,16 @@ async function startSite() {
     await A.goto(B + '/settings/update');
     check('다시 설치 기록은 "다시 설치"로 표시', (await A.locator('.update-history li').first().innerText()).includes(`${CUR} 다시 설치`));
     check('다시 설치 뒤에도 되돌리기 버튼은 업데이트 전 버전(0.9.0) 기준', (await A.locator('[data-update-rollback]').innerText()).includes('0.9.0'));
+    // 버튼이 아닌 방법(직접 배포)으로 버전이 바뀌면: "직접 배포" 기록이 생기고 되돌리기 버튼은 숨김, 새 버전 알림 기록은 지움
+    //   (마지막 버튼 업데이트는 0.9.0 으로 갔는데, 사이트에는 직접 배포한 CUR 가 돌기 시작한 상황)
+    const lastBtn = JSON.stringify({ from: '0.8.0', to: '0.9.0', at: Date.now(), prev: 'v-x' });
+    d1(`UPDATE settings SET v = '[${lastBtn},' || substr(v, 2) WHERE k = 'update_history'`);
+    d1(`UPDATE settings SET v = '0.9.0' WHERE k = 'code_version'`);
+    d1(`INSERT INTO settings (k, v) VALUES ('update_notice', '{"at":${Date.now()},"latest":"9.9.9"}') ON CONFLICT(k) DO UPDATE SET v = excluded.v`);
+    await A.goto(B + '/');
+    await A.goto(B + '/settings/update');
+    check('직접 배포 기록', (await A.locator('.update-history li').first().innerText()).includes(`0.9.0 → ${CUR} (직접 배포)`));
+    check('직접 배포 뒤에는 되돌리기 버튼 없음', (await A.locator('[data-update-rollback]').count()) === 0);
 
     // 다른 사람이 Cloudflare 요청을 흉내 낼 수 없음: 토큰은 서버에만, 화면에는 나오지 않음
     check('화면에 API 토큰이 드러나지 않음', !(await A.content()).includes(TOKEN));

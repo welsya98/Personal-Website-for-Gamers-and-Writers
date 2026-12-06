@@ -28,7 +28,7 @@ export const titleFontOf = (v) => (TITLE_FONTS.some(([k]) => k === v) ? v : 'pre
 export async function loadSite(env) {
   let s = {};
   try {
-    const { results } = await env.DB.prepare("SELECT k, v FROM settings WHERE k NOT IN ('home_html', 'update_job', 'update_history', 'update_manifest')").all(); // 업데이트 작업 기록은 매 요청마다 읽을 필요 없음
+    const { results } = await env.DB.prepare("SELECT k, v FROM settings WHERE k NOT IN ('home_html', 'update_job', 'update_history', 'update_manifest', 'error_log')").all(); // 업데이트 작업 기록은 매 요청마다 읽을 필요 없음
     s = Object.fromEntries(results.map((r) => [r.k, r.v]));
   } catch (e) {
     if (!/no such table/i.test(String(e && e.message))) throw e; // 설치 전
@@ -78,7 +78,8 @@ export async function loadSite(env) {
     schemaVersion: parseInt(s.schema_version, 10) || 0,
     codeVersion: s.code_version || '',
     updateNotice: s.update_notice || '',            // 새 버전 알림: 마지막으로 GitHub 에 물어본 결과 (updater.js)
-    updateDismissed: s.update_notice_dismissed || '', // 새 버전 알림: 관리자가 닫은 버전 // 이 DB 를 마지막으로 쓴 사이트 코드의 버전 (배포 전 확인 scripts/check-version.mjs 가 읽음)
+    updateDismissed: s.update_notice_dismissed || '', // 새 버전 알림: 관리자가 닫은 버전
+    errorUnseen: s.error_unseen || '0',             // 관리자가 아직 확인하지 않은 서버 오류 수 (errors.js) // 이 DB 를 마지막으로 쓴 사이트 코드의 버전 (배포 전 확인 scripts/check-version.mjs 가 읽음)
   };
 }
 
@@ -259,6 +260,12 @@ export async function setSetting(env, key, value) {
 }
 
 // ---------- 응답 공통 보안 헤더 (app.js·comments.js 가 함께 씀) ----------
+const CSP_BASE = "object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'";
+/**
+ * 화면(HTML) 응답용 콘텐츠 보안 정책: 위 기본값 + 스크립트는 이 사이트의 파일과, 이번 응답에 직접 넣은 스크립트(nonce)만.
+ * → 글 본문에 <script> 나 onclick 같은 코드가 들어가 있어도(관리자 비밀번호가 털린 경우 등) 방문자 브라우저에서 실행되지 않음
+ */
+export const pageCsp = (nonce) => `${CSP_BASE}; script-src 'self' 'nonce-${nonce}'`;
 /** JSON 응답 (저장하지 않음) */
 export function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -279,7 +286,7 @@ export function baseHeaders(extra = {}) {
     // 화면을 바꾸지 않는 최소한의 콘텐츠 보안 정책: 플러그인(object·embed) 금지, <base> 로 주소 기준 바꾸기 금지,
     // 다른 사이트가 이 사이트를 액자(iframe)에 넣기 금지, 폼은 이 사이트로만 보냄.
     // (인라인 스크립트·외부 글꼴·유튜브 영상은 그대로 동작. 사진 응답은 serveUpload 가 더 엄격한 값으로 덮어씀)
-    'Content-Security-Policy': "object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'",
+    'Content-Security-Policy': CSP_BASE,
     ...extra,
   };
 }

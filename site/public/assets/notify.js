@@ -1,6 +1,7 @@
 /* 관리자 알림 팝업
    - 새 댓글: 닫기(×) = 이번만 숨김, 모두 확인 / 댓글 누르기 = 다시 알리지 않음
-   - 새 버전: 닫기(×) = 이 버전은 다시 알리지 않음, "업데이트 화면으로" = 그대로 이동 */
+   - 새 버전: 닫기(×) = 이 버전은 다시 알리지 않음, "업데이트 화면으로" = 그대로 이동
+   - 서버 오류: 닫기(×) = 이번만 숨김 */
 (function () {
   'use strict';
   function hide(box) {
@@ -24,6 +25,10 @@
       if (e.target.closest('[data-notify-go]')) { markSeen(); } // 링크 이동은 그대로 진행
     });
   }
+
+  // 서버 오류: 닫기(×) = 이번만 숨김 (기록 화면의 "모두 확인"으로 끔)
+  var err = document.getElementById('notify-error');
+  if (err) err.addEventListener('click', function (e) { if (e.target.closest('[data-notify-hide]')) hide(err); });
 
   var up = document.getElementById('notify-update');
   if (up) {

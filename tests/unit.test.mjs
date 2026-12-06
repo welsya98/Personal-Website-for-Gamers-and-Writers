@@ -159,3 +159,27 @@ test('업데이트 설정: workers.dev 주소에서 Worker 이름 알아내기, 
   assert.ok(prod.cfApi.startsWith('https://api.cloudflare.com/') && prod.github === 'https://github.com');
   assert.equal(updateSetup(over, new URL('http://localhost:8788/')).cfApi, 'https://evil.example');
 });
+
+test('서버 오류 기록: 최근 20건 · 확인 안 한 수 · 웹후크는 10분에 한 번', async () => {
+  const { recordError } = await import('../site/src/errors.js');
+  const store = new Map();
+  const stmt = (sql, args = []) => ({
+    bind: (...a) => stmt(sql, a),
+    first: async () => (store.has(args[0]) ? { v: store.get(args[0]) } : null),
+    run: async () => { store.set(args[0], args[1]); },
+  });
+  const env = { DB: { prepare: (sql) => stmt(sql), batch: async (ss) => { for (const x of ss) await x.run(); } }, ALERT_WEBHOOK: 'https://hook.example/x' };
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (u, init) => { sent.push(JSON.parse(init.body)); return new Response('ok'); };
+  try {
+    for (let i = 0; i < 25; i++) await recordError(env, new URL('https://a.example/post?id=' + i + '&q=비밀'), new Error('오류 ' + i));
+  } finally { globalThis.fetch = realFetch; }
+  const log = JSON.parse(store.get('error_log'));
+  assert.equal(log.length, 20);
+  assert.equal(log[0].msg, '오류 24');
+  assert.equal(log[0].path, '/post'); // 주소는 경로만 (검색어 등은 남기지 않음)
+  assert.equal(store.get('error_unseen'), '25');
+  assert.equal(sent.length, 1); // 10분에 한 번
+  assert.match(sent[0].content, /서버 오류 1건/);
+});

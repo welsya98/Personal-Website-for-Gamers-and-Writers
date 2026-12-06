@@ -113,7 +113,7 @@ ${site.accentColor ? `<style>/* 설정에서 고른 포인트 색 (다크 모드
 :root{--accent:${site.accentColor}}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--accent:color-mix(in srgb,${site.accentColor} 60%,#fff)}}
 :root[data-theme="dark"]{--accent:color-mix(in srgb,${site.accentColor} 60%,#fff)}</style>` : ''}
-<script>(function(){try{var t=localStorage.getItem('theme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
+<script nonce="${h(c.nonce || '')}">(function(){try{var t=localStorage.getItem('theme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(e){}})();</script>
 </head>
 <body class="${h(o.bodyClass || '')}">
 ${banner(site)}
@@ -150,7 +150,7 @@ ${body}
   </div>
 </footer>
 </div>
-${c.notify || c.updateNotify ? `<div class="notify-stack">${c.updateNotify || ''}${c.notify || ''}</div>\n<script src="/assets/notify.js?v=${ASSET_VER}"></script>` : ''}
+${c.notify || c.updateNotify || c.errorNotify ? `<div class="notify-stack">${c.errorNotify || ''}${c.updateNotify || ''}${c.notify || ''}</div>\n<script src="/assets/notify.js?v=${ASSET_VER}"></script>` : ''}
 <script src="/assets/site.js?v=${ASSET_VER}"></script>
 ${o.extraScripts || ''}
 </body>
