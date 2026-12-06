@@ -341,7 +341,7 @@ npx wrangler deploy
 </summary>
 
 ### `npm.ps1` / `npx.ps1` 파일을 로드할 수 없습니다 (Windows)
-Windows가 처음에는 터미널 스크립트 실행을 막아 두기 때문입니다. 터미널에서 아래를 한 번 실행하고, 묻는 말에 `Y`를 입력하세요.
+Windows가 처음에는 터미널 스크립트 실행을 막아 두기 때문입니다. 터미널에서 아래를 한 번 실행하고, 묻는 말에 `Y`를 입력한 뒤 Enter를 치세요.
 ```powershell
 Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 ```
@@ -364,7 +364,7 @@ npm install
 <br>
 
 ### 비밀번호를 잊었어요
-터미널에서 아래 코드를 입력하고 Enter를 칩니다. 관리자 비밀번호를 초기화한 뒤 `https://내 주소/install`에서 새로운 비밀번호를 지정할 수 있습니다.<br>
+터미널에서 아래 명령을 입력하고 Enter를 칩니다. 관리자 비밀번호를 초기화한 뒤 `https://내 주소/install`에서 새로운 비밀번호를 지정할 수 있습니다.<br>
 처음 설치 시와 마찬가지로 타인의 무단 비밀번호 설정을 막기 위하여 **곧바로** 새로운 비밀번호를 지정하세요.
 ```powershell
 npx wrangler d1 execute site --remote --command "DELETE FROM settings WHERE k='admin_hash'"
@@ -372,23 +372,23 @@ npx wrangler d1 execute site --remote --command "DELETE FROM settings WHERE k='a
 <br>
 
 ### 버전 업데이트에 실패했어요
-사이트는 예전 버전 그대로이니 안심하세요. 알림 메시지에 따라:
-- **API 토큰이 맞지 않거나 권한이 부족합니다**: 토큰을 지웠거나 기한이 지났거나 권한이 다릅니다. 업데이트용 API 토큰을 새로 만들어 `npx wrangler secret put CF_API_TOKEN`으로 다시 넣으세요.
-- **서명이 맞지 않아 설치하지 않습니다**: 제작자가 만든 파일이 아닐 수 있습니다. 설치하지 말고 제작자에게 알려 주세요.
+사이트는 예전 버전 그대로이니 안심하세요. 알림 메시지에 따라 다른 원인이 존재합니다.
+- **API 토큰이 맞지 않거나 권한이 부족합니다**: 토큰을 지웠거나 기한이 지났거나 권한이 다릅니다. 업데이트용 API 토큰을 새로 만들어 터미널에서 `npx wrangler secret put CF_API_TOKEN`으로 다시 넣으세요.
+- **서명이 맞지 않아 설치하지 않습니다**: 제작자가 만든 파일이 아닐 수 있습니다. **절대로** 설치하지 말고 제작자에게 알려 주세요.
 - **GitHub·Cloudflare에 연결하지 못했습니다**: 일시적인 문제입니다. 잠시 후 다시 시도하세요.
 <br>
 
 ### 업데이트 설정에 ✕ 표시가 있어요
 - **Cloudflare API 토큰**: [3-12. 사이트에 토큰 넣기](#3-12-사이트에-토큰-넣기) 단계를 다시 시도해 보세요.
-- **Cloudflare 계정 ID**: `wrangler.toml`의 `CF_ACCOUNT_ID`를 확인하고 `npx wrangler deploy`를 실행하세요.
-- **이 사이트의 Worker 이름**: 내 도메인 주소로 관리자 페이지에 들어갔을 때 나옵니다. `wrangler.toml`의 `# CF_WORKER_NAME = "site"` 줄 맨 앞의 `#`을 지우고(`site` 자리에는 `wrangler.toml` 맨 위 `name` 값) `npx wrangler deploy`를 실행하세요.
+- **Cloudflare 계정 ID**: `wrangler.toml` 파일의 `CF_ACCOUNT_ID`를 확인하고 터미널에서 `npx wrangler deploy`를 실행하세요.
+- **이 사이트의 Worker 이름**: 내 도메인 주소로 관리자 페이지에 들어갔을 때 나옵니다. `wrangler.toml` 파일 내 `# CF_WORKER_NAME = "site"` 줄 맨 앞의 `#`을 지우고(`site` 자리에는 맨 윗줄의 `name`과 같은 값을 넣어야 합니다) 터미널에서 `npx wrangler deploy`를 실행하세요.
 <br>
 
 ### 내 도메인으로 들어가면 `ERR_SSL_VERSION_OR_CIPHER_MISMATCH`가 나와요
 Cloudflare가 아직 도메인의 보안 인증서(HTTPS)를 만들지 않았습니다. 도메인을 연결하고 보통 15분~몇 시간(길면 24시간) 안에 저절로 만들어집니다.
-1. 그동안 workers.dev 주소로도 들어갈 수 없다면, `wrangler.toml`의 `CANONICAL_HOST` 줄 맨 앞에 다시 `#`을 붙이고 `npx wrangler deploy`를 실행하세요.
-2. [Cloudflare 대시보드](https://dash.cloudflare.com/) → 내 도메인 → **SSL/TLS**에서 암호화 모드가 **꺼짐(Off)** 이 아닌지, **에지 인증서**의 Universal SSL이 켜져 있고 상태가 **활성**인지 확인하세요.
-3. 도메인이 열리면 `CANONICAL_HOST`의 `#`을 다시 지우고 `npx wrangler deploy`를 실행하세요.
+1. 그동안 workers.dev 주소로도 들어갈 수 없다면, `wrangler.toml` 파일의 `CANONICAL_HOST` 줄 맨 앞에 다시 `#`을 붙이고 터미널에서 `npx wrangler deploy`를 실행하세요.
+2. [Cloudflare 대시보드](https://dash.cloudflare.com/) → 내 도메인 → **SSL/TLS**에서 암호화 모드가 **꺼짐(Off)** 이 아닌지, **에지 인증서**의 Universal SSL이 켜져 있고 상태가 **활성**인지 확인해 보세요.
+3. 도메인이 열리면 `CANONICAL_HOST`의 `#`을 다시 지우고 터미널에서 `npx wrangler deploy`를 실행하세요.
 <br>
 
 ### "로그인 시도가 너무 많습니다" 라고 나와요
@@ -398,7 +398,7 @@ Cloudflare가 아직 도메인의 보안 인증서(HTTPS)를 만들지 않았습
 ### 다른 PC에서 로그인해 두고 잊었어요
 설정 → 관리 탭 → 보안 → **다른 모든 기기에서 로그아웃** 혹은 **이 기기 포함 모두 로그아웃**<br>
 서명 비밀값을 바꿔 기존 로그인을 끊는 기능입니다.<br>
-> 이 기기에서만 로그아웃하려면 `이 브라우저에서만 로그아웃` 버튼을 누르세요.
+> 사용 기기에서만 로그아웃하려면 `이 브라우저에서만 로그아웃` 버튼을 누르세요.
 
 <br>
 
