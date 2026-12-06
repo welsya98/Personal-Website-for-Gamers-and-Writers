@@ -1,7 +1,9 @@
 // 프로필 페이지: 정해진 틀(사진·닉네임·소개·좋아하는 것·키워드·기록)로 쓰고 보여주기
+import { ASSET_VER } from './config.js';
 import {
-  h, mbSubstr, getSetting, csrfOk, normColor, colorField, DEFAULT_PF_SOFT, DEFAULT_PF_INK,
+  h, mbSubstr, getSetting, upsertStmt, normColor, colorField, DEFAULT_PF_SOFT, DEFAULT_PF_INK,
 } from './lib.js';
+import { page, notFound, redirect, requireAdmin, requireCsrf } from './http.js';
 
 const LIMITS = {
   eyebrow: 40, nickname: 30, tagline: 120, title: 30, intro: 3000,
@@ -83,7 +85,7 @@ function renderProfileHtml(c, p) {
   </section>`).join('\n')}`;
 }
 
-export async function profilePage(c, { page, notFound }) {
+export async function profilePage(c) {
   const admin = c.session.admin;
   if (!c.site.profileEnabled && !admin) return notFound(c);
   // 아직 저장한 적이 없으면 빈 틀 (방문자에게는 404, 관리자에게는 빈 페이지)
@@ -97,7 +99,8 @@ export async function profilePage(c, { page, notFound }) {
 }
 
 // ---------- 편집 ----------
-export async function profileForm(c, { page }, draft = null, errors = []) {
+export async function profileForm(c, draft = null, errors = []) {
+  requireAdmin(c);
   const saved = await loadProfile(c.env);
   // 처음 편집할 때 닉네임 칸은 비워 둠 (예시 문구 '무명'이 보이고, 비운 채 저장하면 '무명'으로 표시)
   const p = draft || saved || normalize({ eyebrow: "HELLO, I'M" });
@@ -192,7 +195,7 @@ export async function profileForm(c, { page }, draft = null, errors = []) {
 </div>`;
   return page(c, {
     title: '프로필 페이지 편집', noIndex: true, mainClass: 'container',
-    extraScripts: `<script src="/assets/profile-edit.js?v=${c.assetVer}"></script>`,
+    extraScripts: `<script src="/assets/profile-edit.js?v=${ASSET_VER}"></script>`,
   }, body);
 }
 
@@ -202,16 +205,17 @@ const rowBtns = `<span class="pe-btns">
         <button type="button" class="btn sm danger" data-act="del">삭제</button>
       </span>`;
 
-export async function profileSave(c, helpers) {
+export async function profileSave(c) {
+  requireAdmin(c);
   const f = await c.request.formData();
-  if (!(await csrfOk(c.session, f.get('csrf')))) return helpers.badRequest();
+  await requireCsrf(c, f.get('csrf'));
   let raw;
   try { raw = JSON.parse(String(f.get('profile_json') || '')); } catch { raw = null; }
   const p = normalize(raw);
-  if (!p) return profileForm(c, helpers, null, ['내용을 읽지 못했습니다. 페이지를 새로고침한 뒤 다시 시도하세요.']);
+  if (!p) return profileForm(c, null, ['내용을 읽지 못했습니다. 페이지를 새로고침한 뒤 다시 시도하세요.']);
   await c.env.DB.batch([
-    helpers.upsert(c.env, 'profile_data', JSON.stringify(p)),
-    helpers.upsert(c.env, 'profile_has_content', hasContent(p) ? '1' : '0'),
+    upsertStmt(c.env, 'profile_data', JSON.stringify(p)),
+    upsertStmt(c.env, 'profile_has_content', hasContent(p) ? '1' : '0'),
   ]);
-  return helpers.redirect('/about');
+  return redirect('/about');
 }

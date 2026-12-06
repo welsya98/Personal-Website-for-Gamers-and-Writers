@@ -424,6 +424,34 @@ async function startServer() {
   check('업로드: 중간 크기 사진도 저장', /_m\.jpg$/.test(midUp.mid || '') && midUp.midWidth === 1280, JSON.stringify(midUp));
   const midGet = await V.request.get(B + midUp.mid);
   check('중간 크기 사진 열림', midGet.status() === 200);
+  // 끌어다 놓기·붙여넣기처럼 편집기가 직접 올린 큰 사진에도 srcset 이 붙음
+  await A.goto(B + '/write?cat=' + DIARY);
+  await A.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+  const pasted = await A.evaluate(async () => {
+    const ed = tinymce.get('editor-area');
+    const cv = document.createElement('canvas'); cv.width = 2000; cv.height = 1000;
+    const x = cv.getContext('2d'); for (let i = 0; i < 40; i++) { x.fillStyle = `hsl(${i * 9},70%,50%)`; x.fillRect(i * 50, 0, 50, 1000); }
+    const blob = await new Promise((r) => cv.toBlob(r, 'image/png'));
+    const info = ed.editorUpload.blobCache.create('paste' + Date.now(), blob, btoa('x'));
+    ed.editorUpload.blobCache.add(info);
+    ed.setContent('<p><img src="' + info.blobUri() + '"></p>');
+    await ed.uploadImages();
+    await new Promise((r) => setTimeout(r, 800));
+    const img = ed.getBody().querySelector('img');
+    return { src: img.getAttribute('src'), srcset: img.getAttribute('srcset') || '', width: img.getAttribute('width') };
+  });
+  check('끌어다 놓기·붙여넣기 사진에도 srcset·크기', /^\/uploads\//.test(pasted.src) && /_m\.(webp|jpg) 1280w/.test(pasted.srcset) && pasted.srcset.includes(pasted.src + ' 2000w') && pasted.width === '2000', JSON.stringify(pasted));
+  await A.evaluate(() => tinymce.get('editor-area').setDirty(false));
+
+  // 조회수: 헤더만 묻는 HEAD 요청은 세지 않음
+  const viewsOf = (id) => (d1(`SELECT views FROM posts WHERE id = ${id}`).match(/"views": (\d+)/) || [])[1];
+  const vBefore = viewsOf(evilId);
+  const headCtx = await b.newContext({ userAgent: UA });
+  for (let i = 0; i < 3; i++) await headCtx.request.head(B + '/post?id=' + evilId);
+  const vAfterHead = viewsOf(evilId);
+  await headCtx.request.get(B + '/post?id=' + evilId);
+  await headCtx.close();
+  check('조회수: HEAD 요청은 안 셈 (GET 은 셈)', vBefore === vAfterHead && Number(viewsOf(evilId)) === Number(vBefore) + 1, `${vBefore} → HEAD ${vAfterHead} → GET ${viewsOf(evilId)}`);
 
   // ---------- 19. 서버 오류 알림: 팝업 → 기록 화면 → 모두 확인 ----------
   d1(`INSERT INTO settings (k, v) VALUES ('error_log', '[{"at":${Date.now()},"path":"/post","msg":"시험용 오류"}]'), ('error_unseen', '1') ON CONFLICT(k) DO UPDATE SET v = excluded.v`);
@@ -438,6 +466,26 @@ async function startServer() {
   check('모두 확인 → 팝업 사라짐', (await A.locator('#notify-error').count()) === 0);
   r = await V.goto(B + '/settings/errors');
   check('방문자: 오류 기록 화면은 로그인으로', V.url().includes('/login'));
+  // 본문이 없는 화면(설정 등)에서도 되돌릴 수 없는 버튼은 확인 창을 띄움 — 취소하면 그대로, 확인하면 실행
+  await A.goto(B + '/settings/errors');
+  let asked = 0;
+  A.once('dialog', (d) => { asked++; d.dismiss(); });
+  await A.click('button[name=clear]'); await A.waitForTimeout(500);
+  check('설정 화면 확인 창: 취소하면 지우지 않음', asked === 1 && (await A.locator('.error-log').count()) === 1, `확인 창 ${asked}번`);
+  A.once('dialog', (d) => { asked++; d.accept(); });
+  await Promise.all([A.waitForNavigation(), A.click('button[name=clear]')]);
+  check('설정 화면 확인 창: 확인하면 지움', asked === 2 && (await A.content()).includes('기록된 오류가 없습니다'));
+
+  // ---------- 20. 로그인 시도 제한: 동시에 여러 번 보내도 5번까지만 비밀번호를 확인 ----------
+  d1('DELETE FROM login_fails');
+  const bruteCtx = await b.newContext({ userAgent: UA });
+  const tries = await Promise.all(Array.from({ length: 12 }, (_, i) => bruteCtx.request.post(B + '/login', { form: { password: 'wrong-' + i, next: '/' } }).then((x) => x.text())));
+  const checked = tries.filter((t) => /번 더 틀리면|5번 틀렸습니다/.test(t)).length;
+  const locked = tries.filter((t) => t.includes('로그인 시도가 너무 많습니다')).length;
+  check('동시 로그인 시도: 5번까지만 확인, 나머지는 잠김', checked === 5 && locked === 7, `확인 ${checked} · 잠김 ${locked}`);
+  check('잠긴 시도는 기록에 남지 않음 (잠금이 늘어나지 않게)', /"n": 5\b/.test(d1('SELECT COUNT(*) AS n FROM login_fails')));
+  await bruteCtx.close();
+  d1('DELETE FROM login_fails');
 
   // ---------- 결과 ----------
   const failed = results.filter((x) => !x.ok);

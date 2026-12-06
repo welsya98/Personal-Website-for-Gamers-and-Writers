@@ -16,20 +16,40 @@ async function readLog(env) {
   try { const v = JSON.parse((await getSetting(env, LOG_KEY)) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
 }
 
+// 기록·개수·알림 시각은 모두 "DB 안에서 한 문장으로" 고침 (읽어서 고친 뒤 다시 쓰면, 동시에 난 오류끼리 서로 덮어써 하나가 빠짐)
+// 기록 맨 앞에 새 오류를 넣고 최근 KEEP 건만 남김 (?1 = 키, ?2 = 새 오류 JSON, ?3 = KEEP)
+const LOG_SQL = `INSERT INTO settings (k, v) VALUES (?1, json_array(json(?2)))
+  ON CONFLICT(k) DO UPDATE SET v = (
+    SELECT json_group_array(json(x)) FROM (
+      SELECT x FROM (
+        SELECT ?2 AS x, -1 AS o
+        UNION ALL
+        SELECT value, CAST(key AS INTEGER) FROM json_each(CASE WHEN json_valid(settings.v) AND json_type(settings.v) = 'array' THEN settings.v ELSE '[]' END)
+      ) ORDER BY o LIMIT ?3
+    )
+  )`;
+// 확인 안 한 오류 수 +1 (늘린 뒤의 값을 돌려받음)
+const UNSEEN_SQL = `INSERT INTO settings (k, v) VALUES (?1, '1')
+  ON CONFLICT(k) DO UPDATE SET v = CAST(CAST(v AS INTEGER) + 1 AS TEXT) RETURNING v`;
+// 웹후크 차례 잡기: 마지막 알림이 ?3 이전일 때만 지금 시각(?2)으로 바꿈 → 바뀐 요청 하나만 알림을 보냄
+const ALERT_SQL = `INSERT INTO settings (k, v) VALUES (?1, ?2)
+  ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE CAST(v AS INTEGER) <= ?3`;
+
 /** 오류 기록 (+ 웹후크 알림). 기록 자체가 실패해도(DB 문제 등) 조용히 넘어감 */
 export async function recordError(env, url, err) {
   try {
     const msg = String((err && err.message) || err || '알 수 없는 오류').replace(/\s+/g, ' ').slice(0, 300);
     const entry = { at: Date.now(), path: String(url && url.pathname || '').slice(0, 200), msg };
-    const log = await readLog(env);
-    log.unshift(entry);
-    const unseen = (parseInt(await getSetting(env, UNSEEN_KEY), 10) || 0) + 1;
-    await env.DB.batch([upsertStmt(env, LOG_KEY, JSON.stringify(log.slice(0, KEEP))), upsertStmt(env, UNSEEN_KEY, String(unseen))]);
+    const [, counted] = await env.DB.batch([
+      env.DB.prepare(LOG_SQL).bind(LOG_KEY, JSON.stringify(entry), KEEP),
+      env.DB.prepare(UNSEEN_SQL).bind(UNSEEN_KEY),
+    ]);
+    const unseen = parseInt(counted.results[0] && counted.results[0].v, 10) || 1;
     const hook = String(env.ALERT_WEBHOOK || '').trim();
     if (/^https:\/\//.test(hook)) {
-      const last = parseInt(await getSetting(env, ALERT_AT_KEY), 10) || 0;
-      if (Date.now() - last >= ALERT_EVERY) {
-        await upsertStmt(env, ALERT_AT_KEY, String(Date.now())).run();
+      const now = Date.now();
+      const turn = await env.DB.prepare(ALERT_SQL).bind(ALERT_AT_KEY, String(now), now - ALERT_EVERY).run();
+      if (turn.meta.changes) {
         const text = `[${url && url.hostname}] 서버 오류 ${unseen}건 (확인 안 함)\n최근: ${entry.path} — ${msg}`;
         // 디스코드는 content, 슬랙은 text 를 읽음
         await fetch(hook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: text, text }) });

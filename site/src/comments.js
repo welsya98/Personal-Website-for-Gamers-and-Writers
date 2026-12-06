@@ -234,13 +234,12 @@ export async function handleComment(c) {
     if (Array.from(pw).length < PW_MIN) return fail('pwshort');
     if ([adminName(c), '관리자', '운영자', 'admin'].some((x) => x.toLowerCase() === name.toLowerCase())) return fail('name');
 
-    const recent = await db.prepare(
-      'SELECT COUNT(*) AS n FROM comments WHERE ip_hash = ? AND created_at >= ?').bind(ip, minutesAgo(RATE_WINDOW_MIN)).first();
-    if (recent.n >= RATE_LIMIT) return fail('rate');
-
+    // 도배 제한: 개수 세기와 저장을 한 문장으로 (따로 하면 동시에 보낸 댓글들이 모두 "아직 0개"를 보고 통과함)
     const r = await db.prepare(
-      'INSERT INTO comments (post_id, name, pw_hash, content, is_secret, ip_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).bind(postId, name, await hashPassword(pw), content, f.get('secret') ? 1 : 0, ip, now).run();
+      `INSERT INTO comments (post_id, name, pw_hash, content, is_secret, ip_hash, created_at)
+       SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM comments WHERE ip_hash = ? AND created_at >= ?) < ?`
+    ).bind(postId, name, await hashPassword(pw), content, f.get('secret') ? 1 : 0, ip, now, ip, minutesAgo(RATE_WINDOW_MIN), RATE_LIMIT).run();
+    if (!r.meta.changes) return fail('rate');
     return go(back, '#c' + r.meta.last_row_id);
   }
 
@@ -250,15 +249,17 @@ export async function handleComment(c) {
   const here = '#c' + id;
 
   // 방문자 비밀번호 확인 (틀린 횟수 제한 + 틀리면 1초 지연으로 무작위 대입 방지)
+  // 로그인과 같은 방식: 이번 시도를 먼저 기록하고 세어서, 동시에 여러 개를 보내도 제한을 넘지 못하게.
+  // 맞았거나 이미 잠겨 있으면 이번 기록은 지움 (틀린 시도만 남음)
   const checkPw = async () => {
-    const fails = await db.prepare(
-      'SELECT COUNT(*) AS n FROM comment_fails WHERE ip_hash = ? AND created_at >= ?').bind(ip, minutesAgo(RATE_WINDOW_MIN)).first();
-    if (fails.n >= FAIL_LIMIT) return 'locked';
-    if (!cm.is_admin && cm.pw_hash && await verifyPassword(String(f.get('password') ?? ''), cm.pw_hash)) return 'ok';
-    await db.batch([
-      db.prepare('INSERT INTO comment_fails (ip_hash, created_at) VALUES (?, ?)').bind(ip, now),
+    const [mine, , counted] = await db.batch([
+      db.prepare('INSERT INTO comment_fails (ip_hash, created_at) VALUES (?, ?) RETURNING rowid AS id').bind(ip, now),
       db.prepare('DELETE FROM comment_fails WHERE created_at < ?').bind(minutesAgo(60)),
+      db.prepare('SELECT COUNT(*) AS n FROM comment_fails WHERE ip_hash = ? AND created_at >= ?').bind(ip, minutesAgo(RATE_WINDOW_MIN)),
     ]);
+    const forget = () => db.prepare('DELETE FROM comment_fails WHERE rowid = ?').bind(mine.results[0].id).run();
+    if (counted.results[0].n > FAIL_LIMIT) { await forget(); return 'locked'; }
+    if (!cm.is_admin && cm.pw_hash && await verifyPassword(String(f.get('password') ?? ''), cm.pw_hash)) { await forget(); return 'ok'; }
     await new Promise((r) => setTimeout(r, 1000));
     return 'pw';
   };

@@ -76,10 +76,10 @@ export async function loadSite(env) {
     adminHash: s.admin_hash ?? null,
     // DB 구조 변경 번호 (migrate.js). 없으면 0
     schemaVersion: parseInt(s.schema_version, 10) || 0,
-    codeVersion: s.code_version || '',
+    codeVersion: s.code_version || '',              // 이 DB 를 마지막으로 쓴 사이트 코드의 버전 (배포 전 확인 scripts/check-version.mjs 가 읽음)
     updateNotice: s.update_notice || '',            // 새 버전 알림: 마지막으로 GitHub 에 물어본 결과 (updater.js)
     updateDismissed: s.update_notice_dismissed || '', // 새 버전 알림: 관리자가 닫은 버전
-    errorUnseen: s.error_unseen || '0',             // 관리자가 아직 확인하지 않은 서버 오류 수 (errors.js) // 이 DB 를 마지막으로 쓴 사이트 코드의 버전 (배포 전 확인 scripts/check-version.mjs 가 읽음)
+    errorUnseen: s.error_unseen || '0',             // 관리자가 아직 확인하지 않은 서버 오류 수 (errors.js)
   };
 }
 
@@ -283,9 +283,9 @@ export function baseHeaders(extra = {}) {
     'Strict-Transport-Security': 'max-age=31536000',
     // 쓰지 않는 기기 기능(카메라·마이크·위치·결제·USB 등)은 이 사이트에서 아예 못 쓰게
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), interest-cohort=()',
-    // 화면을 바꾸지 않는 최소한의 콘텐츠 보안 정책: 플러그인(object·embed) 금지, <base> 로 주소 기준 바꾸기 금지,
+    // 기본 콘텐츠 보안 정책: 플러그인(object·embed) 금지, <base> 로 주소 기준 바꾸기 금지,
     // 다른 사이트가 이 사이트를 액자(iframe)에 넣기 금지, 폼은 이 사이트로만 보냄.
-    // (인라인 스크립트·외부 글꼴·유튜브 영상은 그대로 동작. 사진 응답은 serveUpload 가 더 엄격한 값으로 덮어씀)
+    // 화면(HTML) 응답은 htmlResponse 가 스크립트 제한(nonce, 위 pageCsp)을 더한 값으로, 사진 응답은 serveUpload 가 더 엄격한 값으로 덮어씀
     'Content-Security-Policy': CSP_BASE,
     ...extra,
   };

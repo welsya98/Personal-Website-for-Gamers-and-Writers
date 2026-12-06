@@ -49,24 +49,33 @@ const PW_CHANGE_BUCKET = 'pwchange';
 
 /**
  * 관리자 비밀번호 확인 + 시도 제한 (로그인·비밀번호 변경 공통).
- * bucket(틀린 횟수를 세는 칸)에서 10분 안에 5번 틀리면 10분 동안 맞혀 보지 못함. 틀리면 1초 쉼(무작위 대입을 느리게)
+ * bucket(시도 횟수를 세는 칸)에서 10분 안에 5번 틀리면 10분 동안 맞혀 보지 못함. 틀리면 1초 쉼(무작위 대입을 느리게)
+ * 순서: ① 이번 시도를 먼저 기록하고 ② 그 기록까지 포함해 세고 ③ 5번 안쪽일 때만 비밀번호를 확인 (맞으면 기록 지움).
+ *   → 같은 곳에서 수십 개를 동시에 보내도 각 요청이 앞선 요청의 기록을 보게 되어(D1 은 쓰기를 차례로 처리), 5번까지만 확인함.
+ *     (먼저 세고 나중에 기록하면, 동시에 들어온 요청이 모두 "아직 0번"을 읽고 통과해 버림)
+ *   이미 잠겨 있으면 이번 기록은 지움 → 잠긴 동안 계속 시도해도 잠금이 늘어나지 않고, 5번째로 틀린 때부터 10분 뒤에 풀림
  * → { ok } / { ok: false, wasLocked(이미 잠겨 있었음), left(남은 기회) }
  */
 async function checkAdminPassword(c, password, bucket) {
   const db = c.env.DB;
-  const since = Math.floor(Date.now() / 1000) - LOGIN_LOCK_SEC;
-  const fails = await db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(bucket, since).first();
-  if (fails.n >= LOGIN_MAX_FAILS) return { ok: false, wasLocked: true, left: 0 };
+  const now = Math.floor(Date.now() / 1000);
+  const since = now - LOGIN_LOCK_SEC;
+  const [mine, , counted] = await db.batch([
+    db.prepare('INSERT INTO login_fails (ip_hash, t) VALUES (?, ?) RETURNING rowid AS id').bind(bucket, now),
+    db.prepare('DELETE FROM login_fails WHERE t < ?').bind(since - 3600), // 오래된 기록 정리
+    db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(bucket, since),
+  ]);
+  const n = counted.results[0].n; // 이번 시도 포함
+  if (n > LOGIN_MAX_FAILS) {
+    await db.prepare('DELETE FROM login_fails WHERE rowid = ?').bind(mine.results[0].id).run();
+    return { ok: false, wasLocked: true, left: 0 };
+  }
   if (await verifyPassword(String(password ?? ''), c.site.adminHash)) {
     await db.prepare('DELETE FROM login_fails WHERE ip_hash = ?').bind(bucket).run();
     return { ok: true };
   }
-  await db.batch([
-    db.prepare('INSERT INTO login_fails (ip_hash, t) VALUES (?, ?)').bind(bucket, Math.floor(Date.now() / 1000)),
-    db.prepare('DELETE FROM login_fails WHERE t < ?').bind(since - 3600), // 오래된 기록 정리
-  ]);
   await new Promise((r) => setTimeout(r, 1000));
-  return { ok: false, wasLocked: false, left: LOGIN_MAX_FAILS - fails.n - 1 };
+  return { ok: false, wasLocked: false, left: LOGIN_MAX_FAILS - n };
 }
 
 export const LOGIN_FAILS_SQL = [

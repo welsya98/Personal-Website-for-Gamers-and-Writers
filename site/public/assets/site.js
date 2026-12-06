@@ -3,6 +3,16 @@
   'use strict';
   var root = document.documentElement;
 
+  // ---------- 되돌릴 수 없는 버튼 확인 ----------
+  // 지우기·로그아웃 같은 버튼: data-confirm 의 문구로 한 번 더 묻기
+  // (콘텐츠 보안 정책 때문에 HTML 안의 onsubmit·onclick 은 실행되지 않으므로 여기서 처리)
+  // 본문이 없는 화면(설정 등)에서도 동작해야 하므로, 아래 라이트박스의 "본문 없으면 끝" 보다 먼저 둠
+  document.addEventListener('submit', function (e) {
+    var by = e.submitter && e.submitter.dataset.confirm ? e.submitter : e.target;
+    var msg = by.dataset && by.dataset.confirm;
+    if (msg && !window.confirm(msg)) e.preventDefault();
+  });
+
   // ---------- 다크 모드 ----------
   var themeBtn = document.getElementById('theme-toggle');
   if (themeBtn) themeBtn.addEventListener('click', function () {
@@ -191,13 +201,5 @@
     if (e.key === 'Escape') close();
     else if (e.key === 'ArrowLeft') go(-1);
     else if (e.key === 'ArrowRight') go(1);
-  });
-
-  // 지우기·로그아웃 같은 되돌릴 수 없는 버튼: data-confirm 의 문구로 한 번 더 묻기
-  // (콘텐츠 보안 정책 때문에 HTML 안의 onsubmit·onclick 은 실행되지 않으므로 여기서 처리)
-  document.addEventListener('submit', function (e) {
-    var by = e.submitter && e.submitter.dataset.confirm ? e.submitter : e.target;
-    var msg = by.dataset && by.dataset.confirm;
-    if (msg && !window.confirm(msg)) e.preventDefault();
   });
 })();

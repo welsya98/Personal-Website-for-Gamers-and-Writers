@@ -332,10 +332,15 @@ async function doRollback(c, s) {
  * 새 버전 알림 기록도 지워서 다음 화면에서 다시 확인 (없는 버전을 알리지 않게)
  */
 export async function noteVersionChange(env, prevVersion) {
+  // 먼저 지금 버전을 적으면서 "내가 처음인지" 확인: 새 버전으로 처음 들어온 요청 여러 개가 동시에 와도
+  // 실제로 값을 바꾼 요청 하나만 아래 기록을 남김 (그러지 않으면 "직접 배포" 기록이 두 줄 생길 수 있음)
+  const claim = await env.DB.prepare(`INSERT INTO settings (k, v) VALUES ('code_version', ?)
+      ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE v IS NOT excluded.v`).bind(VERSION).run();
+  if (!claim.meta.changes) return;
   const hist = await history(env);
   const top = hist[0];
   const expected = top && (top.to === 'rollback' ? top.back : top.to);
-  const stmts = [upsertStmt(env, 'code_version', VERSION), upsertStmt(env, NOTICE_KEY, ''), upsertStmt(env, JOB_KEY, ''), upsertStmt(env, MANIFEST_KEY, '')];
+  const stmts = [upsertStmt(env, NOTICE_KEY, ''), upsertStmt(env, JOB_KEY, ''), upsertStmt(env, MANIFEST_KEY, '')];
   if (top && expected !== VERSION) {
     hist.unshift({ from: prevVersion || '?', to: VERSION, at: Date.now(), manual: true });
     stmts.push(upsertStmt(env, HISTORY_KEY, JSON.stringify(hist.slice(0, 10))));

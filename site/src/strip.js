@@ -3,6 +3,7 @@
 // - PNG : eXIf·텍스트 청크 제거
 // - WebP: EXIF·XMP 청크 제거
 // 분석 중 이상한 구조를 만나면 해당 메타데이터 블록을 통째로 버림(안전한 쪽으로)
+// 파일 구조 자체를 읽지 못했는데 메타데이터 표시(Exif·XMP 등)가 보이면 null → 업로드를 거절 (위치 정보가 남은 채 저장되지 않게)
 // 지울 것이 없으면 사본을 만들지 않고 원본을 그대로 돌려줌 (큰 사진을 올릴 때 메모리를 아낌: Workers 메모리 한도 128MB)
 
 export function stripMetadata(buf, ext) {
@@ -11,10 +12,26 @@ export function stripMetadata(buf, ext) {
     if (ext === 'png') return stripPng(buf);
     if (ext === 'webp') return stripWebp(buf);
   } catch {
-    /* 실패하면 원본 유지 (아래에서 다시 시도하지 않음) */
+    return unsafe(buf); // 읽다가 실패: 메타데이터가 있을 수 있으면 거절, 없으면 원본 그대로
   }
   return buf;
 }
+
+// 구조를 읽지 못한 파일에 메타데이터 표시가 있는지 (메타데이터는 보통 파일 앞부분에 있으므로 앞 256KB 만 봄)
+const META_SIGNS = ['Exif\0\0', 'EXIF', 'eXIf', 'http://ns.adobe.com/xap/1.0/', 'Photoshop 3.0'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
+function hasMetaSign(b) {
+  const n = Math.min(b.length, 256 * 1024);
+  for (const sig of META_SIGNS) {
+    outer: for (let i = 0; i + sig.length <= n; i++) {
+      if (b[i] !== sig[0]) continue;
+      for (let k = 1; k < sig.length; k++) if (b[i + k] !== sig[k]) continue outer;
+      return true;
+    }
+  }
+  return false;
+}
+/** 구조를 읽지 못했을 때: 메타데이터가 있을 수 있으면 null(거절), 없으면 원본 */
+const unsafe = (b) => (hasMetaSign(b) ? null : b);
 
 const ascii = (b, s, e) => String.fromCharCode(...b.subarray(s, e));
 
@@ -25,13 +42,14 @@ function stripJpeg(b) {
   let changed = false;
   let i = 2;
   while (i + 4 <= b.length) {
-    if (b[i] !== 0xff) return b; // 구조가 이상하면 손대지 않음
+    if (b[i] !== 0xff) return unsafe(b); // 구조가 이상함
+    if (b[i + 1] === 0xff) { i++; continue; } // 표식 앞의 채움 바이트(FF FF …)는 건너뜀 (JPEG 규격에서 허용)
     const marker = b[i + 1];
     if (marker === 0xda) { out.push(b.subarray(i)); return changed ? concat(out) : b; } // SOS: 여기부터 화상 데이터
     if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { out.push(b.subarray(i, i + 2)); i += 2; continue; }
     const len = (b[i + 2] << 8) | b[i + 3];
     const end = i + 2 + len;
-    if (len < 2 || end > b.length) return b;
+    if (len < 2 || end > b.length) return unsafe(b);
     const seg = b.subarray(i, end);
     const payload = b.subarray(i + 4, end);
     if (marker === 0xe1 && ascii(payload, 0, 6) === 'Exif\0\0') {
@@ -50,7 +68,7 @@ function stripJpeg(b) {
     }
     i = end;
   }
-  return b;
+  return unsafe(b); // 화상 데이터(SOS)까지 가지 못함
 }
 
 /** TIFF(EXIF) 안의 GPS IFD를 0으로 덮어씀. 지웠으면 1, GPS 가 없으면 0, 구조가 이상하면 -1 */
@@ -100,7 +118,7 @@ function stripPng(b) {
     const len = ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
     const type = ascii(b, i + 4, i + 8);
     const end = i + 12 + len;
-    if (end > b.length) return b;
+    if (end > b.length) return unsafe(b);
     if (!['eXIf', 'tEXt', 'zTXt', 'iTXt'].includes(type)) out.push(b.subarray(i, end));
     else changed = true;
     i = end;
@@ -121,7 +139,7 @@ function stripWebp(b) {
     const fourcc = ascii(b, i, i + 4);
     const size = (b[i + 4] | (b[i + 5] << 8) | (b[i + 6] << 16) | (b[i + 7] << 24)) >>> 0;
     const end = i + 8 + size + (size & 1);
-    if (i + 8 + size > b.length) return b;
+    if (i + 8 + size > b.length) return unsafe(b);
     if (fourcc !== 'EXIF' && fourcc !== 'XMP ') {
       // VP8X(플래그를 고쳐야 함)만 복사, 나머지는 원본 조각을 그대로 씀
       const chunk = fourcc === 'VP8X' ? new Uint8Array(b.subarray(i, Math.min(end, b.length))) : b.subarray(i, Math.min(end, b.length));

@@ -41,9 +41,25 @@ test('EXIF 가 든 WebP: EXIF 청크를 지우고 VP8X 플래그·RIFF 크기를
   assert.ok(!Buffer.from(out).includes(Buffer.from('EXIF')));
 });
 
-test('구조가 이상한 파일은 손대지 않음', () => {
+test('구조가 이상한 파일은 손대지 않음 (메타데이터 표시가 없을 때)', () => {
   const junk = new Uint8Array([0xff, 0xd8, 0x00, 0x01, 0x02, 0x03]);
   assert.equal(stripMetadata(junk, 'jpg'), junk);
+});
+
+test('표식 앞 채움 바이트(FF FF)가 있는 JPEG 도 GPS 를 지움', () => {
+  const b = fixture('gps.jpg');
+  const padded = new Uint8Array(b.length + 3);
+  padded.set(b.subarray(0, 2)); padded.set([0xff, 0xff, 0xff], 2); padded.set(b.subarray(2), 5); // SOI 뒤에 채움 바이트 3개
+  assert.equal(sha(stripMetadata(padded, 'jpg')), sha(stripMetadata(b, 'jpg')));
+});
+
+test('구조를 읽지 못했는데 EXIF 가 들어 있으면 null (업로드 거절 → 위치 정보가 남은 채 저장되지 않게)', () => {
+  const b = new Uint8Array(fixture('gps.jpg'));
+  // 첫 블록(APP1·EXIF)의 길이를 파일보다 크게 망가뜨림
+  let i = 2; while (b[i + 1] !== 0xe1) i += 2 + ((b[i + 2] << 8) | b[i + 3]);
+  b[i + 2] = 0xff; b[i + 3] = 0xff;
+  const cut = b.subarray(0, i + 2000);
+  assert.equal(stripMetadata(cut, 'jpg'), null);
 });
 
 test('siteConfig: 기본값, wrangler.toml [vars] 우선, 범위 제한', () => {
@@ -160,26 +176,61 @@ test('업데이트 설정: workers.dev 주소에서 Worker 이름 알아내기, 
   assert.equal(updateSetup(over, new URL('http://localhost:8788/')).cfApi, 'https://evil.example');
 });
 
-test('서버 오류 기록: 최근 20건 · 확인 안 한 수 · 웹후크는 10분에 한 번', async () => {
-  const { recordError } = await import('../site/src/errors.js');
-  const store = new Map();
-  const stmt = (sql, args = []) => ({
-    bind: (...a) => stmt(sql, a),
-    first: async () => (store.has(args[0]) ? { v: store.get(args[0]) } : null),
-    run: async () => { store.set(args[0], args[1]); },
+// D1 흉내: 진짜 SQLite(node:sqlite)로 SQL 을 그대로 실행 (JSON 함수·RETURNING·ON CONFLICT 까지 실제와 같게 확인)
+async function sqliteD1() {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE settings (k TEXT PRIMARY KEY, v TEXT)');
+  // 문장 하나 실행 (동기). D1 처럼 결과는 { results, meta }
+  const exec = (sql, args) => {
+    if (/^\s*select/i.test(sql) || /\breturning\b/i.test(sql)) { const rows = db.prepare(sql).all(...args); return { results: rows, meta: { changes: rows.length } }; }
+    const r = db.prepare(sql).run(...args);
+    return { results: [], meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
+  };
+  const mk = (sql, args = []) => ({
+    sql, args,
+    bind: (...a) => mk(sql, a),
+    first: async () => db.prepare(sql).get(...args) ?? null,
+    all: async () => exec(sql, args),
+    run: async () => exec(sql, args),
   });
-  const env = { DB: { prepare: (sql) => stmt(sql), batch: async (ss) => { for (const x of ss) await x.run(); } }, ALERT_WEBHOOK: 'https://hook.example/x' };
+  return {
+    raw: db,
+    prepare: (sql) => mk(sql),
+    // D1 의 batch 처럼 한 묶음을 끊김 없이 차례로 (중간에 다른 요청이 끼어들지 않음)
+    batch: async (ss) => {
+      db.exec('BEGIN');
+      try {
+        const out = ss.map((x) => exec(x.sql, x.args));
+        db.exec('COMMIT');
+        return out;
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+    },
+  };
+}
+
+test('서버 오류 기록: 최근 20건(새것부터) · 확인 안 한 수 · 웹후크는 10분에 한 번 (실제 SQL)', async () => {
+  const { recordError } = await import('../site/src/errors.js');
+  const DB = await sqliteD1();
+  const env = { DB, ALERT_WEBHOOK: 'https://hook.example/x' };
   const sent = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (u, init) => { sent.push(JSON.parse(init.body)); return new Response('ok'); };
   try {
-    for (let i = 0; i < 25; i++) await recordError(env, new URL('https://a.example/post?id=' + i + '&q=비밀'), new Error('오류 ' + i));
+    // 동시에 여러 개가 나도 하나도 빠지지 않게 (읽고-고치고-쓰기가 아니라 DB 안에서 한 문장으로 고침)
+    await Promise.all(Array.from({ length: 25 }, (_, i) => recordError(env, new URL('https://a.example/post?id=' + i + '&q=비밀'), new Error('오류 ' + i))));
   } finally { globalThis.fetch = realFetch; }
-  const log = JSON.parse(store.get('error_log'));
+  const get = (k) => (DB.raw.prepare('SELECT v FROM settings WHERE k = ?').get(k) || {}).v;
+  const log = JSON.parse(get('error_log'));
   assert.equal(log.length, 20);
-  assert.equal(log[0].msg, '오류 24');
+  assert.equal(log[0].msg, '오류 24'); // 맨 앞이 가장 최근
+  assert.equal(log[19].msg, '오류 5');
   assert.equal(log[0].path, '/post'); // 주소는 경로만 (검색어 등은 남기지 않음)
-  assert.equal(store.get('error_unseen'), '25');
+  assert.equal(get('error_unseen'), '25');
   assert.equal(sent.length, 1); // 10분에 한 번
   assert.match(sent[0].content, /서버 오류 1건/);
+  // 예전 형식(깨진 값)이 남아 있어도 새로 시작
+  DB.raw.prepare("UPDATE settings SET v = '깨진 값' WHERE k = 'error_log'").run();
+  await recordError({ DB }, new URL('https://a.example/x'), new Error('새 오류'));
+  assert.deepEqual(JSON.parse(get('error_log')).map((x) => x.msg), ['새 오류']);
 });

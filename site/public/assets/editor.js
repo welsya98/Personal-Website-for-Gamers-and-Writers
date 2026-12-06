@@ -152,6 +152,25 @@
     });
   }
 
+  // 휴대폰용 중간 크기가 있으면 브라우저가 화면에 맞는 쪽을 고르게 (본문 폭은 최대 760px)
+  function srcsetAttrs(j) {
+    return j.mid && j.width ? { srcset: j.mid + ' ' + j.midWidth + 'w, ' + j.location + ' ' + j.width + 'w', sizes: '(max-width: 760px) 100vw, 760px' } : null;
+  }
+
+  // 끌어다 놓기·붙여넣기·이미지 창으로 올린 사진: 편집기가 주소만 받아 넣으므로, 넣은 뒤 srcset·크기를 따로 붙임
+  var uploaded = {}; // 올린 주소 → 업로드 결과
+  function applyUploaded(editor) {
+    if (!editor || !editor.getBody()) return;
+    Array.prototype.forEach.call(editor.getBody().querySelectorAll('img'), function (img) {
+      var j = uploaded[img.getAttribute('src')];
+      if (!j) return;
+      var attrs = srcsetAttrs(j) || {};
+      if (j.width && !img.getAttribute('width')) { attrs.width = j.width; attrs.height = j.height; }
+      if (img.getAttribute('srcset')) { delete attrs.srcset; delete attrs.sizes; }
+      editor.dom.setAttribs(img, attrs);
+    });
+  }
+
   async function processAndUpload(file, onProgress) {
     pending++;
     try {
@@ -187,8 +206,8 @@
           n.progressBar.value(Math.round((idx + p / 100) / files.length * 100));
         });
         var dims = j.width ? ' width="' + j.width + '" height="' + j.height + '"' : '';
-        // 휴대폰용 중간 크기가 있으면 브라우저가 화면에 맞는 쪽을 고르게 (본문 폭은 최대 760px)
-        var set = j.mid && j.width ? ' srcset="' + j.mid + ' ' + j.midWidth + 'w, ' + j.location + ' ' + j.width + 'w" sizes="(max-width: 760px) 100vw, 760px"' : '';
+        var ss = srcsetAttrs(j);
+        var set = ss ? ' srcset="' + ss.srcset + '" sizes="' + ss.sizes + '"' : '';
         editor.insertContent('<p><img src="' + j.location + '"' + dims + set + ' alt=""></p>');
         ok++;
       } catch (e) {
@@ -276,7 +295,14 @@
       var b = blobInfo.blob();
       var file = new File([b], blobInfo.filename(), { type: b.type });
       return processAndUpload(file, progress)
-        .then(function (j) { return j.location; })
+        .then(function (j) {
+          // 편집기가 이 주소로 사진을 바꿔 넣은 다음(바로 뒤)에 srcset·크기를 붙임
+          uploaded[j.location] = j;
+          var ed = tinymce.get('editor-area');
+          setTimeout(function () { applyUploaded(ed); }, 0);
+          setTimeout(function () { applyUploaded(ed); }, 500);
+          return j.location;
+        })
         .catch(function (e) { return Promise.reject({ message: e.message, remove: true }); });
     },
     autosave_ask_before_unload: true,
@@ -431,6 +457,7 @@
       alert('아직 업로드 중인 이미지가 있습니다. 잠시 후 다시 저장해 주세요.');
       return;
     }
+    if (!htmlMode) applyUploaded(editor); // 혹시 아직 못 붙인 srcset 이 있으면 저장 직전에
     // HTML 탭에서 저장하면 입력한 소스를 그대로 저장
     contentField.value = htmlMode ? htmlArea.value : editor.getContent();
     editor.setDirty(false);

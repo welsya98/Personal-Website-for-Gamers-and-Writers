@@ -35,6 +35,8 @@ export async function uploadImage(c) {
   if (!type) return fail('지원하지 않는 형식입니다. (jpg, png, gif, webp, avif)');
   // 사진 속 위치(GPS) 등 개인정보 메타데이터 제거 ("원본 그대로"로 올려도 적용)
   const buf = stripMetadata(raw, type[0]);
+  // 파일 구조를 읽지 못했는데 위치 정보 같은 메타데이터가 들어 있을 수 있으면 저장하지 않음
+  if (!buf) return fail('사진 파일의 구조를 읽지 못해 위치 정보를 지울 수 없어서 올리지 않았습니다. 이미지 옵션을 "WebP 변환"으로 두고 올리거나, 다른 프로그램에서 다시 저장한 뒤 올려 주세요.');
 
   const now = nowKst(); // 'YYYY-MM-DD HH:MM:SS'
   const sub = now.slice(0, 4) + '/' + now.slice(5, 7);

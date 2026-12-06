@@ -6,7 +6,7 @@ import { VERSION } from './version.js';
 import { recordError, errorNotice, errorsPage } from './errors.js';
 import {
   h, loadSite, findCat, categoryName, stars, mbSubstr, excerpt, plainText, firstImageSrc, renderContent,
-  nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, csrfToken, getCookie, upsertStmt,
+  nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, csrfToken, getCookie,
 } from './lib.js';
 import { HttpError, htmlResponse, redirect, isSecure, requireAdmin, requireCsrf, page, notFound } from './http.js';
 import { settingsForm, settingsSave, cleanImages } from './settings.js';
@@ -14,7 +14,7 @@ import { uploadImage, serveUpload } from './uploads.js';
 import { login, logout, changePassword, logoutAllDevices } from './auth.js';
 import { install } from './install.js';
 import { layout } from './layout.js';
-import { profilePage as renderProfilePage, profileForm as renderProfileForm, profileSave as saveProfile } from './profile.js';
+import { profilePage, profileForm, profileSave } from './profile.js';
 import {
   isNovelCat, countChars, nextEpisode, novelCategoryPage, seriesPage, episodeParts, seriesEdit,
 } from './novel.js';
@@ -89,7 +89,6 @@ export async function handle(request, env, ctx) {
     if (c.site.adminHash !== null && c.site.schemaVersion < SCHEMA_VERSION) await migrate(env, c.site.schemaVersion);
     // 지금 올라가 있는 코드 버전을 DB 에 적어 둠 → 원버튼 업데이트 뒤 예전 폴더로 직접 배포하려 하면 배포 전에 멈춤 (scripts/check-version.mjs)
     if (c.site.adminHash !== null && c.site.codeVersion !== VERSION) await noteVersionChange(env, c.site.codeVersion);
-    c.assetVer = ASSET_VER;
     c.session = await readSession(request, c.site.secret);
     c.csrf = await csrfToken(c.session);
     // 왼쪽 메뉴의 카테고리별 글 수. 화면을 그리지 않는 주소(JSON·업로드·바로 다른 주소로 넘기는 것)는 건너뜀.
@@ -411,12 +410,13 @@ async function postPage(c) {
   const navSuffix = fromAll ? '&list=all' : '';
 
   // ---------- 조회수 ----------
-  // 관리자 본인과 검색 로봇은 세지 않고, 같은 브라우저에서 24시간 안에 다시 열면 한 번만 셈
+  // 관리자 본인과 검색 로봇은 세지 않고, 같은 브라우저에서 24시간 안에 다시 열면 한 번만 셈.
+  // 실제로 화면을 받는 요청(GET)만 셈 — 헤더만 묻는 HEAD 요청(링크 검사기 등)은 세지 않음
   let views = parseInt(post.views, 10) || 0;
   let seenCookie = null;
   const seen = (getCookie(c.request, 'site_seen') || '').split('.').filter((x) => /^\d+$/.test(x));
   const ua = c.request.headers.get('User-Agent') || '';
-  if (!c.session.admin && !NOT_A_VISITOR.test(ua) && ua.length >= 10 && !seen.includes(String(post.id))) {
+  if (c.request.method === 'GET' && !c.session.admin && !NOT_A_VISITOR.test(ua) && ua.length >= 10 && !seen.includes(String(post.id))) {
     await countView(c.env, post.id);
     views += 1;
     seen.push(String(post.id));
@@ -729,7 +729,7 @@ async function writeSave(c) {
   }
   // 이 글이 쓰는 이미지 기록 (비공개 글 사진 보호·안 쓰는 사진 정리용)
   await syncPostImages(c.env, newId, data.content, data.thumb, data.is_private);
-  return redirect(`/post?id=${newId}&saved=1`);
+  return redirect(`/post?id=${newId}`);
 }
 
 // ---------- 삭제 ----------
@@ -746,19 +746,3 @@ async function deletePost(c) {
   return redirect('/list');
 }
 
-// ---------- 프로필: 실제 내용은 profile.js ----------
-const profileHelpers = {
-  page, notFound, redirect, upsert: upsertStmt,
-  badRequest: () => { throw new HttpError(400, '잘못된 요청입니다. 페이지를 새로고침한 뒤 다시 시도하세요.'); },
-};
-async function profilePage(c) {
-  return renderProfilePage(c, profileHelpers);
-}
-async function profileForm(c) {
-  requireAdmin(c);
-  return renderProfileForm(c, profileHelpers);
-}
-async function profileSave(c) {
-  requireAdmin(c);
-  return saveProfile(c, profileHelpers);
-}

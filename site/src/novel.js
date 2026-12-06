@@ -1,5 +1,6 @@
 // 소설 연재 카테고리: 작품 목록 → 작품 목차 → 회차 읽기 화면
 // 필요한 칸(series·episode·char_count)과 series_info 표는 설치(/install) 때 install.js 의 SCHEMA 가 만듦
+import { ASSET_VER } from './config.js';
 import { h, mbSubstr, fmtDate, decodeEntities, findCat, categoryName } from './lib.js';
 import { HttpError, page, redirect, requireAdmin, requireCsrf } from './http.js';
 
@@ -124,7 +125,7 @@ export async function seriesPage(c, cat, series) {
   return page(c, {
     title: series, activeCat: cat, bodyClass: 'novel', desc: i.synopsis ? mbSubstr(i.synopsis, 150) : undefined,
     ogImage: i.cover || null,
-    extraScripts: `<script src="/assets/novel.js?v=${c.assetVer}"></script>`,
+    extraScripts: `<script src="/assets/novel.js?v=${ASSET_VER}"></script>`,
   }, body);
 }
 
@@ -249,7 +250,7 @@ export async function seriesEdit(c) {
 </div>`;
   return page(c, {
     title: '작품 정보 편집', noIndex: true, mainClass: 'container',
-    extraScripts: `<script src="/assets/novel.js?v=${c.assetVer}"></script>`,
+    extraScripts: `<script src="/assets/novel.js?v=${ASSET_VER}"></script>`,
   }, body);
 }
 

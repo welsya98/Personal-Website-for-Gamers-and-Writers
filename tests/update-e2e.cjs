@@ -333,9 +333,11 @@ async function startSite() {
     d1(`UPDATE settings SET v = '[${lastBtn},' || substr(v, 2) WHERE k = 'update_history'`);
     d1(`UPDATE settings SET v = '0.9.0' WHERE k = 'code_version'`);
     d1(`INSERT INTO settings (k, v) VALUES ('update_notice', '{"at":${Date.now()},"latest":"9.9.9"}') ON CONFLICT(k) DO UPDATE SET v = excluded.v`);
-    await A.goto(B + '/');
+    // 새 버전으로 처음 들어온 요청 여러 개가 동시에 와도 기록은 한 줄만
+    await Promise.all(Array.from({ length: 6 }, () => fetch(B + '/')));
     await A.goto(B + '/settings/update');
     check('직접 배포 기록', (await A.locator('.update-history li').first().innerText()).includes(`0.9.0 → ${CUR} (직접 배포)`));
+    check('동시 요청이어도 직접 배포 기록은 한 줄', (await A.locator('.update-history li', { hasText: '(직접 배포)' }).count()) === 1);
     check('직접 배포 뒤에는 되돌리기 버튼 없음', (await A.locator('[data-update-rollback]').count()) === 0);
 
     // 다른 사람이 Cloudflare 요청을 흉내 낼 수 없음: 토큰은 서버에만, 화면에는 나오지 않음
