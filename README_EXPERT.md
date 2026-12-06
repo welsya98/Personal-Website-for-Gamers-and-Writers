@@ -348,6 +348,7 @@ npx wrangler deploy
 1. [Cloudflare 대시보드](https://dash.cloudflare.com/) → **컴퓨트** → **Workers 및 Pages** → `site` → **도메인** → **도메인 추가**
 2. 브라우저에서 `https://연결한 도메인`이 **열리는지 먼저 확인합니다.**
    - Cloudflare가 도메인의 보안 인증서(HTTPS)를 만드는 데 보통 15분~몇 시간, 길면 24시간까지 걸립니다. 그동안은 `ERR_SSL_VERSION_OR_CIPHER_MISMATCH` 같은 오류가 나옵니다.
+   - [Cloudflare 대시보드](https://dash.cloudflare.com/) → 도메인 → 개요 → 해당 도메인 오른쪽의 … 버튼 클릭 → SSL/TLS 구성 → 파란색 구성 버튼 클릭 → **`자동 SSL/TLS (권장)` 옵션 선택** → 저장을 시도해 보세요.
    - ⚠️ 열리기 전에 아래 3번의 `CANONICAL_HOST`를 켜면, workers.dev 주소로 들어와도 아직 열리지 않는 도메인으로 넘어가서 **사이트 전체에 들어갈 수 없게 됩니다.** 반드시 도메인이 열린 다음에 진행하세요.
 3. `wrangler.toml` 파일의 `[vars]`에서 아래 두 줄 맨 앞의 `#`을 지우고 값을 고칩니다.
    ```toml
