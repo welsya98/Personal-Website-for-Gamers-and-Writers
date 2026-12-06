@@ -259,7 +259,7 @@ export async function setSetting(env, key, value) {
   await upsertStmt(env, key, value).run();
 }
 
-// ---------- 응답 공통 보안 헤더 (app.js·comments.js 가 함께 씀) ----------
+// ---------- 응답 공통 보안 헤더 (여러 파일이 함께 씀) ----------
 const CSP_BASE = "object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'";
 /**
  * 화면(HTML) 응답용 콘텐츠 보안 정책: 위 기본값 + 스크립트는 이 사이트의 파일과, 이번 응답에 직접 넣은 스크립트(nonce)만.

@@ -3,7 +3,8 @@
 //   - 관리자가 화면을 열면 오른쪽 위에 "서버 오류 N건" 팝업 → /settings/errors 에서 내용 확인
 //   - (선택) 비밀값 ALERT_WEBHOOK 에 디스코드·슬랙 웹후크 주소를 넣으면 그쪽으로도 알림 (10분에 한 번까지)
 // 방문자 정보(IP·쿠키·검색어 등)는 남기지 않음: 주소는 경로만, 오류는 메시지 앞부분만
-import { h, getSetting, upsertStmt, csrfOk, baseHeaders } from './lib.js';
+import { h, getSetting, upsertStmt } from './lib.js';
+import { page, redirect, requireCsrf } from './http.js';
 
 const LOG_KEY = 'error_log';
 const UNSEEN_KEY = 'error_unseen';      // 관리자가 아직 확인하지 않은 오류 수 (loadSite 가 함께 읽음)
@@ -54,10 +55,10 @@ export function errorNotice(c) {
 }
 
 /** GET /settings/errors: 기록 보기 · POST: 모두 확인(팝업 끄기) 또는 기록 지우기 */
-export async function errorsPage(c, page, redirect) {
+export async function errorsPage(c) {
   if (c.request.method === 'POST') {
     const f = await c.request.formData();
-    if (!(await csrfOk(c.session, f.get('csrf')))) return new Response('잘못된 요청', { status: 400, headers: baseHeaders() });
+    await requireCsrf(c, f.get('csrf'));
     const stmts = [upsertStmt(c.env, UNSEEN_KEY, '0')];
     if (f.get('clear')) stmts.push(upsertStmt(c.env, LOG_KEY, '[]'));
     await c.env.DB.batch(stmts);

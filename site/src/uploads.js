@@ -1,0 +1,115 @@
+// 사진 올리기(편집기 → R2)와 사진 내보내기(R2 → 브라우저, 비공개 글 사진은 관리자에게만)
+import {
+  loadSite, readSession, nowKst, randomHex, csrfOk, baseHeaders, json,
+} from './lib.js';
+import { stripMetadata } from './strip.js';
+import { imageVisibility } from './images.js';
+
+// ---------- 이미지 업로드 (1회 요청 = 1장 + 썸네일) ----------
+function sniffImage(b) {
+  const a = (s, e) => String.fromCharCode(...b.subarray(s, e));
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return ['jpg', 'image/jpeg'];
+  if (b[0] === 0x89 && a(1, 4) === 'PNG') return ['png', 'image/png'];
+  if (a(0, 4) === 'GIF8') return ['gif', 'image/gif'];
+  if (a(0, 4) === 'RIFF' && a(8, 12) === 'WEBP') return ['webp', 'image/webp'];
+  if (a(4, 8) === 'ftyp' && /^avi[fs]$/.test(a(8, 12))) return ['avif', 'image/avif'];
+  return null;
+}
+
+export async function uploadImage(c) {
+  const fail = (msg, status = 400) => json({ error: msg }, status);
+  if (!c.session.admin) return fail('로그인이 필요합니다.', 403);
+  if (c.request.method !== 'POST') return fail('잘못된 요청', 405);
+  if (!(await csrfOk(c.session, c.request.headers.get('X-CSRF-Token')))) return fail('보안 토큰이 만료되었습니다. 페이지를 새로고침하세요.');
+  if (!c.env.BUCKET) return fail('R2 저장소가 연결되지 않았습니다. BUCKET 바인딩을 확인하세요.', 500);
+
+  let form;
+  try { form = await c.request.formData(); } catch { return fail('파일이 서버에 도착하지 않았습니다.'); }
+  const file = form.get('file');
+  if (!file || typeof file === 'string') return fail('파일이 없습니다.');
+  const maxMb = c.cfg.maxUploadMb;
+  if (file.size > maxMb * 1024 * 1024) return fail(`이미지 1장은 최대 ${maxMb}MB까지 올릴 수 있습니다.`);
+
+  const raw = new Uint8Array(await file.arrayBuffer());
+  const type = sniffImage(raw);
+  if (!type) return fail('지원하지 않는 형식입니다. (jpg, png, gif, webp, avif)');
+  // 사진 속 위치(GPS) 등 개인정보 메타데이터 제거 ("원본 그대로"로 올려도 적용)
+  const buf = stripMetadata(raw, type[0]);
+
+  const now = nowKst(); // 'YYYY-MM-DD HH:MM:SS'
+  const sub = now.slice(0, 4) + '/' + now.slice(5, 7);
+  const name = now.slice(8, 10) + now.slice(11, 19).replace(/:/g, '') + '_' + randomHex(5);
+  const key = `${sub}/${name}.${type[0]}`;
+  const cache = { contentType: type[1], cacheControl: 'public, max-age=31536000, immutable' };
+  await c.env.BUCKET.put(key, buf, { httpMetadata: cache });
+
+  // 브라우저가 만든 목록용 썸네일 (WebP/JPEG만 허용)
+  let thumb = null;
+  const t = form.get('thumb');
+  if (t && typeof t !== 'string' && t.size > 0 && t.size < 2 * 1024 * 1024) {
+    const tb = new Uint8Array(await t.arrayBuffer());
+    const tt = sniffImage(tb);
+    if (tt && (tt[0] === 'webp' || tt[0] === 'jpg')) {
+      const tkey = `${sub}/${name}_t.${tt[0]}`;
+      await c.env.BUCKET.put(tkey, tb, { httpMetadata: { ...cache, contentType: tt[1] } });
+      thumb = '/uploads/' + tkey;
+    }
+  }
+
+  // 휴대폰용 중간 크기 (WebP/JPEG만, 본문 srcset 용). 원본과 같은 이름 + _m
+  let mid = null;
+  const midWidth = parseInt(form.get('mid_width'), 10) || 0;
+  const mf = form.get('mid');
+  if (mf && typeof mf !== 'string' && mf.size > 0 && mf.size < 4 * 1024 * 1024 && midWidth > 0 && midWidth <= 4000) {
+    const mb = new Uint8Array(await mf.arrayBuffer());
+    const mt = sniffImage(mb);
+    if (mt && (mt[0] === 'webp' || mt[0] === 'jpg')) {
+      const mkey = `${sub}/${name}_m.${mt[0]}`;
+      await c.env.BUCKET.put(mkey, mb, { httpMetadata: { ...cache, contentType: mt[1] } });
+      mid = '/uploads/' + mkey;
+    }
+  }
+
+  const width = parseInt(form.get('width'), 10) || null;
+  const height = parseInt(form.get('height'), 10) || null;
+  return json({ location: '/uploads/' + key, width, height, thumb, mid, midWidth: mid ? midWidth : null });
+}
+
+// ---------- 이미지 제공 (R2 → 브라우저) ----------
+export async function serveUpload(c, path) {
+  let key = '';
+  try { key = decodeURIComponent(path.slice('/uploads/'.length)); } catch { /* 깨진 주소 → 아래에서 404 */ }
+  if (!/^\d{4}\/\d{2}\/[\w-]+\.(jpg|png|gif|webp|avif)$/.test(key) || !c.env.BUCKET) {
+    return new Response('Not found', { status: 404, headers: baseHeaders() });
+  }
+  if (c.request.method !== 'GET' && c.request.method !== 'HEAD') {
+    return new Response(null, { status: 405, headers: baseHeaders({ Allow: 'GET, HEAD' }) });
+  }
+  // 비공개 글에만 쓰인 사진은 관리자에게만 보여줌 (방문자가 주소를 알아도 열리지 않음)
+  // vis: 'private'(비공개 글에만 쓰임) / 'public'(누구나 보는 사진) / 'unused'(아직 어디에도 안 쓰임 — 글쓰기 중 등)
+  const vis = await imageVisibility(c.env, key);
+  if (vis === 'private') {
+    const site = await loadSite(c.env);
+    const session = await readSession(c.request, site.secret);
+    if (!session.admin) return new Response('Not found', { status: 404, headers: baseHeaders({ 'Cache-Control': 'no-store' }) });
+  }
+  const obj = await c.env.BUCKET.get(key, { onlyIf: c.request.headers });
+  if (obj === null) return new Response('Not found', { status: 404, headers: baseHeaders() });
+
+  const headers = new Headers(baseHeaders());
+  obj.writeHttpMetadata(headers);
+  headers.set('ETag', obj.httpEtag);
+  // 공개 사진: 방문자 브라우저에는 1년 보관, Cloudflare 서버(공유 캐시)에는 1시간만
+  //   → Cloudflare 는 /uploads 응답을 실제로 저장해 두고 내주기 때문에, 1년으로 두면 글을 비공개로 바꿔도
+  //     저장본이 우리 검사를 거치지 않고 계속 나감. 1시간으로 줄여 늦어도 1시간 뒤부터는 다시 검사를 거치게 함
+  // 비공개 글 사진·아직 안 쓰인 사진(비공개 글을 쓰는 중일 수 있음): 보는 사람 브라우저에만 잠깐, 공유 캐시 금지
+  if (vis === 'public') {
+    headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+    headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=3600');
+  } else {
+    headers.set('Cache-Control', 'private, max-age=600');
+  }
+  headers.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
+  if (!('body' in obj) || !obj.body) return new Response(null, { status: 304, headers });
+  return new Response(c.request.method === 'HEAD' ? null : obj.body, { headers });
+}

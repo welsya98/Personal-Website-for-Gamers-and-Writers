@@ -17,6 +17,7 @@ import { VERSION, RELEASE_REPO, RELEASE_PUBLIC_KEY } from './version.js';
 import { verifySignature, sha256Hex, compareVersions, checkManifest } from './release.js';
 import { updateClient } from './update-client.js';
 import { recordError } from './errors.js';
+import { page } from './http.js';
 
 const JOB_KEY = 'update_job';
 const HISTORY_KEY = 'update_history';
@@ -403,7 +404,7 @@ const UPDATE_CSS = `
 .checklist .why { color: #b3261e; font-size: 13px; }`;
 
 /** GET /settings/update */
-export async function updatePage(c, page) {
+export async function updatePage(c) {
   const s = updateSetup(c.env, c.url);
   const hist = await history(c.env);
   const job = await loadJob(c.env);

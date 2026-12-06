@@ -1,6 +1,7 @@
 // 소설 연재 카테고리: 작품 목록 → 작품 목차 → 회차 읽기 화면
-// 필요한 칸(series·episode·char_count)과 series_info 표는 설치(/install) 때 app.js 의 SCHEMA 가 만듦
-import { h, mbSubstr, fmtDate, decodeEntities, findCat, categoryName, csrfOk } from './lib.js';
+// 필요한 칸(series·episode·char_count)과 series_info 표는 설치(/install) 때 install.js 의 SCHEMA 가 만듦
+import { h, mbSubstr, fmtDate, decodeEntities, findCat, categoryName } from './lib.js';
+import { HttpError, page, redirect, requireAdmin, requireCsrf } from './http.js';
 
 const STATUSES = ['연재중', '완결', '휴재'];
 
@@ -39,7 +40,7 @@ async function seriesInfoMap(env, cat) {
 }
 
 // ---------- 작품 목록 (소설 카테고리 첫 화면) ----------
-export async function novelCategoryPage(c, cat, page) {
+export async function novelCategoryPage(c, cat) {
   const vis = c.session.admin ? '' : 'AND is_private = 0';
   const { results: works } = await c.env.DB.prepare(
     `SELECT series, COUNT(*) AS n, MAX(created_at) AS last, MAX(episode) AS lastEp
@@ -78,7 +79,7 @@ ${loose.length ? `<section class="nv-loose"><h2>작품명이 없는 글</h2><ul>
 }
 
 // ---------- 작품 페이지 (소개 + 목차) ----------
-export async function seriesPage(c, cat, series, page) {
+export async function seriesPage(c, cat, series) {
   const vis = c.session.admin ? '' : 'AND is_private = 0';
   const { results: eps } = await c.env.DB.prepare(
     `SELECT id, title, episode, char_count, created_at, is_private, views FROM posts
@@ -168,8 +169,8 @@ export async function episodeParts(c, post) {
 }
 
 // ---------- 작품 정보 편집 (관리자) ----------
-export async function seriesEdit(c, page, redirect, HttpError) {
-  if (!c.session.admin) throw Object.assign(new HttpError(302, ''), { location: '/login?next=' + encodeURIComponent(c.url.pathname + c.url.search) });
+export async function seriesEdit(c) {
+  requireAdmin(c);
   const cat = c.url.searchParams.get('cat') || '';
   const series = c.url.searchParams.get('series') || '';
   if (!isNovelCat(c.site, cat) || !series) throw new HttpError(404, '작품을 찾을 수 없습니다.');
@@ -182,7 +183,7 @@ export async function seriesEdit(c, page, redirect, HttpError) {
 
   if (c.request.method === 'POST') {
     const f = await c.request.formData();
-    if (!(await csrfOk(c.session, f.get('csrf')))) throw new HttpError(400, '잘못된 요청입니다. 페이지를 새로고침한 뒤 다시 시도하세요.');
+    await requireCsrf(c, f.get('csrf'));
     const newName = mbSubstr(String(f.get('name') || '').trim().replace(/\s+/g, ' '), 100);
     const status = STATUSES.includes(String(f.get('status'))) ? String(f.get('status')) : '연재중';
     const synopsis = mbSubstr(String(f.get('synopsis') || '').replace(/\r\n/g, '\n').trim(), 2000);
