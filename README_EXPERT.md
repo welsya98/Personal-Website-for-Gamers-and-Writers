@@ -210,7 +210,7 @@ CF_ACCOUNT_ID = "0123456789abcdef0123456789abcdef"
 1. [Cloudflare 대시보드](https://dash.cloudflare.com/)의 우측 상단 프로필 아이콘을 클릭합니다. **설정** → **계정 API 토큰** → **토큰 생성**
 2. **토큰 이름**을 작성합니다. (예: `내 홈페이지 업데이트`)
 3. **모든 템플릿 보기 ▽**를 클릭하고, **Create Account Tokens**를 클릭합니다.
-4. **권한 정책** 내의 계정 항목의 연필 모양 아이콘을 누르면 정책 편집 화면이 열립니다. `권한 그룹 검색..` 입력창에 `Workers Scripts`를 입력하세요. 그리고 **`Edit`** 에만 체크합니다. `Account API Tokens`을 입력하여 `Edit` 권한을 해제해 줍니다. 나머지 모든 권한은 건드리지 마세요.
+4. **권한 정책** 내의 계정 항목의 연필 모양 아이콘을 누르면 정책 편집 화면이 열립니다. `권한 그룹 검색..` 입력창에 `Workers Scripts`를 입력하세요. 그리고 **`Edit`** 에만 체크합니다. `Account API Tokens`를 입력하여 미리 체크되어 있는 `Edit` 권한을 **반드시** 해제해 줍니다. 나머지 모든 권한은 건드리지 마세요. `Workers Scripts` · `Edit` 외의 권한은 모두 해제된 상태여야만 합니다.
 5. **토큰 검토** → **토큰 생성**을 클릭하세요. 귀하의 API 토큰을 **최초 생성 시 한 번만 보여 줍니다. 반드시 복사해서 잠시 메모장에 붙여넣어 두세요**.
 
 > ⚠️ 이 토큰이 있으면 누구든 내 사이트의 코드를 바꿀 수 있습니다. 아래 3-12 단계 실행 이후로는 메신저·메모 앱·클라우드 서비스 등에 남기지 말고 잊어버리세요.
@@ -324,7 +324,8 @@ npx wrangler deploy
 - 몇 초에서 몇 분까지 걸릴 수 있습니다. 끝날 때까지 창을 닫지 마세요. 끝나면 페이지가 저절로 새로고침됩니다.
 > 마지막 단계를 완료하기 전까지는 업데이트가 반영되지 않습니다. 중간에 실패하거나 창을 닫으면 사이트는 예전 버전 그대로입니다.
 - **글·사진·설정·댓글은 사라지지 않습니다.**
-- 버전 업데이트 뒤 문제가 생기면 같은 화면의 `업데이트 전 버전으로 되돌리기` 버튼을 이용하세요.
+- 버전 업데이트 뒤 화면이 깨지면 `이 버전 다시 설치 (복구)` 버튼을 이용하세요.
+- 버전 업데이트 뒤 기존에 없던 문제가 생기면 `업데이트 전 버전으로 되돌리기` 버튼을 이용하세요.
 - 제작자가 서명한 버전만 설치되므로, 서명이 맞지 않는다는 안내가 나올 시 설치되지 않습니다. 이 경우 제작자에게 알려 주세요.
 
 > `src` 폴더 등 프로젝트 파일을 직접 고쳐 쓰고 있었다면, 업데이트 시 수정 사항이 사라집니다. 설정 등은 `wrangler.toml`에 적어 두세요.
@@ -342,7 +343,7 @@ npx wrangler deploy
 
 </summary>
 
-`xxx.workers.dev` 대신 `myblog.com` 같은 다른 주소를 쓰고 싶을 때만 해당합니다. (유료 도메인 구입 비용은 별도입니다)<br>
+`xxx.workers.dev` 대신 `dalpang.daltest.com` 같은 다른 주소를 쓰고 싶을 때만 해당합니다. (유료 도메인 구입 비용은 별도입니다)<br>
 도메인은 Cloudflare에 등록된(Cloudflare에서 샀거나 Cloudflare로 옮긴) 도메인이어야 합니다.
 
 1. [Cloudflare 대시보드](https://dash.cloudflare.com/) → **컴퓨트** → **Workers 및 Pages** → `site` → **도메인** → **도메인 추가**
@@ -364,9 +365,9 @@ npx wrangler deploy
       - ⚠️ `CANONICAL_HOST`는 workers.dev 주소로 들어온 방문자를 연결한 도메인으로 자동 이동 시켜 줍니다. 실제로 연결한 도메인만을 적으세요. 잘못 적으면 사이트가 엉뚱한 주소로 넘어갑니다.
    - `site` 자리에는 `wrangler.toml` 맨 위의 name과 같은 값을 입력해야만 연결한 도메인에서 버전 업데이트 기능이 작동합니다. 따로 수정한 적이 없다면 내버려 두세요.
 4. 터미널에서 아래 명령어를 실행합니다.
-```powershell
-npx wrangler deploy
-```
+   ```powershell
+   npx wrangler deploy
+   ```
 <br>
 
 </details>
@@ -429,10 +430,16 @@ npx wrangler deploy
 | 사진 | R2 | [Cloudflare 대시보드](https://dash.cloudflare.com/) → **스토리지 및 데이터베이스 → R2 객체 스토리지** → `site-images`에서 내려받기 (양이 많으면 [rclone](https://rclone.org/) 같은 도구 사용) |
 
 > ⚠️ `backup.sql` 에는 관리자 비밀번호 해시와 로그인 서명용 비밀값이 들어 있습니다. **남에게 주거나 인터넷에 올리지 마세요**.
-> 
+
 <br>
 
 **복원하기** (새 D1에 되살릴 때)
+새 DB를 만들면 database_id가 바뀌게 됩니다.<br>
+**아래 명령어로 새로운 DB를 만들어 주세요.**
+```
+npx wrangler d1 create site
+```
+새롭게 생성된 database_id를 `wrangler.toml` 파일에 입력하고, 아래 명령어를 실행해 주세요.
 ```powershell
 npx wrangler d1 execute site --remote --file backup.sql
 ```
@@ -545,7 +552,7 @@ Cloudflare 대시보드에서 **Workers 및 Pages**의 `site`, **스토리지 �
   - 받아 온 파일은 하나하나 지문(SHA-256)이 서명된 목록과 같을 때만 올립니다. 경로에 `..` 같은 장난이 있는 목록은 거부합니다.
   - 업데이트용 API 토큰은 Cloudflare의 비밀값으로 저장되어 화면·코드·저장소 어디에도 나타나지 않습니다. 권한은 `Workers Scripts`의 `Edit`에만 주세요. 토큰이 새어 나갔다고 의심되면 Cloudflare에서 바로 삭제하고 새로 만들어 다시 넣으세요.
   - 업데이트는 관리자만, 보안 토큰(CSRF)과 함께 요청할 수 있습니다.
-
+  - 새 버전이 업데이트되면 알림 팝업을 띄우기 때문에, 관리자가 페이지를 열면 12시간에 한 번 사이트가 GitHub에 최신 버전을 물어봅니다. 방문자 정보는 보내지 않습니다.
 <br>
 
 </details>
@@ -595,7 +602,7 @@ src/update-client.js   업데이트 화면의 브라우저 쪽 스크립트 (정
 src/release.js         업데이트 서명·지문 확인
 src/version.js         지금 버전, 릴리스 저장소, 서명 확인용 공개 열쇠
 public/assets/         style.css, entry.css, site.js(공통·메뉴 서랍), editor.js(글쓰기), settings.js(설정),
-                       profile-edit.js(프로필 편집), novel.js, comments.js, notify.js
+                       profile-edit.js(프로필 편집), novel.js, comments.js, notify.js(댓글·새 버전 알림)
 public/assets/header/  헤더 왼쪽 위 모서리 그림 (transparent.png 라이트 / dark.png 다크)
 public/assets/fonts/   마루부리 글꼴, nanum/(사이트 이름용 나눔손글씨 5종)
 public/_headers        정적 파일 캐시 설정
