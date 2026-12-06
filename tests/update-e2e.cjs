@@ -48,6 +48,9 @@ const needHashes = needAssets.map((a) => (a.cf || a.sha256.slice(32, 64)));
 const mock = {
   release: signed(manifest), // 지금 "최신 릴리스"로 보여 줄 update.json
   badSig: false,             // 서명을 망가뜨려 보냄
+  // 릴리스 설명: 공개할 때 Actions 가 붙이는 notes.md (일반 다운로드 주소). GitHub API 는 Cloudflare 에서 한도에 자주 걸리므로 처음엔 막힌 상태로
+  notesFile: '- 새 기능 <b>굵게</b>\n- 고친 점 **강조**',
+  apiLimited: true,
   tamper: '',                // 이 경로의 파일 내용을 바꿔서 보냄
   uploaded: new Map(),       // Cloudflare 가 받은 파일 (구분값 → 내용)
   uploadErrors: [],
@@ -83,6 +86,11 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, s, 'application/octet-stream');
     }
     if (p === `/gh/${REPO}/releases/download/v${NEW}/worker.js`) return send(res, 200, workerCode, 'application/octet-stream');
+    if (p === `/gh/${REPO}/releases/latest/download/notes.md`) return mock.notesFile != null ? send(res, 200, mock.notesFile, 'application/octet-stream') : send(res, 404, 'Not Found', 'text/plain');
+    if (p === `/api/repos/${REPO}/releases/latest` && mock.apiLimited) {
+      res.writeHead(403, { 'Content-Type': 'application/json', 'x-ratelimit-remaining': '0' });
+      return res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+    }
     if (p === `/api/repos/${REPO}/releases/latest`) return send(res, 200, { body: '- 새 기능 <b>굵게</b>\n- 고친 점 **강조**', html_url: `https://github.com/${REPO}/releases/tag/v${NEW}`, published_at: '2026-12-01T00:00:00Z' });
     // GitHub 저장소 원본 파일 (raw)
     const rawPrefix = `/raw/${REPO}/${COMMIT}/site/public`;
@@ -230,6 +238,12 @@ async function startSite() {
     const notes = await A.locator('.update-notes .notes-body').innerHTML();
     check('바뀐 점: 마크다운 목록·굵게는 보기 좋게, 직접 넣은 HTML 은 글자로만 (실행 안 함)',
       notes.includes('<li>새 기능 &lt;b&gt;굵게&lt;/b&gt;</li>') && notes.includes('<strong>강조</strong>') && !notes.includes('<b>'), notes);
+    check('바뀐 점: GitHub API 가 한도에 걸려도 릴리스에 붙은 notes.md 로 보여 줌', notes.length > 0);
+    // notes.md 가 없는 예전 릴리스면 GitHub API 로 (API 가 될 때)
+    mock.notesFile = null; mock.apiLimited = false;
+    const viaApi = await api('check');
+    check('바뀐 점: notes.md 가 없으면 GitHub API 로', viaApi.j.notes && viaApi.j.notes.html.includes('<strong>강조</strong>'), JSON.stringify(viaApi.j.notes));
+    mock.notesFile = '- 새 기능 <b>굵게</b>\n- 고친 점 **강조**'; mock.apiLimited = true;
 
     // 위조·변조 막기
     mock.badSig = true;

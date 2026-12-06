@@ -117,14 +117,29 @@ async function latestManifest(s) {
   return m;
 }
 
-/** 릴리스 설명 (화면 표시용, 실패해도 업데이트에는 지장 없음) */
+/**
+ * 릴리스 설명 (화면 표시용, 실패해도 업데이트에는 지장 없음)
+ *  1. 릴리스에 붙은 notes.md — 공개(또는 수정)할 때 GitHub Actions(.github/workflows/release-notes.yml)가 설명을 파일로 붙여 둠.
+ *     update.json 과 같은 일반 다운로드 주소라 GitHub API 요청 한도와 상관없음
+ *  2. 없으면(예전 릴리스) GitHub API. 단 로그인 없는 API 는 IP 하나당 한 시간 60번이고, Cloudflare 는 여러 사이트가 같은 IP 를
+ *     나눠 써서 자주 막힘 → 그래서 1번을 먼저 씀
+ * html: 마크다운을 안전하게 바꾼 것 (release.js 의 notesToHtml)
+ */
 async function latestNotes(s) {
+  const page = `https://github.com/${RELEASE_REPO}/releases/latest`;
+  try {
+    const file = await ghGet(`${s.github}/${RELEASE_REPO}/releases/latest/download/notes.md`, '바뀐 점');
+    if (file) {
+      const body = new TextDecoder().decode(file);
+      return { body, html: notesToHtml(body), url: page };
+    }
+  } catch { /* 아래 API 로 */ }
   try {
     const r = await fetch(`${s.githubApi}/repos/${RELEASE_REPO}/releases/latest`, { headers: { 'User-Agent': 'site-updater', Accept: 'application/vnd.github+json' } });
-    if (!r.ok) return null;
+    if (!r.ok) { console.error(`릴리스 설명을 받지 못함 (GitHub API 응답 ${r.status})`); return null; }
     const j = await r.json();
     const body = String(j.body || '');
-    return { body, html: notesToHtml(body), url: String(j.html_url || '') }; // html: 마크다운을 안전하게 바꾼 것 (release.js)
+    return { body, html: notesToHtml(body), url: String(j.html_url || page) };
   } catch {
     return null;
   }
