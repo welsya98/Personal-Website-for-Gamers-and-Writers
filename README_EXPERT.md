@@ -97,7 +97,7 @@ node -v
 </details>
 
 <details>
-<summary>
+<summary> 
 
 ## 3. 설치하기 (처음 한 번)
 
