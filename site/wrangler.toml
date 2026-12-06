@@ -13,6 +13,7 @@ command = "node scripts/check-version.mjs"
 directory = "./public"
 
 # 글·설정 저장 (D1). `npx wrangler d1 create site` 실행 후 나온 database_id 를 아래에 붙여넣으세요.
+# database_id 는 하이픈(-)이 들어간 36자입니다 (예: 1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f). 맨 아래 CF_ACCOUNT_ID(하이픈 없는 32자)와 헷갈리지 마세요.
 [[d1_databases]]
 binding = "DB"
 database_name = "site"
@@ -34,4 +35,5 @@ bucket_name = "site-images"
 # SESSION_DAYS = "14"             # 로그인 유지 기간(일)
 
 # 원버튼 업데이트용 Cloudflare 계정 ID (설치 가이드 3-10 참고). 따옴표 사이에 붙여넣으세요.
+# 대시보드의 Account ID: 하이픈 없는 영문·숫자 32자입니다. 위 database_id(하이픈이 들어간 36자)와 다른 값입니다.
 CF_ACCOUNT_ID = ""

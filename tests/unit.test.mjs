@@ -143,6 +143,7 @@ test('업데이트 설정: workers.dev 주소에서 Worker 이름 알아내기, 
   assert.match(updateSetup({ ...full, CF_ACCOUNT_ID: '' }, u('a.b.workers.dev')).why.accountId, /비어/);
   assert.match(updateSetup({ ...full, CF_ACCOUNT_ID: 'Account ID: 0123' }, u('a.b.workers.dev')).why.accountId, /지금 14자, 영문 a~f·숫자가 아닌 글자 포함/);
   assert.match(updateSetup(full, u('myblog.com')).why.script, /CF_WORKER_NAME/);
+  assert.match(updateSetup({ ...full, CF_ACCOUNT_ID: 'aacda798-2816-456a-abf5-e15490912782' }, u('a.b.workers.dev')).why.accountId, /데이터베이스 ID/);
   // 서명 확인 열쇠·주소를 바꾸는 시험용 값은 내 PC(localhost)에서만 받아들임
   const over = { ...full, RELEASE_PUBLIC_KEY: 'evil', UPDATE_CF_API: 'https://evil.example', UPDATE_GITHUB_BASE: 'https://evil.example' };
   const prod = updateSetup(over, u('a.b.workers.dev'));

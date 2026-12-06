@@ -150,6 +150,7 @@ npx wrangler d1 create site
 database_id = "1a2b3c4d-...."
 ```
 프로젝트 폴더의 `wrangler.toml` 파일을 메모장으로 열어, `database_id = "여기에-본인의-database_id-를-붙여넣으세요"` 부분을 **터미널에 출력된 값으로 수정하고 저장**하세요.
+> database_id는 **하이픈(-)이 들어간 36자**입니다. 3-10에서 넣을 계정 ID(하이픈 없는 32자)와 다른 값이니, 자리를 바꿔 넣지 않게 주의하세요.
 
 <br>
 
@@ -193,7 +194,7 @@ npx wrangler deploy
 
 ### 3-10. 향후 업데이트 지원을 위하여 Cloudflare 설정
 1. [Cloudflare 대시보드](https://dash.cloudflare.com/)의 왼쪽 메뉴에서 **컴퓨트** → **Workers 및 Pages**로 들어갑니다.
-2. 화면 우측(모바일에서는 하단) **계정 세부 정보**의 Account ID를 복사합니다. (영문·숫자 32자리입니다)
+2. 화면 우측(모바일에서는 하단) **계정 세부 정보**의 Account ID를 복사합니다. (하이픈 없는 영문·숫자 32자리입니다. 3-5의 database_id(하이픈이 들어간 36자)와 다른 값입니다)
 3. `site` 폴더의 `wrangler.toml` 파일을 메모장으로 열어, 맨 아래 `CF_ACCOUNT_ID = ""`에 복사한 ID를 붙여넣고 저장합니다. 예시는 아래와 같습니다.
 ```toml
 CF_ACCOUNT_ID = "0123456789abcdef0123456789abcdef"

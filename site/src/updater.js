@@ -64,6 +64,9 @@ export function updateSetup(env, url) {
     s.missing.push('accountId');
     const extra = s.accountId.replace(/[0-9a-f]/gi, '');
     s.why.accountId = !rawAccount.trim() ? '값이 비어 있습니다'
+      // 하이픈이 든 36자(8-4-4-4-12)는 D1 데이터베이스 ID 를 잘못 넣은 경우가 많음
+      : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s.accountId)
+        ? '데이터베이스 ID(하이픈이 들어간 36자)가 들어 있습니다. 대시보드의 계정 ID(Account ID, 하이픈 없는 32자)를 넣으세요'
       : `형식이 맞지 않습니다: 지금 ${[...s.accountId].length}자${extra ? ', 영문 a~f·숫자가 아닌 글자 포함' : ''} (영문 a~f·숫자 32자여야 함)`;
   }
   if (!/^[a-z0-9][a-z0-9_-]{0,62}$/i.test(s.script)) {
