@@ -55,7 +55,7 @@
 <br>
 
 **방문자와 소통**
-- 댓글 (비밀 댓글, 관리자 답글, 작성자 비밀번호로 수정·삭제 가능)
+- 댓글 (비밀 댓글, 관리자 답글, 작성자 비밀번호로 수정·삭제·비밀 댓글 열람 가능)
 - 관리자 로그인 시 새 댓글이 달리면 알림 팝업
 <br>
 
@@ -138,7 +138,7 @@ Cloudflare 명령어 도구(wrangler)가 설치됩니다. 1~2분 정도 소요�
 ```powershell
 npx wrangler login
 ```
-브라우저가 열리면 Cloudflare에 로그인하고 **Allow**를 클릭하세요. `"Successfully logged in"` 같은 메시지가 나오면 터미널로 돌아옵니다.
+브라우저가 열리면 Cloudflare에 로그인하고 **Allow**를 클릭하세요. `Successfully logged in` 같은 메시지가 나오면 터미널로 돌아옵니다.
 
 <br>
 
@@ -152,7 +152,7 @@ npx wrangler d1 create site
 database_id = "1a2b3c4d-...."
 ```
 프로젝트 폴더의 `wrangler.toml` 파일을 메모장으로 열어, `database_id = "여기에-본인의-database_id-를-붙여넣으세요"` 부분을 **터미널에 출력된 값으로 수정하고 저장**하세요.
-> database_id는 **하이픈(-)이 들어간 36자**입니다. 3-10에서 넣을 계정 ID(하이픈 없는 32자)와 다른 값이니, 헷갈리지 않게 주의하세요.
+> database_id는 **하이픈(-)이 들어간 36자**입니다. 3-10에서 넣을 Account ID(하이픈 없는 32자)와 다른 값이니, 헷갈리지 않게 주의하세요.
 
 <br>
 
