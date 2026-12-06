@@ -387,7 +387,7 @@ npx wrangler d1 execute site --remote --command "DELETE FROM settings WHERE k='a
 ### 내 도메인으로 들어가면 `ERR_SSL_VERSION_OR_CIPHER_MISMATCH`가 나와요
 Cloudflare가 아직 도메인의 보안 인증서(HTTPS)를 만들지 않았습니다. 도메인을 연결하고 보통 15분~몇 시간(길면 24시간) 안에 저절로 만들어집니다.
 1. 그동안 workers.dev 주소로도 들어갈 수 없다면, `wrangler.toml` 파일의 `CANONICAL_HOST` 줄 맨 앞에 다시 `#`을 붙이고 터미널에서 `npx wrangler deploy`를 실행하세요.
-2. [Cloudflare 대시보드](https://dash.cloudflare.com/) → 내 도메인 → **SSL/TLS**에서 암호화 모드가 **꺼짐(Off)** 이 아닌지, **에지 인증서**의 Universal SSL이 켜져 있고 상태가 **활성**인지 확인해 보세요.
+2. [Cloudflare 대시보드](https://dash.cloudflare.com/) → 도메인 → 개요 → 해당 도메인 오른쪽의 … 버튼 클릭 → SSL/TLS 구성에서 암호화 모드가 **꺼짐(Off)** 이 아닌지, **에지 인증서**의 Universal SSL이 켜져 있고 상태가 **활성**인지 확인해 보세요.
 3. 도메인이 열리면 `CANONICAL_HOST`의 `#`을 다시 지우고 터미널에서 `npx wrangler deploy`를 실행하세요.
 <br>
 
