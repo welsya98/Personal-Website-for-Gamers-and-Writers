@@ -124,22 +124,22 @@ async function latestManifest(s) {
  *  2. 없으면(예전 릴리스) GitHub API. 단 로그인 없는 API 는 IP 하나당 한 시간 60번이고, Cloudflare 는 여러 사이트가 같은 IP 를
  *     나눠 써서 자주 막힘 → 그래서 1번을 먼저 씀
  * html: 마크다운을 안전하게 바꾼 것 (release.js 의 notesToHtml)
+ * 바꾼 결과가 비면(설명이 비었거나 <br>·빈 줄뿐) null → 화면에 "바뀐 점 보기"를 띄우지 않음
  */
+const notesOf = (body, url) => { const html = notesToHtml(body); return html ? { body, html, url } : null; };
 async function latestNotes(s) {
   const page = `https://github.com/${RELEASE_REPO}/releases/latest`;
   try {
     const file = await ghGet(`${s.github}/${RELEASE_REPO}/releases/latest/download/notes.md`, '바뀐 점');
     if (file) {
-      const body = new TextDecoder().decode(file);
-      return body.trim() ? { body, html: notesToHtml(body), url: page } : null; // 설명을 비워 두고 공개한 릴리스
+      return notesOf(new TextDecoder().decode(file), page);
     }
   } catch { /* 아래 API 로 */ }
   try {
     const r = await fetch(`${s.githubApi}/repos/${RELEASE_REPO}/releases/latest`, { headers: { 'User-Agent': 'site-updater', Accept: 'application/vnd.github+json' } });
     if (!r.ok) { console.error(`릴리스 설명을 받지 못함 (GitHub API 응답 ${r.status})`); return null; }
     const j = await r.json();
-    const body = String(j.body || '');
-    return body.trim() ? { body, html: notesToHtml(body), url: String(j.html_url || page) } : null;
+    return notesOf(String(j.body || ''), String(j.html_url || page));
   } catch {
     return null;
   }
@@ -420,8 +420,7 @@ const UPDATE_CSS = `
 .update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .update-progress { height: 8px; background: var(--line, #ddd); border-radius: 4px; overflow: hidden; }
 .update-progress > span { display: block; height: 100%; width: 0; background: var(--accent, #7044c4); transition: width .3s; }
-.update-notes pre, .update-notes .notes-body { white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 14px; background: var(--soft, #f4f4f4); padding: 12px 14px; border-radius: 6px; margin: 8px 0; }
-.update-notes .notes-body { white-space: normal; line-height: 1.7; }
+.update-notes .notes-body { word-break: break-word; font-size: 14px; line-height: 1.7; background: var(--soft, #f4f4f4); padding: 12px 14px; border-radius: 6px; margin: 8px 0; }
 .update-notes .notes-body h3, .update-notes .notes-body h4 { font-size: 15px; margin: 12px 0 4px; }
 .update-notes .notes-body > :first-child { margin-top: 0; }
 .update-notes .notes-body p { margin: 6px 0; }

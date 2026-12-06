@@ -13,7 +13,8 @@ export function stripMetadata(buf, ext) {
     if (ext === 'png') return stripPng(buf);
     if (ext === 'webp') return stripWebp(buf);
     // AVIF 는 위치 정보 등이 따로 붙은 항목(Exif·XMP)으로 들어 있음. 지우는 기능이 없으므로, 들어 있으면 받지 않음
-    // (항목 정보는 파일 앞부분 meta 상자에 있음. 'Exif' 항목 종류 이름이나 XMP 표시가 보이면 있는 것으로 봄)
+    // (항목 목록은 파일 앞부분 meta 상자에 있음. 'Exif' 항목 종류 이름, XMP 항목의 종류 이름(application/rdf+xml)이나
+    //  XMP 내용 표시가 보이면 있는 것으로 봄. XMP 내용은 사진 데이터 뒤에 있을 수 있어 종류 이름으로 먼저 잡음)
     if (ext === 'avif') return hasMetaSign(buf, AVIF_SIGNS) ? null : buf;
   } catch {
     return unsafe(buf); // 읽다가 실패: 메타데이터가 있을 수 있으면 거절, 없으면 원본 그대로
@@ -23,7 +24,7 @@ export function stripMetadata(buf, ext) {
 
 // 구조를 읽지 못한 파일에 메타데이터 표시가 있는지 (메타데이터는 보통 파일 앞부분에 있으므로 앞 256KB 만 봄)
 const META_SIGNS = ['Exif\0\0', 'EXIF', 'eXIf', 'http://ns.adobe.com/xap/1.0/', 'Photoshop 3.0'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
-const AVIF_SIGNS = ['Exif', 'http://ns.adobe.com/xap/1.0/'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
+const AVIF_SIGNS = ['Exif', 'application/rdf+xml', 'http://ns.adobe.com/xap/1.0/'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
 function hasMetaSign(b, signs = META_SIGNS) {
   const n = Math.min(b.length, 256 * 1024);
   for (const sig of signs) {

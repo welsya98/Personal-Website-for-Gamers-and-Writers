@@ -254,6 +254,10 @@ test('AVIF: 위치 정보 등(Exif·XMP)이 들어 있으면 null(업로드 거�
   assert.equal(stripMetadata(plain, 'avif'), plain);
   assert.equal(stripMetadata(avif('iinfinfeav01infeExif'), 'avif'), null);
   assert.equal(stripMetadata(avif('infemimehttp://ns.adobe.com/xap/1.0/'), 'avif'), null);
+  // XMP 내용이 뒤쪽(256KB 밖)에 있어도 앞부분 항목 목록의 종류 이름으로 잡음
+  const far = new Uint8Array(400 * 1024); const head = avif('infemimeapplication/rdf+xml'); far.set(head);
+  far.set(Buffer.from('http://ns.adobe.com/xap/1.0/'), 300 * 1024);
+  assert.equal(stripMetadata(far, 'avif'), null);
 });
 
 test('릴리스 설명: 번호 목록은 번호로, 점·번호가 섞여도 단계대로', async () => {
