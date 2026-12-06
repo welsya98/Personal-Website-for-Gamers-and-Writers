@@ -1,4 +1,20 @@
+# 검색 로봇 안내: 관리자 화면과, 같은 글을 다른 주소로 보여 주는 화면은 긁지 않게 함
+# (긁는 화면이 줄면 Cloudflare 무료 한도 — 요청 수·D1 읽기 — 도 덜 씀)
 User-agent: *
+# 관리자 화면·처리용 주소
 Disallow: /write
 Disallow: /login
+Disallow: /logout
 Disallow: /install
+Disallow: /settings
+Disallow: /home/edit
+Disallow: /about/edit
+Disallow: /series/edit
+Disallow: /upload
+Disallow: /comment
+Disallow: /notifications
+# 검색 결과 (검색어마다 주소가 끝없이 생김)
+Disallow: /*?q=
+Disallow: /*&q=
+# "전체 목록에서 연 글" 주소 (같은 글을 /post?id=번호 로도 볼 수 있음)
+Disallow: /*list=all

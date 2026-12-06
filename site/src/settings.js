@@ -2,7 +2,7 @@
 import { ASSET_VER } from './config.js';
 import { VERSION } from './version.js';
 import {
-  h, findCat, mbSubstr, randomHex, normColor, colorField, DEFAULT_ACCENT, upsertStmt, TITLE_FONTS, HAND_FONTS, titleFontOf, subTabs,
+  h, findCat, mbSubstr, randomHex, normColor, colorField, DEFAULT_ACCENT, upsertStmt, countsStaleStmt, TITLE_FONTS, HAND_FONTS, titleFontOf, subTabs,
 } from './lib.js';
 import { titleFontClass } from './layout.js';
 import { page, redirect, requireAdmin, requireCsrf } from './http.js';
@@ -343,6 +343,7 @@ export async function settingsSave(c) {
   // 어느 카테고리에도 속하지 않는 작품 정보 정리 (남아 있으면 표지 사진이 '사용 중'으로 잡혀 사진 정리에서 지워지지 않음)
   const keepKeys = cats.map((x) => x.key);
   stmts.push(c.env.DB.prepare(`DELETE FROM series_info WHERE category NOT IN (${keepKeys.map(() => '?').join(', ')})`).bind(...keepKeys));
+  stmts.push(countsStaleStmt(c.env)); // 글이 다른 카테고리로 옮겨졌을 수 있으므로 메뉴의 글 수를 다시 셈
   await c.env.DB.batch(stmts);
   return redirect(`/settings?saved=1#${form.tab}`);
 }

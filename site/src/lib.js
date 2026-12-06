@@ -80,6 +80,7 @@ export async function loadSite(env) {
     updateNotice: s.update_notice || '',            // 새 버전 알림: 마지막으로 GitHub 에 물어본 결과 (updater.js)
     updateDismissed: s.update_notice_dismissed || '', // 새 버전 알림: 관리자가 닫은 버전
     errorUnseen: s.error_unseen || '0',             // 관리자가 아직 확인하지 않은 서버 오류 수 (errors.js)
+    postCountsRaw: s.post_counts ?? null,           // 카테고리·공개 여부별 글 수를 세어 둔 것 (app.js 의 countRows, 없으면 null)
   };
 }
 
@@ -248,6 +249,14 @@ export function isoKst(dt) {
 export async function getSetting(env, key) {
   const row = await env.DB.prepare('SELECT v FROM settings WHERE k = ?').bind(key).first();
   return row ? row.v : null;
+}
+
+/**
+ * 글 수를 세어 둔 값(post_counts)을 "다시 세야 함"으로 표시하는 문장. 글을 쓰거나 지우거나 카테고리를 옮길 때 함께 실행.
+ * 표시마다 다른 값을 써서, 세는 도중에 글이 바뀐 경우를 알아챌 수 있게 함 (app.js 의 countRows)
+ */
+export function countsStaleStmt(env) {
+  return upsertStmt(env, 'post_counts', 'stale:' + randomHex(4));
 }
 
 /** 설정값 저장 문장 (여러 개를 DB.batch 로 한 번에 실행할 때 사용) */

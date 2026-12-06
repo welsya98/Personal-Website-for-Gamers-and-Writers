@@ -487,6 +487,39 @@ async function startServer() {
   await bruteCtx.close();
   d1('DELETE FROM login_fails');
 
+  // ---------- 21. 무료 한도 아끼기: 글 수 저장 · 공개 사진 서버 보관 · robots.txt ----------
+  const counted = () => { try { return JSON.parse(d1("SELECT v FROM settings WHERE k = 'post_counts'"))[0].results[0].v || ''; } catch { return ''; } };
+  const allNum = async () => { await V.goto(B + '/list'); return [await text(V, '.gnb a:first-child .gnb-n'), await text(V, '.list-head .count')]; };
+  const [n0, l0] = await allNum();
+  check('글 수를 세어 둠 (화면마다 글 전체를 다시 세지 않음)', counted().includes('rows') && n0 === l0, `${n0}/${l0} ${counted().slice(0, 60)}`);
+  const tmpId = await write(DIARY, { title: '글 수 시험' }, '<p>잠깐</p>');
+  const [n1, l1] = await allNum();
+  check('새 글이 메뉴·목록 글 수에 바로 반영', Number(n1) === Number(n0) + 1 && n1 === l1, `${n0} → ${n1} / ${l1}`);
+  await A.goto(B + '/post?id=' + tmpId);
+  await A.evaluate(async ([id, t]) => { const fd = new FormData(); fd.append('csrf', t); fd.append('id', id); await fetch('/delete', { method: 'POST', body: fd }); }, [String(tmpId), await csrf()]);
+  const [n2, l2] = await allNum();
+  check('글을 지우면 글 수도 바로 반영', n2 === n0 && l2 === l0, `${n1} → ${n2} / ${l2}`);
+  // 세어 둔 값이 틀어져도(직접 DB 를 고친 경우 등) 1시간이 지나면 다시 셈
+  d1(`UPDATE settings SET v = '{"at":1,"rows":[]}' WHERE k = 'post_counts'`);
+  const [n3] = await allNum();
+  check('오래된 글 수는 다시 셈 (1시간)', n3 === n0, `${n3}`);
+
+  // 공개 사진(게임 글): 한 번 나간 뒤에는 Cloudflare 서버 보관본으로 바로 (브라우저에는 그대로 1년)
+  const ph1 = await V.request.get(B + up.j.location);
+  const ph2 = await V.request.get(B + up.j.location);
+  check('공개 사진: 서버 보관본으로 바로 나감', ph2.status() === 200 && ph2.headers()['x-site-cache'] === 'hit' && /max-age=31536000/.test(ph2.headers()['cache-control'] || '')
+    && Buffer.from(await ph2.body()).equals(Buffer.from(await ph1.body())) && /sandbox/.test(ph2.headers()['content-security-policy'] || ''), `${ph1.headers()['x-site-cache']} → ${ph2.headers()['x-site-cache']}`);
+  // (앞의 비공개 글은 "글 삭제" 시험에서 지웠으므로 새로 만듦)
+  await A.goto(B + '/write?cat=' + DIARY);
+  const up3 = await upload(FX('clean.png'), 'image/png');
+  await write(DIARY, { title: '비밀 일기 2', private: true }, `<p>비공개</p><p><img src="${up3.j.location}"></p>`);
+  await A.request.get(B + up3.j.location);
+  const pa2 = await A.request.get(B + up3.j.location);
+  const pv2 = await V.request.get(B + up3.j.location);
+  check('비공개 글 사진은 서버에 보관하지 않음 (방문자는 계속 404)', pa2.status() === 200 && pa2.headers()['x-site-cache'] === undefined && pv2.status() === 404);
+  const rb = await (await V.request.get(B + '/robots.txt')).text();
+  check('robots.txt: 관리자 화면·검색 결과는 긁지 않게', rb.includes('Disallow: /settings') && rb.includes('Disallow: /*?q='));
+
   // ---------- 결과 ----------
   const failed = results.filter((x) => !x.ok);
   console.log(`\n총 ${results.length}개 중 통과 ${results.length - failed.length}, 실패 ${failed.length}`);

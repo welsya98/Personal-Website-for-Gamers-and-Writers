@@ -6,7 +6,7 @@ import { VERSION } from './version.js';
 import { recordError, errorNotice, errorsPage } from './errors.js';
 import {
   h, loadSite, findCat, categoryName, stars, mbSubstr, excerpt, plainText, firstImageSrc, renderContent,
-  nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, csrfToken, getCookie,
+  nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, csrfToken, getCookie, countsStaleStmt,
 } from './lib.js';
 import { HttpError, htmlResponse, redirect, isSecure, requireAdmin, requireCsrf, page, notFound } from './http.js';
 import { settingsForm, settingsSave, cleanImages } from './settings.js';
@@ -154,13 +154,45 @@ function errorPage(msgHtml) {
     `<h2>오류가 발생했습니다</h2><p>${msgHtml}</p></div>`;
 }
 
+// ---------- 글 수 (카테고리·공개 여부별) ----------
+// 글 전체를 훑어 세면 글이 많을수록 D1 "읽은 행"(무료 한도 하루 500만)이 화면마다 그만큼 늘어남.
+// 그래서 한 번 센 결과를 settings 의 post_counts 에 적어 두고 다시 씀 (loadSite 가 함께 읽으므로 따로 읽지 않음).
+//  - 글을 쓰거나 지우거나 카테고리를 옮기면 "다시 세야 함"으로 표시 (lib.js 의 countsStaleStmt) → 다음 화면에서 한 번 다시 셈
+//  - DB 를 직접 고친 경우 등을 위해 1시간이 지나면 다시 셈
+const COUNTS_TTL = 3600e3;
+/** [{ category, is_private(0/1), n }] */
+async function countRows(c) {
+  if (c.countRows) return c.countRows;
+  const raw = c.site.postCountsRaw;
+  try {
+    const v = JSON.parse(raw || 'null');
+    if (v && Array.isArray(v.rows) && Date.now() - v.at < COUNTS_TTL) return (c.countRows = v.rows);
+  } catch { /* 다시 셈 */ }
+  const { results } = await c.env.DB.prepare('SELECT category, is_private, COUNT(*) AS n FROM posts GROUP BY category, is_private').all();
+  const rows = results.map((r) => ({ category: r.category, is_private: r.is_private ? 1 : 0, n: r.n }));
+  // 적어 둘 때: 읽어 온 값(raw)이 그대로일 때만. 세는 사이에 글이 바뀌어 표시가 바뀌었으면 적지 않음 (다음 화면에서 다시 셈)
+  const save = c.env.DB.prepare(`INSERT INTO settings (k, v) VALUES ('post_counts', ?)
+      ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE settings.v IS ?`).bind(JSON.stringify({ at: Date.now(), rows }), raw).run()
+    .catch((e) => console.error(e && e.stack || e));
+  if (c.ctx && c.ctx.waitUntil) c.ctx.waitUntil(save); else await save;
+  return (c.countRows = rows);
+}
+
+/** 목록에 보이는 글 수 (목록 쿼리와 같은 기준). cat: 카테고리 키, 없으면 "전체"(소설 연재 카테고리 제외) */
+async function listTotal(c, cat) {
+  const novelKeys = c.site.categories.filter((x) => x.novel).map((x) => x.key);
+  return (await countRows(c))
+    .filter((r) => (c.session.admin || !r.is_private) && (cat ? r.category === cat : !novelKeys.includes(r.category)))
+    .reduce((a, r) => a + r.n, 0);
+}
+
 // ---------- 왼쪽 메뉴: 카테고리별 글 수 ----------
 /**
  * { counts: {[카테고리 키 | '']: 글 수} } — '' = "전체" 수 (목록과 같은 기준: 소설 카테고리 제외).
  * 소설 카테고리는 회차 수. 방문자에게는 비공개 글을 세지 않음 (목록에 보이는 수와 같게). 쿼리 하나로 끝냄
  */
 async function sideCounts(c) {
-  const { results } = await c.env.DB.prepare('SELECT category, is_private, COUNT(*) AS n FROM posts GROUP BY category, is_private').all();
+  const results = await countRows(c);
   const shown = {};
   for (const r of results) if (c.session.admin || !r.is_private) shown[r.category] = (shown[r.category] || 0) + r.n;
   const counts = { '': 0 };
@@ -308,7 +340,8 @@ async function listPage(c) {
   }
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
 
-  const total = (await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM posts ${w}`).bind(...params).first()).n;
+  // 검색·게임별이 아니면 세어 둔 글 수로 (글 전체를 다시 훑지 않음)
+  const total = q || game ? (await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM posts ${w}`).bind(...params).first()).n : await listTotal(c, cat);
   const per = c.cfg.postsPerPage;
   const pages = Math.max(1, Math.ceil(total / per));
   pageNo = Math.min(pageNo, pages);
@@ -721,12 +754,12 @@ async function writeSave(c) {
   const cols = Object.keys(data);
   const vals = Object.values(data);
   let newId = id;
-  if (id) {
-    await c.env.DB.prepare(`UPDATE posts SET ${cols.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...vals, id).run();
-  } else {
-    const r = await c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...vals).run();
-    newId = r.meta.last_row_id;
-  }
+  // 글 저장과 "글 수 다시 세기" 표시를 한 묶음으로 (카테고리·비공개가 바뀌면 메뉴의 글 수도 바뀌므로)
+  const save = id
+    ? c.env.DB.prepare(`UPDATE posts SET ${cols.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...vals, id)
+    : c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...vals);
+  const [r] = await c.env.DB.batch([save, countsStaleStmt(c.env)]);
+  if (!id) newId = r.meta.last_row_id;
   // 이 글이 쓰는 이미지 기록 (비공개 글 사진 보호·안 쓰는 사진 정리용)
   await syncPostImages(c.env, newId, data.content, data.thumb, data.is_private);
   return redirect(`/post?id=${newId}`);
@@ -739,7 +772,7 @@ async function deletePost(c) {
   const f = await c.request.formData();
   await requireCsrf(c, f.get('csrf'));
   const delId = parseInt(f.get('id'), 10) || 0;
-  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(delId).run();
+  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(delId), countsStaleStmt(c.env)]);
   await deleteCommentsOf(c.env, delId);
   await forgetPostImages(c.env, delId);
   // 참고: 본문에 쓰였던 이미지는 R2에 그대로 남습니다.

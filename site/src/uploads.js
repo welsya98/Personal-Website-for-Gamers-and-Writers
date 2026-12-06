@@ -78,6 +78,9 @@ export async function uploadImage(c) {
 }
 
 // ---------- 이미지 제공 (R2 → 브라우저) ----------
+const PUBLIC_BROWSER = 'public, max-age=31536000, immutable'; // 공개 사진: 방문자 브라우저에 1년 (주소에 올린 시각·무작위 값이 들어 있어 내용이 바뀌지 않음)
+const EDGE_TTL = 3600; // 공개 사진: Cloudflare 서버(Cache API)에 1시간
+
 export async function serveUpload(c, path) {
   let key = '';
   try { key = decodeURIComponent(path.slice('/uploads/'.length)); } catch { /* 깨진 주소 → 아래에서 404 */ }
@@ -86,6 +89,22 @@ export async function serveUpload(c, path) {
   }
   if (c.request.method !== 'GET' && c.request.method !== 'HEAD') {
     return new Response(null, { status: 405, headers: baseHeaders({ Allow: 'GET, HEAD' }) });
+  }
+  // 공개 사진은 Cloudflare 서버(이 데이터센터)에 1시간 보관해 둔 것을 먼저 찾음 → 있으면 DB 확인·R2 읽기 없이 바로 내보냄
+  // (보관하는 건 공개 사진뿐이라, 보관본이 있다는 건 1시간 안에 공개 사진이었다는 뜻)
+  const edge = typeof caches !== 'undefined' ? caches.default : null;
+  const edgeKey = `${c.url.origin}/uploads/${key}`;
+  const useEdge = edge && c.request.method === 'GET' && !c.request.headers.has('Range');
+  if (useEdge) {
+    const hit = await edge.match(edgeKey).catch(() => null);
+    if (hit) {
+      const hh = new Headers(hit.headers);
+      hh.set('Cache-Control', PUBLIC_BROWSER); // 브라우저에는 원래대로 1년
+      hh.set('X-Site-Cache', 'hit');
+      const inm = c.request.headers.get('If-None-Match');
+      if (inm && hh.get('ETag') && inm.split(',').map((x) => x.trim()).includes(hh.get('ETag'))) return new Response(null, { status: 304, headers: hh });
+      return new Response(hit.body, { headers: hh });
+    }
   }
   // 비공개 글에만 쓰인 사진은 관리자에게만 보여줌 (방문자가 주소를 알아도 열리지 않음)
   // vis: 'private'(비공개 글에만 쓰임) / 'public'(누구나 보는 사진) / 'unused'(아직 어디에도 안 쓰임 — 글쓰기 중 등)
@@ -101,17 +120,26 @@ export async function serveUpload(c, path) {
   const headers = new Headers(baseHeaders());
   obj.writeHttpMetadata(headers);
   headers.set('ETag', obj.httpEtag);
-  // 공개 사진: 방문자 브라우저에는 1년 보관, Cloudflare 서버(공유 캐시)에는 1시간만
-  //   → Cloudflare 는 /uploads 응답을 실제로 저장해 두고 내주기 때문에, 1년으로 두면 글을 비공개로 바꿔도
-  //     저장본이 우리 검사를 거치지 않고 계속 나감. 1시간으로 줄여 늦어도 1시간 뒤부터는 다시 검사를 거치게 함
-  // 비공개 글 사진·아직 안 쓰인 사진(비공개 글을 쓰는 중일 수 있음): 보는 사람 브라우저에만 잠깐, 공유 캐시 금지
+  // 공개 사진: 방문자 브라우저에는 1년 보관, Cloudflare 서버에는 1시간만 (아래 edge.put)
+  //   → 서버 보관본은 우리 검사를 거치지 않고 나가므로, 글을 비공개로 바꿔도 늦어도 1시간 뒤부터는 다시 검사를 거치게 짧게 둠
+  // 비공개 글 사진·아직 안 쓰인 사진(비공개 글을 쓰는 중일 수 있음): 보는 사람 브라우저에만 잠깐, 서버에는 보관하지 않음
   if (vis === 'public') {
-    headers.set('Cache-Control', 'public, max-age=31536000, immutable');
-    headers.set('Cloudflare-CDN-Cache-Control', 'public, max-age=3600');
+    headers.set('Cache-Control', PUBLIC_BROWSER);
   } else {
     headers.set('Cache-Control', 'private, max-age=600');
   }
   headers.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
   if (!('body' in obj) || !obj.body) return new Response(null, { status: 304, headers });
-  return new Response(c.request.method === 'HEAD' ? null : obj.body, { headers });
+  if (c.request.method === 'HEAD') return new Response(null, { headers });
+  if (vis === 'public' && useEdge) {
+    // 한 번 읽은 내용을 둘로 나눠 하나는 방문자에게, 하나는 Cloudflare 서버 보관용으로 (응답을 기다리게 하지 않음)
+    const [toVisitor, toEdge] = obj.body.tee();
+    const eh = new Headers(headers);
+    eh.set('Cache-Control', `public, max-age=${EDGE_TTL}`);
+    const put = edge.put(edgeKey, new Response(toEdge, { headers: eh })).catch((e) => console.error(e && e.stack || e));
+    if (c.ctx && c.ctx.waitUntil) c.ctx.waitUntil(put);
+    headers.set('X-Site-Cache', 'miss');
+    return new Response(toVisitor, { headers });
+  }
+  return new Response(obj.body, { headers });
 }
