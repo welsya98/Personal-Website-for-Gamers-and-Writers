@@ -234,3 +234,16 @@ test('서버 오류 기록: 최근 20건(새것부터) · 확인 안 한 수 · 
   await recordError({ DB }, new URL('https://a.example/x'), new Error('새 오류'));
   assert.deepEqual(JSON.parse(get('error_log')).map((x) => x.msg), ['새 오류']);
 });
+
+test('릴리스 설명(마크다운) → 업데이트 화면 HTML: 정해 둔 모양만, 나머지는 글자 그대로', async () => {
+  const { notesToHtml } = await import('../site/src/release.js');
+  const md = '## 제목\n\n첫 줄\n둘째 줄\n\n    - 항목 `코드` **굵게**<br>\n        - 안쪽 항목\n    - 둘째 항목\n---\n[링크](https://github.com/x) [나쁜](javascript:alert(1)) <script>alert(1)</script> <img src=x onerror=alert(1)>';
+  const html = notesToHtml(md);
+  assert.equal(html,
+    '<h3>제목</h3><p>첫 줄<br>둘째 줄</p>' +
+    '<ul><li>항목 <code>코드</code> <strong>굵게</strong><ul><li>안쪽 항목</li></ul></li><li>둘째 항목</li></ul><hr>' +
+    '<p><a href="https://github.com/x" target="_blank" rel="noopener">링크</a> [나쁜](javascript:alert(1)) &lt;script&gt;alert(1)&lt;/script&gt; &lt;img src=x onerror=alert(1)&gt;</p>');
+  // 링크 주소에 따옴표를 넣어 속성을 깨려 해도 이스케이프됨
+  assert.ok(!notesToHtml('[x](https://a.example/"onmouseover="alert(1))').includes('"onmouseover'));
+  assert.equal(notesToHtml(''), '');
+});

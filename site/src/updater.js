@@ -14,7 +14,7 @@
 //   CF_WORKER_NAME(변수, 선택) : 이 사이트의 Worker 이름. 비우면 *.workers.dev 주소에서 알아냄
 import { h, getSetting, setSetting, upsertStmt, csrfOk, json } from './lib.js';
 import { VERSION, RELEASE_REPO, RELEASE_PUBLIC_KEY } from './version.js';
-import { verifySignature, sha256Hex, compareVersions, checkManifest } from './release.js';
+import { verifySignature, sha256Hex, compareVersions, checkManifest, notesToHtml } from './release.js';
 import { updateClient } from './update-client.js';
 import { recordError } from './errors.js';
 import { page } from './http.js';
@@ -123,7 +123,8 @@ async function latestNotes(s) {
     const r = await fetch(`${s.githubApi}/repos/${RELEASE_REPO}/releases/latest`, { headers: { 'User-Agent': 'site-updater', Accept: 'application/vnd.github+json' } });
     if (!r.ok) return null;
     const j = await r.json();
-    return { body: String(j.body || ''), url: String(j.html_url || '') };
+    const body = String(j.body || '');
+    return { body, html: notesToHtml(body), url: String(j.html_url || '') }; // html: 마크다운을 안전하게 바꾼 것 (release.js)
   } catch {
     return null;
   }
@@ -404,7 +405,14 @@ const UPDATE_CSS = `
 .update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .update-progress { height: 8px; background: var(--line, #ddd); border-radius: 4px; overflow: hidden; }
 .update-progress > span { display: block; height: 100%; width: 0; background: var(--accent, #7044c4); transition: width .3s; }
-.update-notes pre { white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 14px; background: var(--soft, #f4f4f4); padding: 12px 14px; border-radius: 6px; margin: 8px 0; }
+.update-notes pre, .update-notes .notes-body { white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 14px; background: var(--soft, #f4f4f4); padding: 12px 14px; border-radius: 6px; margin: 8px 0; }
+.update-notes .notes-body { white-space: normal; line-height: 1.7; }
+.update-notes .notes-body h3, .update-notes .notes-body h4 { font-size: 15px; margin: 12px 0 4px; }
+.update-notes .notes-body > :first-child { margin-top: 0; }
+.update-notes .notes-body p { margin: 6px 0; }
+.update-notes .notes-body ul { margin: 4px 0; padding-left: 20px; }
+.update-notes .notes-body code { font-family: inherit; font-size: 13px; background: rgba(127, 127, 127, .15); padding: 1px 4px; border-radius: 4px; }
+.update-notes .notes-body hr { border: 0; border-top: 1px solid var(--line, #ddd); margin: 10px 0; }
 .update-history { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.8; }
 .checklist .why { color: #b3261e; font-size: 13px; }`;
 

@@ -57,7 +57,9 @@ export function updateClient() {
 
   function notesHtml(n) {
     if (!n || !n.body) return '';
-    return '<details class="update-notes"><summary>바뀐 점 보기</summary><pre>' + esc(n.body) + '</pre>' +
+    // n.html: 서버가 마크다운을 안전하게 바꾼 것 (모든 글자를 이스케이프한 뒤 정해 둔 태그만 씀 — release.js 의 notesToHtml)
+    var body = n.html ? '<div class="notes-body">' + n.html + '</div>' : '<pre>' + esc(n.body) + '</pre>';
+    return '<details class="update-notes"><summary>바뀐 점 보기</summary>' + body +
       (/^https:\/\/github\.com\//.test(n.url) ? '<p><a href="' + esc(n.url) + '" target="_blank" rel="noopener">GitHub 에서 보기</a></p>' : '') +
       '</details>';
   }

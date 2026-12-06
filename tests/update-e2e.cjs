@@ -83,7 +83,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, s, 'application/octet-stream');
     }
     if (p === `/gh/${REPO}/releases/download/v${NEW}/worker.js`) return send(res, 200, workerCode, 'application/octet-stream');
-    if (p === `/api/repos/${REPO}/releases/latest`) return send(res, 200, { body: '- 새 기능 <b>굵게</b>\n- 고친 점', html_url: `https://github.com/${REPO}/releases/tag/v${NEW}`, published_at: '2026-12-01T00:00:00Z' });
+    if (p === `/api/repos/${REPO}/releases/latest`) return send(res, 200, { body: '- 새 기능 <b>굵게</b>\n- 고친 점 **강조**', html_url: `https://github.com/${REPO}/releases/tag/v${NEW}`, published_at: '2026-12-01T00:00:00Z' });
     // GitHub 저장소 원본 파일 (raw)
     const rawPrefix = `/raw/${REPO}/${COMMIT}/site/public`;
     if (p.startsWith(rawPrefix)) {
@@ -227,8 +227,9 @@ async function startSite() {
     check('업데이트 설정 4가지 모두 완료 표시', (await A.locator('.checklist li.ok').count()) === 4 && (await A.locator('.checklist li.ng').count()) === 0);
     check('업데이트 버튼 보임', await A.locator('[data-update-run]').isVisible());
     await A.click('.update-notes summary');
-    const notes = await A.locator('.update-notes pre').innerHTML();
-    check('바뀐 점은 글자로만 표시 (HTML 실행 안 함)', notes.includes('&lt;b&gt;') && !notes.includes('<b>'));
+    const notes = await A.locator('.update-notes .notes-body').innerHTML();
+    check('바뀐 점: 마크다운 목록·굵게는 보기 좋게, 직접 넣은 HTML 은 글자로만 (실행 안 함)',
+      notes.includes('<li>새 기능 &lt;b&gt;굵게&lt;/b&gt;</li>') && notes.includes('<strong>강조</strong>') && !notes.includes('<b>'), notes);
 
     // 위조·변조 막기
     mock.badSig = true;
