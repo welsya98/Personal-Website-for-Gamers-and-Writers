@@ -88,7 +88,7 @@ export async function handle(request, env, ctx) {
     c.site = await loadSite(env);
     // 새 버전에서 DB 구조가 바뀌었으면 이미 설치한 DB 에도 적용 (설치 전이면 /install 에서 함)
     if (c.site.adminHash !== null && c.site.schemaVersion < SCHEMA_VERSION) await migrate(env, c.site.schemaVersion);
-    // 지금 올라가 있는 코드 버전을 DB 에 적어 둠 → 원버튼 업데이트 뒤 예전 폴더로 직접 배포하려 하면 배포 전에 멈춤 (scripts/check-version.mjs)
+    // 지금 올라가 있는 코드 버전을 DB 에 적어 둠 → 버튼이 아닌 방법(직접 배포 등)으로 버전이 바뀌면 업데이트 기록에 남기고 되돌리기 기준을 바로잡음
     if (c.site.adminHash !== null && c.site.codeVersion !== VERSION) await noteVersionChange(env, c.site.codeVersion);
     c.session = await readSession(request, sessionSecret(c.site));
     c.csrf = await csrfToken(c.session);

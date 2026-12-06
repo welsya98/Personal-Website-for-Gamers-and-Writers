@@ -30,8 +30,11 @@ function setup(env, url) {
   const t = LOCAL.test(url.hostname) ? env : {};
   const wdev = /^([a-z0-9-]+)\.[a-z0-9-]+\.workers\.dev$/i.exec(url.hostname);
   const script = String(wdev ? wdev[1] : t.INSTALL_SCRIPT_NAME || '').toLowerCase();
+  const ok = /^[a-z0-9][a-z0-9-]{0,55}$/.test(script);
   return {
-    script: /^[a-z0-9][a-z0-9-]{0,55}$/.test(script) ? script : '',
+    script: ok ? script : '',
+    // R2 이름은 63자까지라 뒤에 붙는 '-images'(7자)를 빼면 Worker 이름은 56자까지
+    tooLong: !ok && /^[a-z0-9][a-z0-9-]*$/.test(script) && script.length > 56,
     publicKey: String(t.RELEASE_PUBLIC_KEY || PUBLIC_KEY),
     github: String(t.UPDATE_GITHUB_BASE || 'https://github.com').replace(/\/$/, ''),
     raw: String(t.UPDATE_RAW_BASE || 'https://raw.githubusercontent.com').replace(/\/$/, ''),
@@ -150,6 +153,7 @@ async function cf(s, bearer, path, { method = 'GET', body, headers = {}, need = 
   throw new InstallError('Cloudflare 가 요청을 거절했습니다: ' + (e0 ? `${e0.message} (${e0.code})` : `응답 ${res.status}`));
 }
 
+const TOO_LONG = 'Worker 이름이 너무 깁니다. 사진 저장소 이름(이름-images)이 Cloudflare 의 제한(63자)을 넘지 않도록, 대시보드에서 56자 이하의 이름으로 Worker 를 새로 만들어 설치하세요.';
 const P_WORKERS = 'Workers Scripts · 편집';
 const P_D1 = 'D1 · 편집';
 const P_R2 = 'Workers R2 Storage · 편집';
@@ -182,6 +186,7 @@ async function d1Query(s, c, dbId, statements) {
 
 /** 연결 확인: 사이트 이름·계정·토큰 권한·설치할 버전 */
 async function doCheck(s, b) {
+  if (s.tooLong) throw new InstallError(TOO_LONG);
   if (!s.script) {
     throw new InstallError('이 화면은 Worker 의 workers.dev 주소(https://이름.계정.workers.dev)로 열어야 합니다. 대시보드에서 [배포]한 뒤 [방문] 버튼으로 연 주소인지 확인하세요.');
   }
@@ -271,7 +276,7 @@ async function doStart(s, b) {
     bytes += a.size;
   }
   if (cur.length) chunks.push(cur);
-  return { version: m.version, commit: m.commit, jwt: r.jwt, completion: chunks.length ? null : r.jwt, chunks, files: need.length };
+  return { version: m.version, commit: m.commit, jwt: r.jwt, completion: chunks.length ? null : r.jwt, chunks };
 }
 
 /** 4. 묶음 하나: GitHub 에서 받아 지문 확인 → Cloudflare 에 올림 */
@@ -348,7 +353,9 @@ export default {
     // 설치가 끝났는지 브라우저가 확인하는 주소 (사이트로 바뀌면 이 응답이 사라짐)
     if (url.pathname === '/__install/ping') return json({ installer: true });
     if (url.pathname.startsWith('/__install/')) {
-      const action = ACTIONS[url.pathname.slice('/__install/'.length)];
+      // 정해 둔 이름만 (객체에 원래 있는 이름(constructor·toString 등)으로 엉뚱한 함수가 불리지 않게)
+      const name = url.pathname.slice('/__install/'.length);
+      const action = Object.hasOwn(ACTIONS, name) ? ACTIONS[name] : null;
       if (!action) return json({ error: '알 수 없는 요청' }, 404);
       const origin = request.headers.get('Origin');
       if (request.method !== 'POST' || (origin && origin !== url.origin) || !/^application\/json/.test(request.headers.get('Content-Type') || '')) {
@@ -417,6 +424,7 @@ function page(s, nonce) {
   <p class="hint">이 Worker 를 글러+겜덕후를 위한 개인 홈페이지로 바꿉니다. 설치가 끝나면 이 화면은 사라지고 사이트가 열립니다.</p>
   ${s.script ? `<div class="box">사이트 이름: <b>${esc(s.script)}</b><br>
     <span class="hint">만들어지는 저장소: D1 데이터베이스 <code>${esc(s.script)}</code> · R2 사진 저장소 <code>${esc(s.script)}-images</code></span></div>`
+    : s.tooLong ? `<div class="box warn">${esc(TOO_LONG)}</div>`
     : `<div class="box warn">이 화면은 Worker 의 <b>workers.dev 주소</b>(https://이름.계정.workers.dev)로 열어야 설치할 수 있습니다.<br>
     대시보드에서 코드를 붙여넣고 <b>[배포]</b>를 누른 뒤, <b>[방문]</b> 버튼으로 연 주소인지 확인하세요. (코드 편집 화면 안의 미리 보기에서는 설치하지 마세요)</div>`}
 

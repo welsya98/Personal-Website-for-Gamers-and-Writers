@@ -63,7 +63,6 @@ const mock = {
   uploaded: new Map(),
   uploadErrors: [],
   deploy: null,
-  deploys: 0,
 };
 const send = (res, status, body, type = 'application/json') => { res.writeHead(status, { 'Content-Type': type }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
 const ok = (res, result) => send(res, 200, { success: true, errors: [], messages: [], result });
@@ -161,7 +160,6 @@ const server = http.createServer(async (req, res) => {
     if (p === `${A}/workers/scripts/${SCRIPT}` && req.method === 'PUT') {
       const form = await formOf(req, buf);
       mock.deploy = { metadata: JSON.parse(await form.get('metadata').text()), code: Buffer.from(await form.get('worker.js').arrayBuffer()) };
-      mock.deploys++;
       return ok(res, { id: SCRIPT });
     }
     fail(res, 404, 404, 'no route ' + req.method + ' ' + p);
@@ -194,6 +192,15 @@ async function startInstaller() {
 }
 
 (async () => {
+  // ---------- Worker 이름 길이 (R2 이름 '이름-images' 가 63자를 넘지 않게 56자까지) — 서버 없이 바로 불러서 확인 ----------
+  const mod = (await import(require('url').pathToFileURL(path.join(ROOT, 'installer', 'installer.js')).href)).default;
+  const at = (name, p = '/', init) => mod.fetch(new Request(`https://${name}.acct.workers.dev${p}`, init), {});
+  const long = 'a'.repeat(57);
+  const ok56 = 'b'.repeat(56);
+  const checkLong = await (await at(long, '/__install/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: TOKEN }) })).json();
+  check('Worker 이름이 57자 이상이면 길이를 안내 (화면·연결 확인)', (await (await at(long)).text()).includes('56자 이하') && /너무 깁니다/.test(checkLong.error || ''), checkLong.error);
+  check('Worker 이름 56자는 그대로 받음', (await (await at(ok56)).text()).includes(`<b>${ok56}</b>`));
+
   await new Promise((r) => server.listen(MOCK_PORT, '127.0.0.1', r));
   const inst = await startInstaller();
   const b = await chromium.launch();
@@ -216,6 +223,12 @@ async function startInstaller() {
     check('설치 화면: 스크립트 제한(nonce)·캐시 안 함', /script-src 'nonce-[0-9a-f]{32}'/.test(csp) && r.headers()['cache-control'] === 'no-store', csp);
     r = await P.request.post(B + '/__install/check', { data: { token: TOKEN }, headers: { Origin: 'https://evil.example' } });
     check('다른 사이트에서 보낸 요청은 거절', r.status() === 400);
+    const odd = [];
+    for (const name of ['constructor', 'toString', 'hasOwnProperty', '__proto__', 'valueOf']) {
+      const x = await P.request.post(B + '/__install/' + name, { data: { token: TOKEN } });
+      if (x.status() !== 404) odd.push(`${name}=${x.status()}`);
+    }
+    check('정해 둔 요청 이름만 받음 (constructor 등은 404)', odd.length === 0, odd.join(', '));
 
     // ---------- 1. 연결 확인 ----------
     // 계정이 하나뿐이면 토큰만으로 계정 ID 를 알아냄

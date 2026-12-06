@@ -76,7 +76,7 @@ export async function loadSite(env) {
     adminHash: s.admin_hash ?? null,
     // DB 구조 변경 번호 (migrate.js). 없으면 0
     schemaVersion: parseInt(s.schema_version, 10) || 0,
-    codeVersion: s.code_version || '',              // 이 DB 를 마지막으로 쓴 사이트 코드의 버전 (배포 전 확인 scripts/check-version.mjs 가 읽음)
+    codeVersion: s.code_version || '',              // 이 DB 를 마지막으로 쓴 사이트 코드의 버전 (버튼이 아닌 방법으로 버전이 바뀐 것을 알아챔: updater.js 의 noteVersionChange)
     updateNotice: s.update_notice || '',            // 새 버전 알림: 마지막으로 GitHub 에 물어본 결과 (updater.js)
     updateDismissed: s.update_notice_dismissed || '', // 새 버전 알림: 관리자가 닫은 버전
     errorUnseen: s.error_unseen || '0',             // 관리자가 아직 확인하지 않은 서버 오류 수 (errors.js)
