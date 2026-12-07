@@ -566,14 +566,13 @@ test('JPEG: 압축하지 않은 미리보기(조각 여러 개)·카메라 회�
   assert.equal(out.readUInt16LE(b + 10), 0x0112); assert.equal(out.readUInt16LE(b + 18), 6); // 방향 그대로
 });
 
-test('JPEG: 깨진 EXIF(미리보기 자리가 IFD0 과 겹침)여도 사진 방향을 지우지 않음', () => {
-  const t = Buffer.alloc(30);
-  t.write('II', 0, 'latin1'); t.writeUInt16LE(42, 2); t.writeUInt32LE(8, 4);
-  t.writeUInt16LE(1, 8); ent(t, 10, 0x0112, 3, 1, 6); t.writeUInt32LE(8, 22); // 다음 IFD 가 IFD0 자신을 가리킴
-  const out = Buffer.from(stripMetadata(new Uint8Array(jpegWithExif(t)), 'jpg'));
-  const b = out.indexOf(Buffer.from('Exif\0\0', 'latin1')) + 6;
-  assert.equal(out.readUInt16LE(b + 8), 1); assert.equal(out.readUInt16LE(b + 10), 0x0112); assert.equal(out.readUInt16LE(b + 18), 6);
-  assert.equal(out.readUInt32LE(b + 22), 0); // 연결만 끊음
+test('JPEG: 깨진 EXIF(미리보기 칸이 IFD0 과 겹치거나 블록 밖, MakerNote 가 블록 밖, 포인터가 둘)는 통째로 버림 — 남은 것이 없다고 할 수 없으므로', () => {
+  const gone = (t) => assert.equal(Buffer.from(stripMetadata(new Uint8Array(jpegWithExif(t)), 'jpg')).indexOf(Buffer.from('Exif\0\0', 'latin1')), -1);
+  const base = (n) => { const t = Buffer.alloc(n); t.write('II', 0, 'latin1'); t.writeUInt16LE(42, 2); t.writeUInt32LE(8, 4); return t; };
+  let t = base(30); t.writeUInt16LE(1, 8); ent(t, 10, 0x0112, 3, 1, 6); t.writeUInt32LE(8, 22); gone(t);      // 다음 IFD 가 IFD0 자신
+  t = base(30); t.writeUInt16LE(1, 8); ent(t, 10, 0x0112, 3, 1, 6); t.writeUInt32LE(9999, 22); gone(t);         // 다음 IFD 가 블록 밖
+  t = base(60); t.writeUInt16LE(1, 8); ent(t, 10, 0x8769, 4, 1, 26); t.writeUInt16LE(1, 26); ent(t, 28, 0x927c, 7, 500, 44); gone(t); // MakerNote 끝이 블록 밖
+  t = base(80); t.writeUInt16LE(2, 8); ent(t, 10, 0x8769, 4, 1, 38); ent(t, 22, 0x8769, 4, 1, 38); t.writeUInt16LE(1, 38); ent(t, 40, 0x9003, 2, 1, 0); gone(t); // Exif 포인터 둘
 });
 
 test('JPEG: 깨진 EXIF 의 값 위치가 머리말·IFD0 을 가리켜도 지우지 않음 (미리보기 값·MakerNote)', () => {
@@ -693,7 +692,7 @@ test('서명 도구: .assetsignore 는 이름만 (패턴·줄 앞 공백은 wran
 
 test('서명 도구: 정적 파일 목록은 wrangler 와 같은 규칙 (이름이 같은 폴더는 그 안까지 빼고, 맨 위 _redirects 는 늘 뺌)', async () => {
   const { listAssets } = await import('../tools/sign-config.mjs');
-  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { mkdirSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join, relative, sep } = await import('node:path');
   const pub = tempDir(join(tmpdir(), 'assets-'));
@@ -701,7 +700,16 @@ test('서명 도구: 정적 파일 목록은 wrangler 와 같은 규칙 (이름�
   for (const p of ['a.js', '_headers', '_redirects', '.assetsignore', 'vendor/x.js', 'assets/b.css', 'sub/_redirects']) writeFileSync(join(pub, p), 'x');
   const got = listAssets(pub, new Set(['_headers', '.assetsignore', 'vendor'])).map((p) => '/' + relative(pub, p).split(sep).join('/')).sort();
   assert.deepEqual(got, ['/a.js', '/assets/b.css', '/sub/_redirects']); // vendor/ 전체·_headers·.assetsignore·맨 위 _redirects 는 빠짐
-  void mkdtempSync;
+  // .assetsignore 에 안 적혀 있어도 맨 위의 설정 파일 셋은 늘 빠짐 (wrangler 와 같음). 이름은 대소문자를 가리지 않음
+  const rel = (list) => list.map((p) => '/' + relative(pub, p).split(sep).join('/')).sort();
+  assert.deepEqual(rel(listAssets(pub, new Set())), ['/a.js', '/assets/b.css', '/sub/_redirects', '/vendor/x.js']);
+  assert.deepEqual(rel(listAssets(pub, new Set(['VENDOR', 'A.JS']))), ['/assets/b.css', '/sub/_redirects']);
+});
+
+test('서명 도구: .assetsignore 맨 앞의 보이지 않는 표시(BOM)는 떼고 읽음', async () => {
+  const { assetIgnore } = await import('../tools/sign-config.mjs');
+  const a = assetIgnore('\ufeff_headers\n.assetsignore\n');
+  assert.deepEqual([...a.names], ['_headers', '.assetsignore']); assert.deepEqual(a.bad, []);
 });
 
 test('서명 도구: 저장소의 실제 정적 파일 수가 update.json 을 만드는 쪽과 같음', async () => {
@@ -709,7 +717,11 @@ test('서명 도구: 저장소의 실제 정적 파일 수가 update.json 을 �
   const pub = fileURLToPath(new URL('../site/public/', import.meta.url));
   const ai = assetIgnore(readFileSync(new URL('../site/public/.assetsignore', import.meta.url), 'utf8'));
   const n = listAssets(pub, ai.names).length;
-  assert.ok(n > 900, String(n)); // (릴리스의 929개와 같은 방식으로 셈)
+  // 폴더 안의 모든 파일에서 맨 위 설정 파일 둘(_headers·.assetsignore)만 뺀 수와 같아야 함
+  const { readdirSync, lstatSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const all = (d) => readdirSync(d).reduce((sum, x) => sum + (lstatSync(join(d, x)).isDirectory() ? all(join(d, x)) : 1), 0);
+  assert.equal(n, all(pub) - 2);
 });
 
 test('서명 도구: main 의 기록에 든 커밋인지 (GitHub compare/<커밋>...main 결과 읽기)', async () => {

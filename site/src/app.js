@@ -812,6 +812,14 @@ async function writeSave(c) {
   const leftSeries = old && old.series && (old.series !== data.series || old.category !== data.category);
   // 이 글이 쓰는 이미지 기록 (비공개 글 사진 보호·안 쓰는 사진 정리용): 글 저장과 같은 묶음으로
   const imgs = postImagesStmts(c.env, id || null, data.content, data.thumb, data.is_private);
+  // 고치려던 글이 저장하는 바로 그사이 지워졌으면(고칠 글이 없음 — 글 고치기 화면이든, 같은 화면에서 다시 보낸 저장이든):
+  // 쓴 내용을 그대로 둔 화면을 다시 보여 줌 → 다시 저장하면 새 글. (없는 글로 넘어가 "저장됨"으로 처리하지 않음)
+  const goneWhileSaving = async (goneId) => {
+    await forgetPostImagesStmt(c.env, goneId).run(); // (방금 묶음이 지워진 글 번호로 남긴 사진 기록을 지움: 그 사진이 공개 글의 것으로 남지 않게)
+    c.submitTok = '';
+    c.url.searchParams.delete('id'); // (새 글 화면으로 다시 그림)
+    return writeForm(c, { ...emptyPost(c, category), ...(old || {}), ...data, id: 0 }, ['저장하는 사이 이 글이 지워져 저장하지 못했습니다. 다시 저장하면 새 글로 저장됩니다.']);
+  };
   let r;
   try {
     const unTok = staleTokOf ? [c.env.DB.prepare('UPDATE posts SET submit_tok = NULL WHERE id = ? AND submit_tok = ?').bind(staleTokOf, tok)] : [];
@@ -826,19 +834,15 @@ async function writeSave(c) {
     if (autoEp) data.episode = dup.series === data.series && dup.category === data.category ? dup.episode : await nextEpisode(c.env, category, data.series, dup.id);
     const upd = cols.filter((k) => k !== 'submit_tok');
     const moved = dup.series && (dup.series !== data.series || dup.category !== data.category);
-    await c.env.DB.batch([
+    const [u] = await c.env.DB.batch([
       c.env.DB.prepare(`UPDATE posts SET ${upd.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...upd.map((k) => data[k]), dup.id),
       ...postImagesStmts(c.env, dup.id, data.content, data.thumb, data.is_private), countsStaleStmt(c.env),
       ...(moved ? [seriesInfoCleanupStmt(c.env)] : []),
     ]);
+    if (!u.meta.changes) return goneWhileSaving(dup.id);
     return redirect(`/post?id=${dup.id}#saved`);
   }
-  // 같은 화면에서 다시 보낸 저장인데 그 글이 바로 그사이 지워졌으면(고칠 글이 없음): 쓴 내용을 그대로 둔 화면을 다시 보여 줌 → 다시 저장하면 새 글
-  if (id && !urlId && !r.meta.changes) {
-    await forgetPostImagesStmt(c.env, id).run(); // (방금 묶음이 지워진 글 번호로 남긴 사진 기록을 지움: 그 사진이 공개 글의 것으로 남지 않게)
-    c.submitTok = '';
-    return writeForm(c, { ...emptyPost(c, category), ...(old || {}), ...data, id: 0 }, ['저장하는 사이 이 글이 지워져 저장하지 못했습니다. 다시 저장하면 새 글로 저장됩니다.']);
-  }
+  if (id && !r.meta.changes) return goneWhileSaving(id);
   if (!id) newId = r.meta.last_row_id;
   return redirect(`/post?id=${newId}#saved`); // #saved: 저장이 끝났다는 표시 → 편집기의 임시 저장본을 지움 (site.js)
 }

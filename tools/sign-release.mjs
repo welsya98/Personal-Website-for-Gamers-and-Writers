@@ -1,5 +1,5 @@
 // 릴리스 서명하기 (제작자 PC 에서, 릴리스마다)
-// 사용: node tools/sign-release.mjs <update.json 경로> [비밀 열쇠 경로] [--allow-old-commit] [--skip-worker-hash] [--no-rebuild]
+// 사용: node tools/sign-release.mjs <update.json 경로> [비밀 열쇠 경로] [--allow-old-commit] [--check-only] [--skip-worker-hash] [--no-rebuild]
 //   비밀 열쇠 기본 경로: 내 사용자 폴더의 site-release-key.pem
 // 결과: update.json 옆에 update.json.sig 파일이 생김 → GitHub 의 초안 릴리스에 올리면 됨
 //
@@ -12,6 +12,7 @@
 //   2. 서버 코드를 이 PC 에서 다시 묶어(wrangler) 지문이 update.json 과 같은지
 //   3. 정적 파일(지문·Cloudflare 구분값)·캐시 규칙·호환 날짜가 그 커밋의 파일과 같은지
 // 인터넷 연결과 1~3분이 필요함.
+//   --check-only: 확인만 하고 서명하지 않음 (비밀 열쇠가 필요 없음 → 열쇠가 없는 다른 PC 에서 확인해 볼 때)
 //   --skip-worker-hash: 2번(서버 코드 지문 비교)만 건너뜀. 이 PC(Windows 등)에서만 묶은 결과가 다르게 나오고 그 이유를 확인한 경우에만
 //   --no-rebuild: 1~3번을 모두 건너뜀 (버전·캐시 규칙·호환 날짜도 확인하지 않음). 쓰지 말 것
 //
@@ -39,6 +40,7 @@ import { prepareBuildDir, safeText, commitInMain, cutWidth, compareBuild, manife
 const args = process.argv.slice(2);
 const noRebuild = args.includes('--no-rebuild');
 const skipWorker = args.includes('--skip-worker-hash');
+const checkOnly = args.includes('--check-only');
 const allowOld = args.includes('--allow-old-commit');
 const [manifestPath, keyArg] = args.filter((a) => !a.startsWith('--'));
 let workDir = null; // 확인용 임시 폴더 (서명하지 않고 멈출 때도 지움)
@@ -52,8 +54,9 @@ if (!manifestPath) fail('사용법: node tools/sign-release.mjs <update.json 경
 
 const mPath = resolve(manifestPath);
 if (!existsSync(mPath)) fail(`update.json 을 찾지 못했습니다: ${mPath}\n초안 릴리스에서 내려받은 위치(보통 다운로드 폴더)를 확인하세요.`);
+if (checkOnly && (noRebuild || skipWorker)) fail('--check-only 는 확인을 건너뛰는 선택지(--no-rebuild·--skip-worker-hash)와 같이 쓸 수 없습니다.');
 const keyPath = resolve(keyArg || join(homedir(), 'site-release-key.pem'));
-if (!existsSync(keyPath)) {
+if (!checkOnly && !existsSync(keyPath)) {
   fail(`비밀 열쇠 파일을 찾지 못했습니다: ${keyPath}\n열쇠를 만들 때 저장한 경로를 명령 끝에 붙여 주세요. 예)\n  node tools/sign-release.mjs "${manifestPath}" "D:\\어딘가\\site-release-key.pem"`);
 }
 const data = readFileSync(mPath);
@@ -133,14 +136,23 @@ if (!/^\d+\.\d+\.\d+$/.test(manifest.version || '')) fail('❌ 서명하지 않�
   say(`  메시지 ${cutWidth(safeText(String(c.commit?.message || '').split('\n')[0]).replace(/\s+/g, ' '), 60)}`);
   say(isHead ? '  ✓ main 의 최신 커밋입니다.' : `  ⚠️ main 의 최신 커밋이 아닙니다 (main 최신: ${String(head.sha).slice(0, 7)}). --allow-old-commit 으로 일부러 허용했습니다.`);
   say('  내가 올린(또는 올리라고 한) 커밋이 맞는지, 저장소의 커밋 기록에서 확인하세요.');
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const ans = (await rl.question('\n이 커밋으로 만든 릴리스가 맞습니까? (y/N) ')).trim().toLowerCase();
+  // 물음: 한 줄씩 받아 답으로 씀 (입력이 끊기면 "아니요"로 봄 — 답을 못 받은 채 넘어가지 않게)
+  const rl = createInterface({ input: process.stdin });
+  const got = []; let waiting = null; let ended = false;
+  rl.on('line', (l) => { if (waiting) { const w = waiting; waiting = null; w(l); } else got.push(l); });
+  rl.on('close', () => { ended = true; if (waiting) { const w = waiting; waiting = null; w(''); } });
+  const ask = async (q) => {
+    process.stdout.write(q);
+    const a = got.length ? got.shift() : ended ? '' : await new Promise((res) => { waiting = res; });
+    return String(a).trim().toLowerCase();
+  };
+  const ans = await ask('\n이 커밋으로 만든 릴리스가 맞습니까? (y/N) ');
   if (ans !== 'y' && ans !== 'yes') { rl.close(); fail('서명하지 않았습니다.'); }
   // 서버 코드 비교를 건너뛰는 선택지는 한 번 더 확인 (초안의 worker.js 가 바꿔치기됐을 때 나는 오류가 바로 "서버 코드가 다릅니다"이므로)
   if (skipWorker && !noRebuild) {
     say('\n⚠️ --skip-worker-hash: 초안의 worker.js 가 이 커밋으로 만든 것인지 확인하지 않고 서명합니다.');
-    say('   다른 PC(리눅스·WSL 등)에서 이 선택지 없이 서명 확인이 통과하는 것을 직접 본 경우에만 계속하세요.');
-    const ans2 = (await rl.question('서버 코드 비교 없이 서명할까요? (y/N) ')).trim().toLowerCase();
+    say('   다른 PC(리눅스·WSL 등)에서 --check-only 로(열쇠 없이) 확인이 통과하는 것을 직접 본 경우에만 계속하세요.');
+    const ans2 = await ask('서버 코드 비교 없이 서명할까요? (y/N) ');
     if (ans2 !== 'y' && ans2 !== 'yes') { rl.close(); fail('서명하지 않았습니다.'); }
   }
   rl.close();
@@ -197,7 +209,7 @@ if (noRebuild) {
     const why = compareBuild({ manifest, worker: mine, files, headers, compat, versionJs: readFileSync(join(site, 'src', 'version.js'), 'utf8') });
     if (why) {
       fail(`❌ 서명하지 않았습니다: ${why}` + (why.startsWith('서버 코드') ? '\n초안의 worker.js 가 저장소 코드로 만든 것이 아닐 수 있습니다. 초안을 지우고 Actions 기록을 확인하세요.\n' +
-        '(이 PC 에서만 결과가 다르게 나오는 것 같으면, 먼저 다른 PC(리눅스·WSL 등)에서 같은 명령으로 확인해 보세요. 자세한 것은 tools/RELEASE.md)' : ''));
+        '(이 PC 에서만 결과가 다르게 나오는 것 같으면, 먼저 다른 PC(리눅스·WSL 등)에서 --check-only 를 붙여(열쇠 없이) 확인해 보세요. 자세한 것은 tools/RELEASE.md)' : ''));
     }
     say(skipWorker ? `  ✓ 정적 파일 ${manifest.assets.length}개(지문·구분값)·캐시 규칙·호환 날짜·버전 일치 (⚠️ 서버 코드는 비교하지 않음)`
       : `  ✓ 서버 코드·정적 파일 ${manifest.assets.length}개(지문·구분값)·캐시 규칙·호환 날짜 모두 일치`);
@@ -206,6 +218,10 @@ if (noRebuild) {
   }
 }
 
+if (checkOnly) {
+  say(`\n--check-only: 버전 ${manifest.version} (커밋 ${String(manifest.commit).slice(0, 7)}) 의 확인을 모두 통과했습니다. 서명은 하지 않았습니다.`);
+  process.exit(0);
+}
 // 비밀 열쇠는 확인이 모두 끝난 뒤에 읽음
 let privateKey;
 try { privateKey = createPrivateKey(readFileSync(keyPath)); } catch { fail(`비밀 열쇠 파일을 읽지 못했습니다: ${keyPath}\n열쇠를 만들 때 생긴 site-release-key.pem 파일이 맞는지 확인하세요.`); }

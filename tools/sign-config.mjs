@@ -147,17 +147,21 @@ export function compareBuild({ manifest, worker, files, headers, compat, version
  * @returns {{ names: Set<string>, bad: string[] }}
  */
 export function assetIgnore(text) {
-  const lines = String(text).split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l && !l.startsWith('#'));
+  // (메모장 등이 맨 앞에 붙이는 보이지 않는 표시(BOM)는 뗌: wrangler 도 뗌)
+  const lines = String(text).replace(/^\ufeff/, '').split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l && !l.startsWith('#'));
   return { names: new Set(lines), bad: lines.filter((l) => /[*?[\]!/\\]/.test(l) || /^\s/.test(l)) };
 }
 
 /**
  * 정적 파일로 올릴 파일 목록 (build-manifest·sign-release 가 같이 씀 → 두 쪽이 늘 같은 규칙)
- * names 에 든 이름은 파일·폴더 모두 빼고(폴더면 그 안 전부), 맨 위의 _redirects 는 wrangler 가 설정 파일로 따로 읽어 늘 빼므로 여기서도 뺌
+ * names 에 든 이름은 파일·폴더 모두 빼고(폴더면 그 안 전부), 맨 위의 _headers·_redirects·.assetsignore 는 wrangler 가 설정 파일로 따로 읽어
+ * 늘 빼므로(.assetsignore 에 안 적혀 있어도) 여기서도 뺌. 이름은 wrangler 처럼 대소문자를 가리지 않고 비교
  */
+const ALWAYS_SKIP = ['_headers', '_redirects', '.assetsignore'];
 export function listAssets(pub, names) {
+  const low = new Set([...names].map((n) => n.toLowerCase()));
   const walk = (d, top) => readdirSync(d).flatMap((n) => {
-    if (names.has(n) || (top && n === '_redirects')) return [];
+    if (low.has(n.toLowerCase()) || (top && ALWAYS_SKIP.includes(n.toLowerCase()))) return [];
     const p = join(d, n);
     return lstatSync(p).isDirectory() ? walk(p, false) : [p];
   });

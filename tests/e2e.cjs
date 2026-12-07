@@ -342,10 +342,14 @@ async function startServer() {
     const ok6 = await post6('2001:db8:aa:2::5', 9); // 같은 /48 의 다른 /64
     const other = ok6.headers()['location'] || '';
     check('댓글 한도: 한 사람(/64)은 10분 5개(주소를 바꿔도), 같은 /48 의 다른 사람은 따로', /cerr=rate/.test(last) && ok6.status() === 303 && /#c\d+$/.test(other), `${last} | ${ok6.status()} ${other}`);
-    // 같은 /48 전체 한도(10분 30개)는 남아 있음: /64 를 바꿔 가며 쓰면 막힘
-    let wide = '';
-    for (let i = 0; i < 30 && !/cerr=rate/.test(wide); i++) wide = (await post6('2001:db8:aa:' + (i + 3) + '::5', 100 + i)).headers()['location'] || '';
-    check('댓글 한도: /64 를 바꿔 가며 써도 같은 /48 전체 한도에서 막힘', /cerr=rate/.test(wide), wide);
+    // 같은 /48 전체 한도(10분 30개, DB 에서 셈): /64 를 바꿔 가며 써도 막힘.
+    // (서버 메모리의 1분 제한이 먼저 걸리지 않게, 다른 /48 에서 댓글 하나만 실제로 쓰고 나머지 29개는 DB 에 직접 넣음)
+    const first = await post6('2001:db8:bb:1::5', 50);
+    const k48 = JSON.parse(d1("SELECT ip48 FROM comments WHERE name = '육사50'"))[0].results[0].ip48;
+    const kstNow = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
+    d1(`INSERT INTO comments (post_id, name, pw_hash, content, ip_hash, ip48, created_at) SELECT ${ep1}, '육사채움', 'x', '채움', 'fill' || value, '${k48}', '${kstNow}' FROM json_each('[${Array.from({ length: 29 }, (_, i) => i).join(',')}]')`);
+    const wide = (await post6('2001:db8:bb:2::5', 51)).headers()['location'] || '';
+    check('댓글 한도: /64 를 바꿔 가며 써도 같은 /48 전체 한도(DB)에서 막힘', first.status() === 303 && /^[0-9a-f]{24}$/.test(k48) && /cerr=busy/.test(wide), `${first.status()} ${k48} ${wide}`);
     d1("DELETE FROM comments WHERE name LIKE '육사%'");
   }
   // 양식이 아닌 요청은 "잘못된 요청"(400)으로 끝남 → 관리자 서버 오류 기록에 쌓이지 않음
@@ -496,7 +500,7 @@ async function startServer() {
     let cleanAsk = '';
     const onClean = (d) => { cleanAsk = d.type(); d.dismiss(); };
     A.on('dialog', onClean);
-    await Promise.all([A.waitForNavigation(), A.click('.gnb a >> nth=0')]);
+    await Promise.all([A.waitForNavigation({ timeout: 8000 }).catch(() => {}), A.click('.gnb a >> nth=0')]); // (물음이 떠서 못 떠나면 아래 확인에서 실패로 남음)
     A.off('dialog', onClean);
     check('글쓰기 화면에서 아무것도 안 고쳤으면 떠날 때 묻지 않음', cleanAsk === '' && new URL(A.url()).pathname !== '/write', `${cleanAsk} ${A.url()}`);
     await A.goto(B + `/write?id=${gameId}`);

@@ -41,6 +41,7 @@ const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS idx_comments_post ON comments (post_id, id)',
   'CREATE INDEX IF NOT EXISTS idx_comments_ip ON comments (ip_hash, created_at)',
   // (ip48 의 색인은 migrate.js 의 4번이 만듦: 예전 DB 를 다시 설치할 때는 이 칸이 아직 없으므로)
+  // (ip_hash 칸: 틀린 곳의 /64·/48 묶음, 또는 'c:댓글번호' — handleComment 의 checkPw)
   'CREATE TABLE IF NOT EXISTS comment_fails (ip_hash TEXT NOT NULL, created_at TEXT NOT NULL)',
   'CREATE INDEX IF NOT EXISTS idx_comment_fails ON comment_fails (ip_hash, created_at)',
 ];
@@ -237,6 +238,7 @@ export async function handleComment(c) {
   const salt = await ipSaltOf(c);
   const ip = await ipHash(c.request, salt, 'comment');
   const ip48 = await ipHash(c.request, salt, 'comment48', 48);
+  // (IPv4 는 묶지 않고 주소 하나로 세므로 ip·ip48 이 같은 곳을 가리킴: /48 쪽 한도는 IPv6 에서만 뜻이 있음)
 
   if (action === 'create') {
     if (f.get('website')) return go(back); // 스팸 로봇용 숨은 칸에 값이 있으면 조용히 무시
@@ -256,24 +258,28 @@ export async function handleComment(c) {
     // 같은 곳에서 1분에 10번 넘게 쓰면 DB 에 닿기 전에 거절 (자기 댓글을 지워 가며 아래 10분 한도를 되풀이해 D1 쓰기 한도를 쓰지 못하게)
     if (tooOften('cmtnew', c.request, 10) || tooOften('cmtnew48', c.request, 30, 48)) return fail('rate'); // (한 사람 /64, 같은 /48 전체는 넉넉히)
     // 도배 제한: 먼저 가볍게 세어 이미 넘었으면 비밀번호 해시(CPU 를 씀)를 만들기 전에 거절
-    const recent = await db.prepare('SELECT COUNT(*) AS n FROM comments WHERE ip_hash = ? AND created_at >= ?').bind(ip, minutesAgo(RATE_WINDOW_MIN)).first();
-    if (recent.n >= RATE_LIMIT) return fail('rate');
     const since = minutesAgo(RATE_WINDOW_MIN);
+    const recent = await db.prepare('SELECT COUNT(*) AS n FROM comments WHERE ip_hash = ? AND created_at >= ?').bind(ip, since).first();
+    if (recent.n >= RATE_LIMIT) return fail('rate');
+    // (같은 /48 전체 한도에 걸린 사람은 자기가 많이 쓴 것이 아니므로 "지금 댓글이 많다"고 안내)
     const wideOk = '(SELECT COUNT(*) FROM comments WHERE ip48 = ? AND created_at >= ?) < ?';
-    if (!(await db.prepare(`SELECT ${wideOk} AS ok`).bind(ip48, since, RATE_LIMIT_48).first()).ok) return fail('rate');
+    if (!(await db.prepare(`SELECT ${wideOk} AS ok`).bind(ip48, since, RATE_LIMIT_48).first()).ok) return fail('busy');
     // 사이트 전체 한도가 차도 단골(1시간도 더 전에 단 댓글이 지금도 2개 이상 남아 있는 곳)은 씀 → 새 주소로 한도를 채워 진짜 방문자를 막는 것을 줄임
     // (조용할 때 여러 주소로 댓글을 하나씩 미리 달아 두고 단골 행세를 하기 어렵게, 개수와 시간을 넉넉히 요구)
     const regularBefore = minutesAgo(RATE_WINDOW_MIN + 60);
+    // (1.3.3 까지의 댓글에는 ip48 칸이 없고 ip_hash 가 /48 묶음이었음 → 그 기록도 단골로 인정: 업데이트 직후에도 단골이 막히지 않게)
+    const old48 = await ipHash(c.request, salt, 'comment', 48);
     const globalOk = `(COALESCE((SELECT created_at FROM comments WHERE is_admin = 0 ORDER BY id DESC LIMIT 1 OFFSET ${GLOBAL_LIMIT - 1}), '') < ?
-      OR (SELECT COUNT(*) FROM comments WHERE ip48 = ? AND created_at < ? AND is_deleted = 0) >= 2)`;
-    if (!(await db.prepare(`SELECT ${globalOk} AS ok`).bind(since, ip48, regularBefore).first()).ok) return fail('busy');
+      OR (SELECT COUNT(*) FROM comments WHERE (ip48 = ? OR (ip48 IS NULL AND ip_hash = ?)) AND created_at < ? AND is_deleted = 0) >= 2)`;
+    const globalArgs = [since, ip48, old48, regularBefore];
+    if (!(await db.prepare(`SELECT ${globalOk} AS ok`).bind(...globalArgs).first()).ok) return fail('busy');
     // 저장할 때 다시 한 번: 개수 세기와 저장을 한 문장으로 (따로 하면 동시에 보낸 댓글들이 모두 "아직 0개"를 보고 통과함)
     const r = await db.prepare(
       `INSERT INTO comments (post_id, name, pw_hash, content, is_secret, ip_hash, ip48, created_at)
        SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM comments WHERE ip_hash = ? AND created_at >= ?) < ? AND ${wideOk} AND ${globalOk}`
-    ).bind(postId, name, await hashPassword(pw), content, f.get('secret') ? 1 : 0, ip, ip48, now, ip, since, RATE_LIMIT, ip48, since, RATE_LIMIT_48, since, ip48, regularBefore).run();
+    ).bind(postId, name, await hashPassword(pw), content, f.get('secret') ? 1 : 0, ip, ip48, now, ip, since, RATE_LIMIT, ip48, since, RATE_LIMIT_48, ...globalArgs).run();
     if (!r.meta.changes) { // 동시에 온 댓글로 한도가 찬 경우: 어느 한도인지 다시 보고 알맞은 안내를
-      const again = await db.prepare(`SELECT ${globalOk} AS ok`).bind(since, ip48, regularBefore).first();
+      const again = await db.prepare(`SELECT ${globalOk} AS ok`).bind(...globalArgs).first();
       return fail(again.ok ? 'rate' : 'busy');
     }
     return go(back, '#c' + r.meta.last_row_id);
@@ -291,7 +297,8 @@ export async function handleComment(c) {
     // 같은 곳에서 1분에 20번 넘게 시도하면 DB 에 닿기 전에 거절 (잠긴 뒤에도 계속 보내 D1 쓰기 한도를 쓰지 못하게)
     if (tooOften('cmtpw', c.request, 20) || tooOften('cmtpw48', c.request, 60, 48)) return 'locked';
     // 세 가지로 셈: 이 사람(/64) · 같은 /48 전체 · 이 댓글 (ip_hash 칸에 서로 구분되는 값으로 한 줄씩)
-    const keys = [[ip, FAIL_LIMIT], [ip48, FAIL_LIMIT_48], ['c:' + id, FAIL_LIMIT_ONE]];
+    // 댓글별 한도는 그 댓글을 쓴 곳(같은 /64)에서 온 시도에는 적용하지 않음: 남이 일부러 계속 틀려 글쓴이를 자기 댓글에서 잠가 두지 못하게
+    const keys = [[ip, FAIL_LIMIT], [ip48, FAIL_LIMIT_48], ...(cm.ip_hash === ip ? [] : [['c:' + id, FAIL_LIMIT_ONE]])];
     const since = minutesAgo(RATE_WINDOW_MIN);
     const res = await db.batch([
       ...keys.map(([k]) => db.prepare('INSERT INTO comment_fails (ip_hash, created_at) VALUES (?, ?) RETURNING rowid AS id').bind(k, now)),

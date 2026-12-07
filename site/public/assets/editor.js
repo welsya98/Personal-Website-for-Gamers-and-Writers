@@ -331,7 +331,11 @@
         // 창 크기·방향이 바뀌어 맨 위 메뉴 줄이 생기거나 없어지면 도구 막대가 붙는 자리도 따라 바꿈
         if (window.matchMedia) {
           var mq = window.matchMedia('(max-width: 1199px)');
-          var onMq = function () { editor.options.set('toolbar_sticky_offset', mq.matches ? 56 : 0); };
+          var onMq = function () {
+            editor.options.set('toolbar_sticky_offset', mq.matches ? 56 : 0);
+            // 이미 화면에 붙어 있는 도구 막대도 바로 새 자리로 (편집기는 창 크기가 바뀔 때 자리를 다시 잡음)
+            setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 0);
+          };
           if (mq.addEventListener) mq.addEventListener('change', onMq); else if (mq.addListener) mq.addListener(onMq);
         }
         setTimeout(function () {

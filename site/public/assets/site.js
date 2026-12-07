@@ -150,7 +150,7 @@
     clearTimeout(resumeTimer);
     resumeTimer = setTimeout(resume, 15000);
     // 떠나지 않고 이 화면에서 다시 무언가 하면(키·입력·누름) 바로 원래대로 → 그 뒤에 고친 것이 경고 없이 사라지지 않게
-    setTimeout(function () { ['keydown', 'input', 'pointerdown'].forEach(function (t) { document.addEventListener(t, resumeOnce, true); }); }, 0);
+    setTimeout(function () { if (leaving) ['keydown', 'input', 'pointerdown'].forEach(function (t) { document.addEventListener(t, resumeOnce, true); }); }, 0);
   }
   function resumeOnce() { if (leaving) resume(); }
   /** 멈춰 둔 편집기를 다시 "저장 안 됨"으로 (떠나지 않고 남았거나, 그사이 다른 탭에서 로그아웃해 이 탭의 글을 지켜야 할 때) */
@@ -259,7 +259,8 @@
       var page = form.closest('.form-page');
       var pageErr = page && Array.prototype.some.call(page.children, function (el) { return el.classList.contains('error'); });
       // (입력 오류로 되돌아온 화면의 내용은 아직 저장되지 않은 것 → 떠날 때·로그아웃할 때 묻게)
-      if (pageErr) restoredNow = true;
+      // (data-fresh: 서버가 보낸 내용이 아니라 저장된 내용으로 다시 그린 화면 — 프로필의 "스크립트가 꺼짐" 오류 등)
+      if (pageErr && !page.hasAttribute('data-fresh')) restoredNow = true;
       if (p && p.prefix === store && pageErr) sessionStorage.removeItem('draft-pending');
       else if (p && p.prefix === store && Date.now() - p.at < 3600000 && saved) {
         sessionStorage.removeItem('draft-pending'); // 한 번만 (그만두고 나중에 다시 열 때마다 되살리지 않게. 다시 저장하면 새로 남김)

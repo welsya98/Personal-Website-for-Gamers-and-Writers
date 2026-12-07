@@ -224,8 +224,9 @@ function removeExifGps(t) {
   let found = 0;
   // 위치 정보(GPS)
   const gpsPtr = tagIn(ifd0, n0, 0x8825);
-  // (위치 정보 포인터가 둘 이상인 이상한 파일: 하나만 지우고 나머지를 남길 수 없으므로 EXIF 를 버림)
-  { let g = 0; for (let k = 0; k < n0; k++) if (u16(ifd0 + 2 + k * 12) === 0x8825) g++; if (g > 1) return -1; }
+  // (위치 정보·Exif 포인터, MakerNote 가 둘 이상인 이상한 파일: 하나만 지우고 나머지를 남길 수 없으므로 EXIF 를 버림)
+  const many = (at, n, tag) => { let g = 0; for (let k = 0; k < n; k++) if (u16(at + 2 + k * 12) === tag) g++; return g > 1; };
+  if (many(ifd0, n0, 0x8825) || many(ifd0, n0, 0x8769) || (exOk && many(ex, nx, 0x927c))) return -1;
   if (gpsPtr) {
     const gps = u32(gpsPtr + 8);
     if (gps + 2 > t.length) return -1;
@@ -242,7 +243,10 @@ function removeExifGps(t) {
   const mn = exOk ? tagIn(ex, nx, 0x927c) : 0;
   if (mn) {
     const [mo, ml] = where(mn);
-    if (ml > 4) wipe(mo, ml); // (자리가 머리말·IFD0 을 가리키는 깨진 값이면 그 자리는 미리보기가 아니므로 그대로)
+    if (ml > 4) {
+      if (mo + ml > t.length) return -1; // 끝이 블록 밖: 어디까지인지 알 수 없어 다 지웠다고 할 수 없음 → EXIF 를 버림
+      wipe(mo, ml); // (자리가 머리말·IFD0 을 가리키는 깨진 값이면 그 자리는 MakerNote 가 아니므로 그대로)
+    }
     found = 1;
   }
   // 미리보기 사진(IFD1): 편집 프로그램이 새로 만들지 않았으면 잘라 내거나 흐리게 하기 전 원본 모습이 남아 있을 수 있어 지움
@@ -250,10 +254,12 @@ function removeExifGps(t) {
   const nextAt = ifd0 + 2 + n0 * 12;
   const ifd1 = nextAt + 4 <= t.length ? u32(nextAt) : 0;
   if (ifd1) {
-    const n1 = ifd1 >= 8 && ifd1 + 2 <= t.length ? u16(ifd1) : 0;
+    // 깨진 파일(IFD1 자리가 블록 밖이거나 머리말·IFD0·Exif 표와 겹침): 미리보기가 어디 있는지 알 수 없어 다 지웠다고 할 수 없음 → EXIF 를 버림
+    if (!(ifd1 >= 8 && ifd1 + 2 <= t.length)) return -1;
+    const n1 = u16(ifd1);
     const end1 = ifd1 + 2 + n1 * 12 + 4;
-    // (깨진 파일: IFD1 이 머리말·IFD0·Exif 표와 겹치면 미리보기가 아님 → 그 자리는 지우지 않고 연결만 끊음)
-    if (n1 && end1 <= t.length && !keep.some(([a, b]) => ifd1 < b && end1 > a)) {
+    if (end1 > t.length || keep.some(([a, b]) => ifd1 < b && end1 > a)) return -1;
+    if (n1) {
       const jpg = tagIn(ifd1, n1, 0x0201), jlen = tagIn(ifd1, n1, 0x0202);
       if (jpg && !(jlen && wipe(u32(jpg + 8), num(jlen, 0)))) return -1; // 길이를 모르거나 지울 수 없으면 EXIF 를 통째로 버림
       const strips = tagIn(ifd1, n1, 0x0111), counts = tagIn(ifd1, n1, 0x0117);

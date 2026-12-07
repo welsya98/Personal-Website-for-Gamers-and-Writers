@@ -348,7 +348,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .notice.logout-note { position: sticky; top: 0; z-index: 40; border: 1px solid var(--accent); }
 .logout-note-close { float: right; min-width: 36px; min-height: 36px; margin: -10px -10px 0 8px; padding: 0; border: 0; background: none; color: inherit; font-size: 1.4em; line-height: 1; cursor: pointer; }
 @media (max-width: 1199px) { .notice.logout-note { top: 56px; } } /* 맨 위 메뉴 줄(56px) 아래에 붙음 */
-@media (max-width: 1199px) { .notice.logout-note.with-editor { position: static; } } /* 편집기 도구 막대가 붙는 자리와 겹치지 않게 */
+.notice.logout-note.with-editor { position: static; } /* 편집기가 있는 화면: 도구 막대가 붙는 자리와 겹치지 않게 (화면 크기와 상관없이) */
 .checklist { padding: 0; list-style: none; display: grid; gap: 6px; font-size: 14px; margin: 0 0 24px; }
 .checklist li::before { content: "• "; color: var(--sub); }
 .checklist li.ok::before { content: "✓ "; color: #1a8f4c; }
