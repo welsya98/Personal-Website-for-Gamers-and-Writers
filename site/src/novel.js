@@ -206,7 +206,7 @@ export async function seriesEdit(c) {
     const target = newName && newName !== series
       ? await db.prepare('SELECT 1 AS x FROM posts WHERE category = ? AND series = ? LIMIT 1').bind(cat, newName).first() : null;
     if (!newName) err = '작품명을 입력하세요.';
-    else if (target && f.get('merge') !== '1') {
+    else if (target && f.get('merge') !== newName) { // (체크는 그때 물은 이름에만 유효: 확인 뒤 이름을 다른 작품으로 바꿔 보내면 다시 물음)
       err = `‘${newName}’ 작품이 이미 있습니다. 합치려면 아래 ‘합치기’에 체크하고 다시 저장하세요.`;
       mergeInto = newName;
       draft = { name: newName, status, synopsis, cover };
@@ -237,7 +237,7 @@ export async function seriesEdit(c) {
     <label>작품명 <small>바꾸면 이 작품의 모든 회차에 함께 적용됩니다</small>
       <input type="text" name="name" value="${h(draft ? draft.name : series)}" maxlength="100" required>
     </label>
-    ${mergeInto ? `<label class="check"><input type="checkbox" name="merge" value="1"> ‘${h(mergeInto)}’ 작품과 합치기 <small>회차가 한 목차로 모이고, 작품 정보는 ‘${h(mergeInto)}’의 것이 남습니다</small></label>` : ''}
+    ${mergeInto ? `<label class="check"><input type="checkbox" name="merge" value="${h(mergeInto)}"> ‘${h(mergeInto)}’ 작품과 합치기 <small>회차가 한 목차로 모이고, 작품 정보는 ‘${h(mergeInto)}’의 것이 남습니다</small></label>` : ''}
     <label>연재 상태
       <select name="status">${STATUSES.map((s) => `<option ${s === status ? 'selected' : ''}>${s}</option>`).join('')}</select>
     </label>

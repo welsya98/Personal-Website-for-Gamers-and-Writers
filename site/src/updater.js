@@ -143,7 +143,8 @@ async function checkedManifest(s, text, sigText) {
  * html: 마크다운을 안전하게 바꾼 것 (release.js 의 notesToHtml)
  * 바꾼 결과가 비면(설명이 비었거나 <br>·빈 줄뿐) null → 화면에 "바뀐 점 보기"를 띄우지 않음
  */
-const notesOf = (body, url) => { const html = notesToHtml(body); return html ? { body, html, url } : null; };
+// (설명을 바꾸다 오류가 나도 업데이트 확인은 그대로: "바뀐 점 보기"만 안 뜸)
+const notesOf = (body, url) => { try { const html = notesToHtml(body); return html ? { body: body.slice(0, 32 * 1024), html, url } : null; } catch { return null; } };
 async function latestNotes(s) {
   const releaseUrl = `https://github.com/${RELEASE_REPO}/releases/latest`;
   try {
@@ -441,33 +442,41 @@ export async function noteVersionChange(env, prevVersion) {
     const j = await loadJob(env);
     if (j && j.deployingAt && Date.now() - j.deployingAt < 10 * 60e3) return;
   }
-  // 먼저 지금 버전을 적으면서 "내가 처음인지" 확인: 새 버전으로 처음 들어온 요청 여러 개가 동시에 와도
-  // 실제로 값을 바꾼 요청 하나만 아래 기록을 남김 (그러지 않으면 "직접 배포" 기록이 두 줄 생길 수 있음)
-  const claim = await env.DB.prepare(`INSERT INTO settings (k, v) VALUES ('code_version', ?)
-      ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE v IS NOT excluded.v`).bind(VERSION).run();
-  if (!claim.meta.changes) return;
-  // 1.3.2 이하가 쓰던 "같은 화면에서 두 번 저장" 표시: 그 버전으로 되돌렸다가 다시 올라와도(데이터베이스 바꾸기는 이미 끝나 다시 안 돎) 남지 않게
-  await env.DB.prepare("DELETE FROM settings WHERE k IN ('submit_tok', 'submit_post')").run();
-  // 업데이트 버튼(또는 되돌리기)이 지금 바로 이 버전으로 바꾸는 중이면, 기록은 그쪽이 남김
-  //  (배포 직후 ~ 기록을 남기기 전 사이에 새 코드로 들어온 요청이 "직접 배포" 줄을 덧붙이거나 기록을 덮어쓰지 않게)
+  // 기록에 필요한 값을 먼저 읽어 둔 뒤, "지금 버전 적기"와 기록 남기기를 한 묶음으로 저장
+  //  (따로 저장하면 버전만 적히고 기록이 실패했을 때, 다음 요청들은 이미 같은 버전이라 건너뛰어 기록이 영영 빠짐)
+  // 새 버전으로 처음 들어온 요청 여러 개가 동시에 와도 실제로 버전 값을 바꾼 요청 하나만 기록을 남김:
+  //  묶음 첫 문장이 "아직 옛 버전이면" 이 요청의 표(tok)를 적고, 나머지 문장은 그 표가 내 것일 때만 실행
   const job = await loadJob(env);
   const deploying = job && job.version === VERSION && job.deployingAt && Date.now() - job.deployingAt < 10 * 60e3;
   const byButton = deploying || rolling;
-  if (byButton) {
-    await setSetting(env, NOTICE_KEY, '');
-    // 버튼 업데이트의 배포가 끝나 새 코드가 돌기 시작함 → 버튼 쪽 응답이 끊겼을 수도 있으니 기록은 여기서도 마무리 (한 번만 남음)
-    if (deploying && job.from && job.from !== VERSION) await recordDeploy(env, JSON.stringify(job), job);
-    return;
+  const hist = byButton ? [] : await history(env);
+  const tok = crypto.randomUUID();
+  const mine = "(SELECT v FROM settings WHERE k = 'version_claim') = ?";
+  const setIfMine = (k, v) => env.DB.prepare(`INSERT INTO settings (k, v) SELECT ?, ? WHERE ${mine} ON CONFLICT(k) DO UPDATE SET v = excluded.v`).bind(k, v, tok);
+  const stmts = [
+    env.DB.prepare(`INSERT INTO settings (k, v) SELECT 'version_claim', ? WHERE (SELECT v FROM settings WHERE k = 'code_version') IS NOT ?
+        ON CONFLICT(k) DO UPDATE SET v = excluded.v`).bind(tok, VERSION),
+    env.DB.prepare(`INSERT INTO settings (k, v) VALUES ('code_version', ?)
+        ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE v IS NOT excluded.v`).bind(VERSION),
+    // 1.3.2 이하가 쓰던 "같은 화면에서 두 번 저장" 표시: 그 버전으로 되돌렸다가 다시 올라와도(데이터베이스 바꾸기는 이미 끝나 다시 안 돎) 남지 않게
+    env.DB.prepare(`DELETE FROM settings WHERE k IN ('submit_tok', 'submit_post') AND ${mine}`).bind(tok),
+    setIfMine(NOTICE_KEY, ''),
+  ];
+  // 업데이트 버튼(또는 되돌리기)이 지금 바로 이 버전으로 바꾸는 중이면, 기록은 그쪽이 남김
+  //  (배포 직후 ~ 기록을 남기기 전 사이에 새 코드로 들어온 요청이 "직접 배포" 줄을 덧붙이거나 기록을 덮어쓰지 않게)
+  if (!byButton) {
+    const top = hist[0];
+    const expected = top && (top.to === 'rollback' ? top.back : top.to);
+    stmts.push(setIfMine(JOB_KEY, ''), setIfMine(MANIFEST_KEY, ''));
+    if (top && expected !== VERSION) {
+      hist.unshift({ from: prevVersion || '?', to: VERSION, at: Date.now(), manual: true });
+      stmts.push(setIfMine(HISTORY_KEY, JSON.stringify(hist.slice(0, 10))));
+    }
   }
-  const hist = await history(env);
-  const top = hist[0];
-  const expected = top && (top.to === 'rollback' ? top.back : top.to);
-  const stmts = [upsertStmt(env, NOTICE_KEY, ''), upsertStmt(env, JOB_KEY, ''), upsertStmt(env, MANIFEST_KEY, '')];
-  if (top && expected !== VERSION) {
-    hist.unshift({ from: prevVersion || '?', to: VERSION, at: Date.now(), manual: true });
-    stmts.push(upsertStmt(env, HISTORY_KEY, JSON.stringify(hist.slice(0, 10))));
-  }
-  await env.DB.batch(stmts);
+  const won = (await env.DB.batch(stmts))[0].meta.changes > 0;
+  // 버튼 업데이트의 배포가 끝나 새 코드가 돌기 시작함 → 버튼 쪽 응답이 끊겼을 수도 있으니 기록은 여기서도 마무리
+  //  (recordDeploy 는 작업 기록이 그대로일 때만 남기므로 버튼 쪽과 겹쳐도 한 번만)
+  if (won && deploying && job.from && job.from !== VERSION) await recordDeploy(env, JSON.stringify(job), job);
 }
 
 // ---------- 새 버전 알림 팝업 (관리자가 아무 화면이나 열 때) ----------

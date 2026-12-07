@@ -72,6 +72,7 @@ export async function loadSite(env) {
     // 헤더 왼쪽 위 접힌 종이 모서리 장식 (기본 켬, '0' 이면 끔)
     headerCorner: s.header_corner !== '0',
     categories,
+    categoriesRaw: s.categories ?? null,           // DB 에 저장된 그대로의 카테고리 글자 (설정 저장 충돌 확인용: settings.js 의 catsBase)
     secret: s.secret || null,
     ipSalt: s.ip_salt || null,                      // 방문자 IP 해시에 섞는 값 (ipSaltOf). 로그인 비밀값과 따로 둠
     adminHash: s.admin_hash ?? null,

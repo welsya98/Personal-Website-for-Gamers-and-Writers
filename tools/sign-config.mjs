@@ -129,13 +129,17 @@ export function compareBuild({ manifest, worker, files, headers, compat, version
   // 경로 집합이 정확히 같은지도 확인 (같은 파일을 두 번 적고 다른 파일을 빼서 개수만 맞춘 목록을 거부)
   const listed = new Set(assets.map((a) => a.path));
   if (listed.size !== assets.length) return '정적 파일 목록에 같은 파일이 두 번 들어 있습니다.';
-  // Cloudflare 구분값(cf)은 적혀 있을 때만 비교 (구분값이 없는 예전 update.json)
+  // Cloudflare 구분값(cf)은 적혀 있을 때만 비교 (구분값이 없는 예전 update.json). 단 일부 파일에만 있는 목록은 받지 않음 (전부 있거나 전부 없거나)
+  const withCf = assets.filter((a) => a.cf !== undefined).length;
+  if (withCf && withCf !== assets.length) return 'Cloudflare 구분값(cf)이 일부 파일에만 적혀 있습니다.';
   const bad = assets.filter((a) => { const f = files.get(a.path); return !f || f.sha !== a.sha256 || f.size !== a.size || (a.cf !== undefined && f.cf !== a.cf); }).map((a) => a.path);
   const extra = [...files.keys()].filter((p) => !listed.has(p));
   if (bad.length || extra.length || files.size !== listed.size) return `정적 파일 목록이 커밋의 파일과 다릅니다. ${[...bad, ...extra].slice(0, 5).join(', ')}`;
   if (headers !== (manifest.headers || '')) return '캐시 규칙(_headers)이 커밋의 파일과 다릅니다.';
   if (compat !== manifest.compatibility_date) return '호환 날짜가 커밋의 wrangler.toml 과 다릅니다.';
-  const ver = (/^export const VERSION = '([^']+)';/m.exec(versionJs) || [])[1]; // (줄 맨 앞부터: 주석 속 가짜 값에 속지 않게)
+  // (줄 맨 앞부터 + 그런 줄이 정확히 하나일 때만: 주석·여러 줄 글자 속에 줄 맨 앞부터 적은 가짜 값에 속지 않게)
+  const vers = [...String(versionJs).matchAll(/^export const VERSION\b.*$/gm)];
+  const ver = vers.length === 1 ? (/^export const VERSION = '([^']+)';$/.exec(vers[0][0]) || [])[1] : undefined;
   if (ver !== manifest.version) return `커밋의 version.js(${ver})와 update.json 의 버전(${manifest.version})이 다릅니다.`;
   return '';
 }

@@ -70,6 +70,8 @@
     // 본문 임시 저장본도 24시간(편집기가 되살려 주는 기간)이 지나면 지움: 다시 열지 않은 글의 것은 편집기가 지워 주지 않으므로
     for (var j = localStorage.length - 1; j >= 0; j--) {
       var tk = localStorage.key(j);
+      // (새 글 탭의 '살아 있음' 표시는 탭을 닫을 때 지우지만, 갑자기 꺼진 경우 남은 것을 1분 뒤 정리. editor.js)
+      if (tk && /^site-draft-new.*-alive$/.test(tk) && !(Date.now() - (parseInt(String(localStorage.getItem(tk)).split(':')[1], 10) || 0) < 60000)) { localStorage.removeItem(tk); continue; }
       if (!tk || !/^site-draft-.*-time$/.test(tk)) continue;
       if (!(Date.now() - (parseInt(localStorage.getItem(tk), 10) || 0) < 86400000)) {
         localStorage.removeItem(tk.replace(/-time$/, '-draft'));

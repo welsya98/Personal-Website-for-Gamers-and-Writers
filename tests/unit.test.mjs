@@ -424,6 +424,11 @@ test('릴리스 설명(마크다운) → 업데이트 화면 HTML: 정해 둔 �
     '<p><a href="https://github.com/x" target="_blank" rel="noopener">링크</a> [나쁜](javascript:alert(1)) &lt;script&gt;alert(1)&lt;/script&gt; &lt;img src=x onerror=alert(1)&gt;</p>');
   // 링크 주소에 따옴표를 넣어 속성을 깨려 해도 이스케이프됨
   assert.ok(!notesToHtml('[x](https://a.example/"onmouseover="alert(1))').includes('"onmouseover'));
+  // 서명 대상이 아닌 설명 파일: 공백·탭이 아주 많은 줄도 빨리 끝나고(예전엔 수 초), 앞 32KB 까지만
+  const t0 = Date.now();
+  notesToHtml('\t'.repeat(50000) + 'x\n' + ' '.repeat(200000) + 'y');
+  assert.ok(Date.now() - t0 < 500, `느림 ${Date.now() - t0}ms`);
+  assert.ok(!notesToHtml('a'.repeat(40 * 1024) + '\n\n끝부분').includes('끝부분'));
   // 두 단계 사이 들여쓰기로 바깥으로 나온 항목: <ul> 안에 바로 <ul> 이 생기지 않음
   assert.equal(notesToHtml('- a\n    - b\n  - c\n- d'), '<ul><li>a<ul><li>b</li></ul></li><li>c</li><li>d</li></ul>');
   // 굵게 안에 코드가 있어도 굵게로 (코드 안의 ** 는 그대로, 링크 주소에는 코드가 끼지 않음)
@@ -821,6 +826,8 @@ test('서명 도구: 다시 만든 결과와 update.json 비교 (compareBuild)',
   assert.match(bad((b) => { b.compat = '2024-01-01'; }), /호환 날짜/);
   assert.match(bad((b) => { b.versionJs = "// export const VERSION = '1.0.0';\n"; }), /version\.js/);          // 주석 속 값에 속지 않음
   assert.match(bad((b) => { b.manifest.version = '9.9.9'; }), /version\.js/);
+  assert.match(bad((b) => { delete b.manifest.assets[1].cf; b.files.get('/b.css').cf = undefined; }), /일부 파일/); // 구분값이 일부에만
+  assert.match(bad((b) => { b.versionJs = "/*\nexport const VERSION = '9.9.9';\n*/\nexport const VERSION = '1.0.0';\n"; b.manifest.version = '9.9.9'; }), /version\.js/); // 여러 줄 주석 속 가짜 줄
 });
 
 test('서명 도구: 터미널 칸 수로 자르기 (한글은 2칸)', async () => {

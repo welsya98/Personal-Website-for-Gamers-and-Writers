@@ -86,8 +86,19 @@ export async function errorsPage(c) {
   if (c.request.method === 'POST') {
     const f = await readForm(c);
     await requireCsrf(c, f.get('csrf'));
-    const stmts = [upsertStmt(c.env, UNSEEN_KEY, '0')];
-    if (f.get('clear')) stmts.push(upsertStmt(c.env, LOG_KEY, '[]'));
+    // 화면에 보여 준 것까지만 확인·지움: 화면을 연 뒤 새로 생긴 오류는 '확인 안 함'·기록에 그대로 남김
+    //  (seen = 화면에 보인 확인 안 한 개수, upto = 화면에 보인 오류 중 가장 늦은 시각. 둘 다 화면의 숨은 칸. 없으면 예전처럼 전부)
+    const seen = parseInt(f.get('seen'), 10);
+    const upto = parseInt(f.get('upto'), 10);
+    const stmts = [Number.isFinite(seen)
+      ? c.env.DB.prepare('UPDATE settings SET v = CAST(MAX(0, CAST(v AS INTEGER) - CAST(? AS INTEGER)) AS TEXT) WHERE k = ?').bind(seen, UNSEEN_KEY)
+      : upsertStmt(c.env, UNSEEN_KEY, '0')];
+    if (f.get('clear')) {
+      stmts.push(Number.isFinite(upto)
+        ? c.env.DB.prepare(`UPDATE settings SET v = (SELECT json_group_array(json(value)) FROM json_each(CASE WHEN json_valid(settings.v) AND json_type(settings.v) = 'array' THEN settings.v ELSE '[]' END)
+            WHERE CAST(json_extract(value, '$.at') AS INTEGER) > CAST(? AS INTEGER)) WHERE k = ?`).bind(upto, LOG_KEY)
+        : upsertStmt(c.env, LOG_KEY, '[]'));
+    }
     await c.env.DB.batch(stmts);
     return redirect('/settings/errors');
   }
@@ -101,6 +112,8 @@ export async function errorsPage(c) {
   ${log.length ? `<ul class="error-log">${log.map((x, i) => `<li${i < n ? ' class="new"' : ''}><b>${h(fmt(x.at))}</b> · <code>${h(x.path)}</code><br>${h(x.msg)}</li>`).join('')}</ul>` : '<p class="notice">기록된 오류가 없습니다.</p>'}
   <form method="post" class="actions">
     <input type="hidden" name="csrf" value="${h(c.csrf)}">
+    <input type="hidden" name="seen" value="${n}">
+    <input type="hidden" name="upto" value="${log.reduce((a, x) => Math.max(a, Number(x && x.at) || 0), 0)}">
     <a class="btn" href="/settings#manage">설정으로 돌아가기</a>
     ${n ? '<button type="submit" class="btn primary">모두 확인 (알림 끄기)</button>' : ''}
     ${log.length ? '<button type="submit" class="btn danger" name="clear" value="1" data-confirm="오류 기록을 모두 지울까요?">기록 지우기</button>' : ''}

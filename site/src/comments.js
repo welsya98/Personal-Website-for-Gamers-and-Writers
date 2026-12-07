@@ -17,13 +17,24 @@ const FAIL_LIMIT = 10;         // 비밀번호를 10분에 10번 틀리면 잠�
 // 주소를 바꿔 가며 계속 맞혀 보지 못하게 더 넓게도 셈: 같은 /48 전체, 그리고 댓글 하나에 대해 (어디서 오든)
 const FAIL_LIMIT_48 = 50;
 const FAIL_LIMIT_ONE = 30;
+// 사이트 전체가 10분에 틀릴 수 있는 횟수: 주소(/48)를 계속 바꿔 가며 틀리는 요청이 기록을 끝없이 써서 D1 의 하루 쓰기 한도를 바닥내지 못하게
+// (한도에 닿으면 미리 읽어 보는 단계에서 아무것도 쓰지 않고 거절. 글쓴이 자신의 시도는 이 한도를 받지 않음 → 남이 채워도 자기 댓글은 고치고 지울 수 있음)
+const FAIL_GLOBAL = 100;
 // 같은 /48 전체가 10분에 쓸 수 있는 댓글 (한 사람 한도 5개와 따로. 휴대폰 통신사는 한 /48 을 여러 가입자가 같이 쓰므로 넉넉히.
 //  /48 하나를 통째로 가진 곳이 /64 를 바꿔 가며 쓰는 것을 막음 — 단골 예외로 사이트 전체 한도를 건너뛰는 경우에도)
 const RATE_LIMIT_48 = 30;
-// 이름에서 지우는 눈에 안 보이는 글자: 줄 바꿈 없는 폭 0 문자·글자 방향 제어(U+200B~200F, 202A~202E, 2060~2069), BOM, 소프트 하이픈,
-// 몽골어 모음 구분자, 한글 채움 문자(ㅤ U+3164, 초성·중성 채움, 반각 채움)
-// + 그 밖의 서식 문자(\p{Cf}: 태그 문자 등), 결합 문자 무시용 U+034F, 이체자 선택자(U+FE00~FE0F, U+E0100~E01EF), 빈 점자(U+2800), 크메르 모음(U+17B4·17B5)
-const INVISIBLE = /[\p{Cf}\u00AD\u034F\u115F\u1160\u17B4\u17B5\u180E\u2800\u3164\uFE00-\uFE0F\uFFA0\u{E0100}-\u{E01EF}]/gu;
+// 이름에서 지우는 눈에 안 보이는 글자: 유니코드가 "보통은 안 보임"으로 정한 글자 전체(Default_Ignorable — 폭 0 문자·글자 방향 제어·BOM·
+// 소프트 하이픈·한글 채움 문자 ㅤ·몽골 이체 선택자·태그 문자 등) + 빈 점자(U+2800).
+// 단 이모지를 잇는 ZWJ(U+200D)와 이체자 선택자(U+FE00~FE0F, U+E0100~E01EF)는 저장하는 이름에 남김 (👨‍👩‍👧·❤️ 가 쪼개지지 않게)
+const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const KEEP_IN_NAME = /[\u200D\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/u;
+const cleanName = (x) => String(x).normalize('NFC').replace(INVISIBLE, (ch) => (KEEP_IN_NAME.test(ch) ? ch : ''));
+// 관리자 이름 비교용: 모양이 같은 글자를 한 가지로 맞춤 (저장하는 이름은 바꾸지 않음)
+//  NFKC(전각 'ａｄｍｉｎ' → 'admin', 풀어 쓴 자모 → 완성형) + 보이지 않는 글자 전부 제거 + 띄어쓰기 제거 + 소문자
+//  + 라틴 글자와 똑같이 생긴 키릴·그리스 글자를 라틴으로 (키릴 'а'를 섞은 'аdmin' 등)
+const LOOKALIKE = { а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', і: 'i', ј: 'j', ѕ: 's', ԁ: 'd', ӏ: 'l', һ: 'h', ԛ: 'q', ԝ: 'w', ү: 'y', ν: 'v', ο: 'o', α: 'a', ι: 'i', κ: 'k', ρ: 'p', τ: 't', υ: 'u', χ: 'x', ı: 'i', ɑ: 'a', ɡ: 'g' };
+const bareName = (x) => String(x).normalize('NFKC').replace(INVISIBLE, '').replace(/\s+/g, '').toLowerCase()
+  .replace(/[\u0370-\u03FF\u0400-\u052F\u0131\u0251\u0261]/g, (ch) => LOOKALIKE[ch] || ch);
 const DELETED_TEXT = '삭제된 댓글입니다.'; // 답글이 달린 댓글을 지웠을 때만 표시
 
 const SCHEMA = [
@@ -55,6 +66,8 @@ export const COMMENT_LOG_SQL = [
   'CREATE TABLE IF NOT EXISTS comment_log (ip_hash TEXT NOT NULL, ip48 TEXT, created_at TEXT NOT NULL, tok TEXT)',
   'CREATE INDEX IF NOT EXISTS idx_comment_log ON comment_log (ip_hash, created_at)',
   'CREATE INDEX IF NOT EXISTS idx_comment_log_ip48 ON comment_log (ip48, created_at)',
+  // 댓글을 넣기 전 "방금 이 요청의 기록이 들어갔는지"(tok) 확인용 (기록이 쌓여도 표 전체를 훑지 않게)
+  'CREATE INDEX IF NOT EXISTS idx_comment_log_tok ON comment_log (tok) WHERE tok IS NOT NULL',
 ];
 
 /** 설치(/install) 때 한 번 실행 */
@@ -70,6 +83,7 @@ const ERRORS = {
   rate: `댓글을 너무 자주 작성했습니다. ${RATE_WINDOW_MIN}분 뒤에 다시 시도해 주세요.`,
   busy: '지금 댓글이 너무 많이 달리고 있어 잠시 받지 않습니다. 조금 뒤에 다시 시도해 주세요.',
   locked: `비밀번호를 여러 번 틀렸습니다. ${RATE_WINDOW_MIN}분 뒤에 다시 시도해 주세요.`,
+  pwbusy: '지금 비밀번호 확인 요청이 너무 많아 잠시 받지 않습니다. 조금 뒤에 다시 시도해 주세요.',
   gone: '댓글을 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.',
   denied: '권한이 없습니다.',
 };
@@ -257,21 +271,22 @@ export async function handleComment(c) {
     if (f.get('website')) return go(back); // 스팸 로봇용 숨은 칸에 값이 있으면 조용히 무시
     if (!content) return fail('empty');
     if (admin) {
+      // (글이 있을 때만: 위에서 확인한 뒤 그사이 글이 지워졌으면 주인 없는 댓글이 남지 않게)
       const r = await db.prepare(
-        'INSERT INTO comments (post_id, name, content, is_admin, created_at) VALUES (?, ?, ?, 1, ?)'
-      ).bind(postId, adminName(c), content, now).run();
+        'INSERT INTO comments (post_id, name, content, is_admin, created_at) SELECT ?, ?, ?, 1, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ?)'
+      ).bind(postId, adminName(c), content, now, postId).run();
+      if (!r.meta.changes) return go('/', '');
       return go(back, '#c' + r.meta.last_row_id);
     }
     // 눈에 안 보이는 글자(폭 0 문자·글자 방향 제어·한글 채움 문자 등)는 지움
     //  → '관\u200b리자'처럼 보이는 모양은 같은데 아래 이름 검사를 피해 가거나, 빈칸처럼 보이는 이름을 쓰지 못하게
-    // 먼저 NFKC 로 모양이 같은 글자를 한 가지로 맞춤 (전각 'ａｄｍｉｎ' → 'admin', 자모를 풀어 쓴 '관리자' → '관리자')
-    const name = mbSubstr(String(f.get('name') ?? '').normalize('NFKC').replace(INVISIBLE, '').trim().replace(/\s+/g, ' '), NAME_MAX);
+    // (저장하는 이름은 NFC 만: NFKC 로 저장하면 'ㅋㅋ'가 낱자 초성 'ᄏᄏ'로, '①'이 '1'로 바뀌어 버림)
+    const name = mbSubstr(cleanName(f.get('name') ?? '').trim().replace(/\s+/g, ' '), NAME_MAX);
     const pw = String(f.get('password') ?? '');
-    if (!name || !pw) return fail('empty');
+    if (!name || !bareName(name) || !pw) return fail('empty'); // (ZWJ·이체 선택자만 남은 이름도 빈 이름)
     if (Array.from(pw).length < PW_MIN) return fail('pwshort');
-    // 관리자로 보이는 이름은 못 씀 (띄어쓰기만 다른 '관 리 자'도 같게 봄)
-    const bare = (x) => String(x).normalize('NFKC').replace(INVISIBLE, '').replace(/\s+/g, '').toLowerCase(); // (관리자 닉네임 쪽도 같은 기준으로)
-    if ([adminName(c), '관리자', '운영자', 'admin'].some((x) => bare(x) === bare(name))) return fail('name');
+    // 관리자로 보이는 이름은 못 씀 (띄어쓰기만 다른 '관 리 자'·전각·키릴 닮은꼴도 같게 봄. 관리자 닉네임 쪽도 같은 기준으로)
+    if ([adminName(c), '관리자', '운영자', 'admin'].some((x) => bareName(x) === bareName(name))) return fail('name');
 
     // 같은 곳에서 1분에 10번 넘게 쓰면 DB 에 닿기 전에 거절 (한 사람 /64, 같은 /48 전체는 넉넉히 30번)
     if (tooOften('cmtnew', c.request, 10) || tooOften('cmtnew48', c.request, 30, 48)) return fail('rate');
@@ -302,11 +317,17 @@ export async function handleComment(c) {
         SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM comment_log WHERE ip_hash = ? AND created_at >= ?) < ? AND ${wideOk} AND ${globalOk}`)
         .bind(ip, ip48, now, tok, ip, since, RATE_LIMIT, ...wideArgs, ...globalArgs),
       db.prepare(`INSERT INTO comments (post_id, name, pw_hash, content, is_secret, ip_hash, ip48, created_at)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM comment_log WHERE tok = ?)`)
-        .bind(postId, name, await hashPassword(pw), content, f.get('secret') ? 1 : 0, ip, ip48, now, tok),
+        SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM comment_log WHERE tok = ?) AND EXISTS (SELECT 1 FROM posts WHERE id = ?)`)
+        .bind(postId, name, await hashPassword(pw), content, f.get('secret') ? 1 : 0, ip, ip48, now, tok, postId),
       db.prepare('DELETE FROM comment_log WHERE created_at < ?').bind(minutesAgo(60)), // 오래된 기록 정리
     ]);
-    if (!r.meta.changes) { // 동시에 온 댓글로 한도가 찬 경우: 어느 한도인지 다시 보고 알맞은 안내를 (/48 전체 한도·사이트 전체 한도면 busy)
+    if (!r.meta.changes) {
+      // 그사이 글이 지워졌으면: 남긴 작성 기록도 지우고(한도에 세지 않음) 첫 페이지로 (글이 없으니 돌아갈 곳이 없음)
+      if (!(await db.prepare('SELECT 1 AS x FROM posts WHERE id = ?').bind(postId).first())) {
+        await db.prepare('DELETE FROM comment_log WHERE tok = ?').bind(tok).run();
+        return go('/', '');
+      }
+      // 동시에 온 댓글로 한도가 찬 경우: 어느 한도인지 다시 보고 알맞은 안내를 (/48 전체 한도·사이트 전체 한도면 busy)
       const again = await db.prepare(`SELECT ${wideOk} AND ${globalOk} AS ok`).bind(...wideArgs, ...globalArgs).first();
       return fail(again.ok ? 'rate' : 'busy');
     }
@@ -324,16 +345,19 @@ export async function handleComment(c) {
   const checkPw = async () => {
     // 같은 곳에서 1분에 20번 넘게 시도하면 DB 에 닿기 전에 거절 (잠긴 뒤에도 계속 보내 D1 쓰기 한도를 쓰지 못하게)
     if (tooOften('cmtpw', c.request, 20) || tooOften('cmtpw48', c.request, 60, 48)) return 'locked';
-    // 세 가지로 셈: 이 사람(/64) · 같은 /48 전체 · 이 댓글 (ip_hash 칸에 서로 구분되는 값으로 한 줄씩)
-    // 댓글별 한도는 그 댓글을 쓴 곳(같은 /64)에서 온 시도에는 적용하지 않음: 남이 일부러 계속 틀려 글쓴이를 자기 댓글에서 잠가 두지 못하게
+    // 네 가지로 셈: 이 사람(/64) · 같은 /48 전체 · 이 댓글 · 사이트 전체 (ip_hash 칸에 서로 구분되는 값으로 한 줄씩) — [값, 한도, 걸렸을 때 안내]
+    // /48·댓글별·사이트 전체 한도는 그 댓글을 쓴 곳(같은 /64)에서 온 시도에는 적용하지 않음: 남이(같은 통신사 이웃 포함) 일부러 계속 틀려
+    // 글쓴이를 자기 댓글에서 잠가 두지 못하게 (글쓴이도 자기 /64 한도 10번은 그대로)
     // (1.3.3 까지의 댓글은 ip_hash 가 /48 묶음이었음 → 그 기록으로도 글쓴이를 알아봄)
     const mine48 = cm.ip48 == null && cm.ip_hash === await ipHash(c.request, salt, 'comment', 48);
-    const keys = [[ip, FAIL_LIMIT], [ip48, FAIL_LIMIT_48], ...(cm.ip_hash === ip || mine48 ? [] : [['c:' + id, FAIL_LIMIT_ONE]])];
+    const author = cm.ip_hash === ip || mine48;
+    const keys = [[ip, FAIL_LIMIT, 'locked'], ...(author ? [] : [[ip48, FAIL_LIMIT_48, 'locked'], ['c:' + id, FAIL_LIMIT_ONE, 'locked'], ['all', FAIL_GLOBAL, 'pwbusy']])];
     const since = minutesAgo(RATE_WINDOW_MIN);
     // 먼저 읽기만 해서 이미 한도에 닿았으면 아무것도 쓰지 않고 거절
     // (잠긴 뒤에도 계속 보내는 요청이 매번 기록을 쓰고 지워 D1 의 하루 쓰기 한도를 바닥내지 못하게. 읽기 한도는 훨씬 넉넉함)
     const pre = await db.batch(keys.map(([k]) => db.prepare('SELECT COUNT(*) AS n FROM comment_fails WHERE ip_hash = ? AND created_at >= ?').bind(k, since)));
-    if (keys.some(([, limit], i) => pre[i].results[0].n >= limit)) return 'locked';
+    const preHit = keys.find(([, limit], i) => pre[i].results[0].n >= limit);
+    if (preHit) return preHit[2];
     const res = await db.batch([
       ...keys.map(([k]) => db.prepare('INSERT INTO comment_fails (ip_hash, created_at) VALUES (?, ?) RETURNING rowid AS id').bind(k, now)),
       db.prepare('DELETE FROM comment_fails WHERE created_at < ?').bind(minutesAgo(60)),
@@ -341,7 +365,8 @@ export async function handleComment(c) {
     ]);
     const mineIds = res.slice(0, keys.length).map((x) => x.results[0].id);
     const forget = () => db.prepare(`DELETE FROM comment_fails WHERE rowid IN (${mineIds.map(() => '?').join(', ')})`).bind(...mineIds).run();
-    if (keys.some(([, limit], i) => res[keys.length + 1 + i].results[0].n > limit)) { await forget(); return 'locked'; }
+    const hit = keys.find(([, limit], i) => res[keys.length + 1 + i].results[0].n > limit);
+    if (hit) { await forget(); return hit[2]; }
     if (!cm.is_admin && cm.pw_hash && await verifyPassword(String(f.get('password') ?? ''), cm.pw_hash)) { await forget(); return 'ok'; }
     await new Promise((r) => setTimeout(r, 1000));
     return 'pw';
@@ -365,7 +390,9 @@ export async function handleComment(c) {
       const res = await checkPw();
       if (res !== 'ok') return fail(res, here);
     }
-    await db.prepare('UPDATE comments SET content = ?, updated_at = ? WHERE id = ?').bind(content, now, id).run();
+    // (지워지지 않은 댓글만: 비밀번호를 확인하는 사이 지워져 "삭제된 댓글" 자리만 남았으면 내용을 되살리지 않음)
+    const u = await db.prepare('UPDATE comments SET content = ?, updated_at = ? WHERE id = ? AND is_deleted = 0').bind(content, now, id).run();
+    if (!u.meta.changes) return fail('gone');
     return go(back, here);
   }
 
@@ -397,9 +424,12 @@ export async function handleComment(c) {
     if (!admin) return fail('denied', here);
     if (cm.parent_id) return fail('denied', here); // 답글에는 답글 불가 (한 단계만)
     if (!content) return fail('empty', here);
+    // (원 댓글이 아직 있을 때만: 그사이 지워졌으면 갈 곳 없는 답글이 남지 않게)
     const r = await db.prepare(
-      'INSERT INTO comments (post_id, parent_id, name, content, is_admin, created_at) VALUES (?, ?, ?, ?, 1, ?)'
-    ).bind(postId, id, adminName(c), content, now).run();
+      `INSERT INTO comments (post_id, parent_id, name, content, is_admin, created_at)
+       SELECT ?, ?, ?, ?, 1, ? WHERE EXISTS (SELECT 1 FROM comments WHERE id = ? AND post_id = ? AND is_deleted = 0)`
+    ).bind(postId, id, adminName(c), content, now, id, postId).run();
+    if (!r.meta.changes) return fail('gone');
     return go(back, '#c' + r.meta.last_row_id);
   }
 

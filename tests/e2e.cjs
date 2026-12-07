@@ -296,13 +296,33 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const titleNow = JSON.parse(d1(`SELECT title FROM posts WHERE id = ${ep2}`))[0].results[0].title;
     const imgs1 = JSON.parse(d1(`SELECT key FROM post_images WHERE post_id = ${ep2} ORDER BY key`))[0].results.map((x) => x.key).join(',');
     check('동시 수정 확인: 다른 곳에서 먼저 고친 글은 덮어쓰지 않고 안내(쓴 내용은 화면에 남음)',
-      stale.status() === 200 && staleHtml.includes('먼저 수정되었습니다') && staleHtml.includes('충돌 시험 제목') && titleNow === '2화. 이름 없는 책' && !!base, `${stale.status()} ${titleNow}`);
+      stale.status() === 200 && staleHtml.includes('글이 바뀌었습니다') && staleHtml.includes('충돌 시험 제목') && titleNow === '2화. 이름 없는 책' && !!base, `${stale.status()} ${titleNow}`);
     check('동시 수정 확인: 저장을 거절하면 사진 기록도 지금 글 그대로 (거절된 본문의 사진이 섞이지 않음)', imgs0 === imgs1 && !imgs1.includes('conflict0'), `${imgs0} | ${imgs1}`);
     const bad = await A.request.post(B + '/write?id=' + ep2, { form: { ...form, title: '', base_updated: '2000-01-01 00:00:00' }, maxRedirects: 0 });
     const badHtml = await bad.text();
+    const nb = await A.request.post(B + '/write', { form: { csrf: tk, category: DIARY, title: '', content: '<p>날짜 시험</p>', created_at: '2021-05-06T07:08', created_at_shown: '2026-12-01T10:00', submit_id: 'f'.repeat(32) }, maxRedirects: 0 });
+    const nbHtml = await nb.text();
+    check('새 글: 작성일을 고친 뒤 입력 오류로 다시 그린 화면도 "처음 보여 준 작성일"을 그대로 (다시 저장해도 고친 날짜가 지켜짐)',
+      nb.status() === 200 && nbHtml.includes('name="created_at_shown" value="2026-12-01T10:00"') && nbHtml.includes('value="2021-05-06T07:08"'), String(nb.status()));
     check('입력 오류로 다시 그린 화면도 처음 연 수정 시각(base_updated)을 그대로 유지', bad.status() === 200 && badHtml.includes('제목을 입력하세요') && badHtml.includes('name="base_updated" value="2000-01-01 00:00:00"'), String(bad.status()));
     const fresh = await A.request.post(B + '/write?id=' + ep2, { form: { ...form, title: '2화. 이름 없는 책', content: '<p>이름 없는 책 한 권이 문을 두드렸다.</p>', base_updated: base }, maxRedirects: 0 });
     check('동시 수정 확인: 화면을 연 뒤 바뀌지 않았으면 그대로 저장', fresh.status() === 302 || fresh.status() === 303, String(fresh.status()));
+    // 기준 확인이 있는 저장이 성공하면 사진 기록도 새 본문대로 (조건을 건 사진 기록 문장이 성공한 저장에서는 실행됨)
+    const formOf = async () => { await A.goto(B + '/write?id=' + ep2); return { base_updated: await A.getAttribute('input[name=base_updated]', 'value'), base_place: await A.getAttribute('input[name=base_place]', 'value', { timeout: 3000 }).catch(() => '') }; };
+    const withImg = await A.request.post(B + '/write?id=' + ep2, { form: { ...form, title: '2화. 이름 없는 책', content: '<p>이름 없는 책 한 권이 문을 두드렸다.</p><p><img src="/uploads/2026/12/07120000_okimg01.jpg"></p>', ...(await formOf()) }, maxRedirects: 0 });
+    const imgs2 = JSON.parse(d1(`SELECT key FROM post_images WHERE post_id = ${ep2}`))[0].results.map((x) => x.key).join(',');
+    await A.request.post(B + '/write?id=' + ep2, { form: { ...form, title: '2화. 이름 없는 책', content: '<p>이름 없는 책 한 권이 문을 두드렸다.</p>', ...(await formOf()) }, maxRedirects: 0 });
+    const imgs3 = JSON.parse(d1(`SELECT key FROM post_images WHERE post_id = ${ep2}`))[0].results.map((x) => x.key).join(',');
+    check('동시 수정 확인: 저장이 성공하면 사진 기록도 새 본문대로 (넣으면 생기고 빼면 없어짐)', withImg.status() === 303 && imgs2.includes('okimg01') && !imgs3.includes('okimg01'), `${withImg.status()} ${imgs2} | ${imgs3}`);
+    // 고치기 화면을 연 뒤 다른 곳에서 작품명을 바꿨으면(수정 시각은 그대로): 덮어쓰지 않고 안내, 다시 그린 화면의 작품명은 바뀐 이름
+    const fb = await formOf();
+    d1(`UPDATE posts SET series = '은빛 도서관 개정' WHERE id = ${ep2}`);
+    const ren = await A.request.post(B + '/write?id=' + ep2, { form: { ...form, title: '2화 (옛 작품명 화면)', content: '<p>이름 없는 책 한 권이 문을 두드렸다.</p>', ...fb }, maxRedirects: 0 });
+    const renHtml = await ren.text();
+    const renRow = JSON.parse(d1(`SELECT title, series FROM posts WHERE id = ${ep2}`))[0].results[0];
+    d1(`UPDATE posts SET series = '은빛 도서관' WHERE id = ${ep2}`);
+    check('동시 수정 확인: 다른 곳에서 작품명을 바꿨으면 옛 작품명으로 떨어져 나가지 않음 (안내 + 바뀐 이름으로 다시 그림)',
+      ren.status() === 200 && renHtml.includes('글이 바뀌었습니다') && renRow.title === '2화. 이름 없는 책' && renRow.series === '은빛 도서관 개정' && /name="series"[^>]*value="은빛 도서관 개정"/.test(renHtml), `${ren.status()} ${renRow.title} ${renRow.series}`);
   }
 
   // ---------- 6. 검색 ----------
@@ -428,6 +448,20 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     check('댓글 도배 제한: 자기 댓글을 지워 가며 써도 10분 5개에서 막힘', gone === 5 && left === 0 && /cerr=rate/.test(sixth), `${gone} ${left} ${sixth}`);
     d1(`DELETE FROM comment_log WHERE rowid > ${logMark}`); // 육사·지우개 시험의 작성 기록 정리 (뒤 시험이 사이트 전체 한도에 걸리지 않게)
   }
+  // 댓글 비밀번호: 사이트 전체 상한(10분 100번)에 닿으면 남의 시도는 잠시 받지 않지만, 글쓴이(같은 /64) 자신은 그대로 시도할 수 있음
+  {
+    const author = { 'CF-Connecting-IP': '198.51.100.95', Origin: B };
+    const mk = await V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name: '상한시험', password: 'pass1234', content: '상한 시험 댓글', website: '' }, headers: author, maxRedirects: 0 });
+    const cid = ((mk.headers()['location'] || '').match(/#c(\d+)$/) || [])[1];
+    const kst = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
+    d1(`INSERT INTO comment_fails (ip_hash, created_at) SELECT 'all', '${kst}' FROM json_each('[${Array.from({ length: 100 }, (_, i) => i).join(',')}]')`);
+    const tryDel = async (hd) => (await V.request.post(B + '/comment', { form: { action: 'delete', post_id: String(ep1), id: String(cid), password: 'wrong-pass' }, headers: hd, maxRedirects: 0 })).headers()['location'] || '';
+    const other = await tryDel({ 'CF-Connecting-IP': '203.0.113.96', Origin: B });
+    const own = await tryDel(author);
+    d1("DELETE FROM comment_fails WHERE ip_hash = 'all'");
+    d1("DELETE FROM comments WHERE name = '상한시험'");
+    check('댓글 비밀번호: 사이트 전체 상한에 닿으면 남의 시도는 잠시 거절, 글쓴이 자신은 그대로 확인', !!cid && /cerr=pwbusy/.test(other) && /cerr=pw(&|#|$)/.test(own), `${other} | ${own}`);
+  }
   // 이름의 눈에 안 보이는 글자·띄어쓰기로 관리자 이름 검사를 피하지 못함
   {
     const nm = (name) => V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name, password: 'pass1234', content: '사칭', website: '' }, headers: { 'CF-Connecting-IP': '198.51.100.92', Origin: B }, maxRedirects: 0 });
@@ -436,6 +470,15 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const r3 = (await nm('\u3164')).headers()['location'] || '';
     const r4 = (await nm('ａｄｍｉｎ')).headers()['location'] || ''; // 전각 글자
     const r5 = (await nm('관리자'.normalize('NFD'))).headers()['location'] || ''; // 풀어쓴 한글(자모)
+    const r6 = (await nm('관리자\u180B')).headers()['location'] || ''; // 몽골 이체 선택자 (보이지 않음)
+    const r7 = (await nm('аdmіn')).headers()['location'] || ''; // 키릴 а·і 를 섞은 닮은꼴
+    check('댓글 이름: 몽골 이체 선택자·키릴 닮은꼴로도 관리자 사칭 불가', /cerr=name/.test(r6) && /cerr=name/.test(r7), `${r6} | ${r7}`);
+    // 저장하는 이름은 쓴 모양 그대로 (NFKC 로 바꾸지 않음: 'ㅋㅋ'·'①'·이모지가 바뀌거나 쪼개지지 않게)
+    const keepName = 'ㅋㅋ①👨\u200d👩\u200d👧❤\ufe0f';
+    const kn = await V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name: keepName + '\u200b', password: 'pass1234', content: '이름 모양 시험', website: '' }, headers: { 'CF-Connecting-IP': '198.51.100.94', Origin: B }, maxRedirects: 0 });
+    const knRow = JSON.parse(d1("SELECT name FROM comments WHERE content = '이름 모양 시험'"))[0].results[0] || {};
+    d1("DELETE FROM comments WHERE content = '이름 모양 시험'");
+    check('댓글 이름: 쓴 모양 그대로 저장 (ㅋㅋ·①·이모지 유지, 폭 0 공백만 지움)', kn.status() === 303 && knRow.name === keepName, `${kn.status()} ${JSON.stringify(knRow.name)}`);
     check('댓글 이름: 눈에 안 보이는 글자·띄어쓰기로 관리자 사칭 불가, 빈칸처럼 보이는 이름도 거절', /cerr=name/.test(r1) && /cerr=name/.test(r2) && /cerr=empty/.test(r3), `${r1} | ${r2} | ${r3}`);
     check('댓글 이름: 전각 글자·풀어쓴 한글로도 관리자 사칭 불가 (NFKC)', /cerr=name/.test(r4) && /cerr=name/.test(r5), `${r4} | ${r5}`);
   }
@@ -474,7 +517,13 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const html = await r.text();
     const after = JSON.parse(d1("SELECT v FROM settings WHERE k = 'categories'"))[0].results[0].v;
     const title = JSON.parse(d1("SELECT v FROM settings WHERE k = 'site_title'"))[0].results[0].v;
-    check('설정 저장 충돌: 다른 창에서 카테고리가 바뀌었으면 저장하지 않고 안내', r.status() === 200 && html.includes('다른 창에서 카테고리가 바뀌었습니다') && before === after && title === '시험 사이트' && !!base, `${r.status()} ${title}`);
+    check('설정 저장 충돌: 다른 창에서 카테고리가 바뀌었으면 저장하지 않고 안내', r.status() === 200 && html.includes('다른 창에서 카테고리가 바뀌었습니다') && before === after && title === '시험 사이트' && !!base, `${r.status()} ${title}`);    // 카테고리 이름만 바뀌어도(주소는 그대로) 알아챔: 이 창의 옛 이름으로 덮어쓰지 않게
+    d1(`UPDATE settings SET v = json_set(v, '$[0].name', '다른 창 이름') WHERE k = 'categories'`);
+    const r2 = await A.request.post(B + '/settings', { form: { csrf: tk, site_title: '충돌 시험', categories_json: cj, cats_base: base, tab: 'category', move_to: '0' }, maxRedirects: 0 });
+    const html2 = await r2.text();
+    const name2 = JSON.parse(d1("SELECT json_extract(v, '$[0].name') AS n FROM settings WHERE k = 'categories'"))[0].results[0].n;
+    d1(`UPDATE settings SET v = '${before.replace(/'/g, "''")}' WHERE k = 'categories'`);
+    check('설정 저장 충돌: 다른 창에서 카테고리 이름만 바꿔도 알아채고 덮어쓰지 않음', r2.status() === 200 && html2.includes('다른 창에서 카테고리가 바뀌었습니다') && name2 === '다른 창 이름', `${r2.status()} ${name2}`);
   }
   // 사진 올리기: 한도를 훨씬 넘는 큰 요청은 읽기 전에 거절(413)
   {
@@ -758,6 +807,22 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   await A.fill('input[name=name]', '은빛 도서관의 사서');
   await Promise.all([A.waitForNavigation(), A.click('#series-form button[type=submit]')]);
   check('작품명 합치기: 이미 있는 작품이면 확인 요청', (await A.content()).includes('작품이 이미 있습니다') && await A.locator('input[name=merge]').count() === 1);
+  // 확인 화면에서 합치기에 체크한 채 이름을 또 다른 작품으로 바꿔 보내면: 확인 없이 그 작품과 합치지 않고 다시 물음
+  const otherId = await write(NOVEL, { title: '다른 작품 1화', series: '다른 작품' }, '<p>다른 이야기</p>');
+  await A.goto(B + `/series/edit?cat=${NOVEL}&series=` + encodeURIComponent('외전'));
+  await A.fill('input[name=name]', '은빛 도서관의 사서');
+  await Promise.all([A.waitForNavigation(), A.click('#series-form button[type=submit]')]);
+  await A.check('input[name=merge]');
+  await A.fill('input[name=name]', '다른 작품');
+  await Promise.all([A.waitForNavigation(), A.click('#series-form button[type=submit]')]);
+  const reask = (await A.content()).includes('‘다른 작품’ 작품이 이미 있습니다');
+  const notMerged = JSON.parse(d1("SELECT COUNT(*) AS n FROM posts WHERE series = '외전'"))[0].results[0].n;
+  check('작품명 합치기: 확인 뒤 이름을 다른 작품으로 바꿔 보내면 다시 물음 (확인 없이 합치지 않음)', reask && notMerged === 1, `${reask} ${notMerged}`);
+  await A.goto(B + '/settings');
+  await A.evaluate(async (id) => { const fd = new FormData(); fd.append('csrf', document.querySelector('input[name=csrf]').value); fd.append('id', id); await fetch('/delete', { method: 'POST', body: fd }); }, String(otherId));
+  await A.goto(B + `/series/edit?cat=${NOVEL}&series=` + encodeURIComponent('외전'));
+  await A.fill('input[name=name]', '은빛 도서관의 사서');
+  await Promise.all([A.waitForNavigation(), A.click('#series-form button[type=submit]')]);
   await A.check('input[name=merge]');
   await Promise.all([A.waitForNavigation(), A.click('#series-form button[type=submit]')]);
   check('작품명 합치기: 회차는 모이고 원래 작품 정보(완결) 유지', await A.locator('.nv-toc li').count() === 3 && (await text(A, '.nv-hero-meta .nv-status')) === '완결' && !(await A.content()).includes('외전 줄거리'));
@@ -984,6 +1049,21 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   await headCtx.close();
   check('조회수: HEAD 요청은 안 셈 (GET 은 셈)', vBefore === vAfterHead && Number(viewsOf(evilId)) === Number(vBefore) + 1, `${vBefore} → HEAD ${vAfterHead} → GET ${viewsOf(evilId)}`);
 
+  // ---------- 18-9. 새 글 임시 저장 칸은 탭마다 따로 (두 탭이 서로의 임시 저장본을 덮어쓰지 않게) ----------
+  {
+    await A.goto(B + '/list');
+    const ctx = A.context();
+    const open = async () => { const p = await ctx.newPage(); await p.goto(B + '/write'); await p.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized); return p; };
+    const p1 = await open();
+    const p2 = await open();
+    const k1 = await p1.evaluate(() => document.getElementById('write-form').dataset.draftKey);
+    const k2 = await p2.evaluate(() => document.getElementById('write-form').dataset.draftKey);
+    await p2.close();
+    await p1.close();
+    await A.evaluate(() => { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (/^site-draft-new/.test(k)) localStorage.removeItem(k); } });
+    check('새 글 임시 저장 칸: 동시에 연 새 글 탭 두 개는 서로 다른 칸을 씀', k1 === 'site-draft-new' && /^site-draft-new-[a-z0-9]+$/.test(k2), `${k1} | ${k2}`);
+  }
+
   // ---------- 19. 서버 오류 알림: 팝업 → 기록 화면 → 모두 확인 ----------
   d1(`INSERT INTO settings (k, v) VALUES ('error_log', '[{"at":${Date.now()},"path":"/post","msg":"시험용 오류"}]'), ('error_unseen', '1') ON CONFLICT(k) DO UPDATE SET v = excluded.v`);
   await A.goto(B + '/list');
@@ -992,6 +1072,12 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   check('방문자: 서버 오류 알림 없음', !(await V.content()).includes('notify-error'));
   await A.goto(B + '/settings/errors');
   check('오류 기록 화면', (await A.locator('.error-log').innerText()).includes('시험용 오류'));
+  // 화면을 연 뒤 새 오류가 생김 → "모두 확인"은 화면에 보인 것만 확인 (새 오류 알림은 남음)
+  d1(`UPDATE settings SET v = json_insert(v, '$[#]', json('{"at":${Date.now() + 5000},"path":"/x","msg":"화면 뒤 오류"}')) WHERE k = 'error_log'; UPDATE settings SET v = '2' WHERE k = 'error_unseen'`);
+  await Promise.all([A.waitForNavigation(), A.click('button.primary')]);
+  const unseenAfter = JSON.parse(d1("SELECT v FROM settings WHERE k = 'error_unseen'"))[0].results[0].v;
+  check('모두 확인: 화면을 연 뒤 생긴 오류는 확인 안 한 것으로 남음', unseenAfter === '1', unseenAfter);
+  await A.goto(B + '/settings/errors');
   await Promise.all([A.waitForNavigation(), A.click('button.primary')]);
   await A.goto(B + '/list');
   check('모두 확인 → 팝업 사라짐', (await A.locator('#notify-error').count()) === 0);

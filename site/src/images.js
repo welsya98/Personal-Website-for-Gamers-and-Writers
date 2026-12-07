@@ -36,15 +36,18 @@ function keysFor(html, thumb) {
  * 한 묶음이라 글만 저장되고 이미지 기록이 빠지는 일이 없음 (빠지면 비공개 글 사진이 공개되거나 "사진 정리"에서 지워질 수 있음)
  * postId: 고치는 글의 번호. 새 글이면 null → "방금 새로 넣은 글"(같은 묶음 안에서 바로 앞에 저장한 새 글 = 가장 큰 번호). 새 글 INSERT 바로 뒤에 넣어야 함
  */
-export function postImagesStmts(env, postId, html, thumb, isPrivate) {
+export function postImagesStmts(env, postId, html, thumb, isPrivate, guard = null) {
   const keys = JSON.stringify(keysFor(html, thumb));
   const priv = isPrivate ? 1 : 0;
   if (postId == null) {
     return [env.DB.prepare('INSERT OR REPLACE INTO post_images (key, post_id, is_private) SELECT value, (SELECT MAX(id) FROM posts), ? FROM json_each(?)').bind(priv, keys)];
   }
+  // guard: { sql, args } — 이 조건이 참일 때만 바꿈 (글 고치기의 "다른 곳에서 먼저 수정됨" 확인과 같은 조건)
+  const g = guard ? ` AND ${guard.sql}` : '';
+  const ga = guard ? guard.args : [];
   return [
-    env.DB.prepare('DELETE FROM post_images WHERE post_id = ?').bind(postId),
-    env.DB.prepare('INSERT OR REPLACE INTO post_images (key, post_id, is_private) SELECT value, ?, ? FROM json_each(?)').bind(postId, priv, keys),
+    env.DB.prepare(`DELETE FROM post_images WHERE post_id = ?${g}`).bind(postId, ...ga),
+    env.DB.prepare(`INSERT OR REPLACE INTO post_images (key, post_id, is_private) SELECT value, ?, ? FROM json_each(?) WHERE 1${g}`).bind(postId, priv, keys, ...ga),
   ];
 }
 

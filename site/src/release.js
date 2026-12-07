@@ -57,6 +57,7 @@ export function checkManifest(m) {
  * 정해 둔 모양만 정해 둔 태그로 바꿈: 제목(#), 점 목록(- * +)·번호 목록(1. 1) — 들여쓰기로 단계), 굵게(**), 코드(`), 구분선(---),
  * https 링크([글자](https://…)), 줄바꿈(<br>). 그 밖의 HTML 은 글자 그대로 보임 → 스크립트·속성을 넣을 수 없음
  */
+const NOTES_MAX = 32 * 1024; // 바뀐 점 설명은 앞 32KB 까지만 보여 줌
 export function notesToHtml(md) {
   const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[ch]);
   // 한 줄 안의 꾸밈: 코드(`…`)는 자리표(\0번호\0)로 잠시 빼 두고 굵게·링크를 바꾼 뒤 되돌림
@@ -71,7 +72,8 @@ export function notesToHtml(md) {
       .replace(/\0(\d+)\0/g, (m, k) => `<code>${codes[k]}</code>`);
   };
 
-  const lines = String(md || '').replace(/\r\n?/g, '\n').replace(/<br\s*\/?>/gi, '\n').split('\n');
+  // 설명 파일(notes.md)은 서명 대상이 아니므로 길이를 제한 (아주 긴 글로 업데이트 확인 화면이 처리 시간 한도에 걸리지 않게)
+  const lines = String(md || '').slice(0, NOTES_MAX).replace(/\r\n?/g, '\n').replace(/<br\s*\/?>/gi, '\n').split('\n');
   let out = '';
   let para = [];
   const lists = []; // 열려 있는 목록마다 { ind: 들여쓰기 칸 수, tag: 'ul'(점) | 'ol'(번호) }
@@ -81,7 +83,7 @@ export function notesToHtml(md) {
   const closeLists = () => { while (lists.length) closeOne(); };
 
   for (const raw of lines) {
-    const line = raw.replace(/\t/g, '  ').replace(/\s+$/, '');
+    const line = raw.replace(/\t/g, '  ').trimEnd(); // (정규식 /\s+$/ 는 공백이 아주 많은 줄에서 느려짐)
     if (!line.trim()) { flushPara(); continue; } // 빈 줄: 문단만 끊음 (목록은 이어 감)
     const head = /^\s*(#{1,6})\s+(.*)$/.exec(line);
     if (head) { flushPara(); closeLists(); const tag = head[1].length <= 2 ? 'h3' : 'h4'; out += `<${tag}>${inline(head[2])}</${tag}>`; continue; }

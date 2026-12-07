@@ -134,7 +134,9 @@ export async function handle(request, env, ctx) {
   } catch (e) {
     if (e instanceof HttpError && e.location) return redirect(e.location);
     const msg = String(e && e.message || e);
-    if (/no such table/i.test(msg)) {
+    // 표가 없다는 오류: 설치 전이면 설치 안내. 이미 설치한 사이트(비밀번호가 있음)라면 DB 구조 바꾸기가 덜 끝난 것이므로
+    // 설치 안내 대신 아래의 일반 오류로 (관리자 오류 기록에도 남음)
+    if (/no such table/i.test(msg) && !(c && c.site && c.site.adminHash)) {
       return htmlResponse(c, errorPage('데이터베이스 테이블이 없습니다. 처음이라면 <a href="/install">/install</a> 에 접속해 설치를 마치세요.'), 500);
     }
     if (e instanceof HttpError) return htmlResponse(c, errorPage(h(msg)), e.status);
@@ -261,7 +263,8 @@ async function fillBodyText(env, n = 3) {
   if (bodyTextFilled) return;
   const { results } = await env.DB.prepare('SELECT id, content FROM posts WHERE body_text IS NULL AND length(content) <= 50000 LIMIT ?').bind(n).all();
   if (results.length) {
-    await env.DB.batch(results.map((r) => env.DB.prepare('UPDATE posts SET body_text = ? WHERE id = ?').bind(plainText(r.content), r.id)));
+    // (AND body_text IS NULL: 그사이 글을 고쳐 저장했으면 새 본문 기준 값이 이미 들어 있으므로 옛 본문 기준으로 덮어쓰지 않음)
+    await env.DB.batch(results.map((r) => env.DB.prepare('UPDATE posts SET body_text = ? WHERE id = ? AND body_text IS NULL').bind(plainText(r.content), r.id)));
   }
   if (results.length < n) bodyTextFilled = true;
 }
@@ -664,8 +667,9 @@ async function writeForm(c, post = null, errors = []) {
       data-novel-cats="${h(JSON.stringify(novelCats))}">
   <input type="hidden" name="csrf" value="${h(c.csrf)}">
   ${id ? '' : `<input type="hidden" name="submit_id" value="${c.submitTok || randomHex(16)}">`}
-  ${id ? '' : `<input type="hidden" name="created_at_shown" value="${h(dtLocal)}">`}
-  ${id ? `<input type="hidden" name="base_updated" value="${h(post.updated_at || '')}">` : ''}
+  ${id ? '' : `<input type="hidden" name="created_at_shown" value="${h(post.created_at_shown ?? dtLocal)}">`}
+  ${id ? `<input type="hidden" name="base_updated" value="${h(post.updated_at || '')}">
+  <input type="hidden" name="base_place" value="${h(post.base_place ?? JSON.stringify([post.category, post.series || '']))}">` : ''}
   <input type="hidden" id="content-field" value="${h(post.content)}">
 
   ${errors.map((e) => `<p class="error">${h(e)}</p>`).join('')}
@@ -773,6 +777,11 @@ async function writeSave(c) {
   // 새 글의 작성일 칸에는 글쓰기 화면을 연 시각이 미리 채워져 있음 → 손대지 않았으면 저장하는 지금 시각으로 (오래 쓰다 저장해도 그 시각이 되게)
   // (같은 새 글을 두 번 보내 이미 저장된 글을 고치게 된 경우엔 처음 저장한 시각 그대로. 고치는 글의 화면에는 이 칸이 없음)
   const dtUntouched = f.has('created_at_shown') && dt === String(f.get('created_at_shown'));
+  // 오류·"그사이 지워짐"으로 다시 그린 새 글 화면에 실어 보낼 '처음 보여 준 작성일'
+  //  - 손대지 않았으면 기본값(다시 그린 화면의 작성일 = 저장 시각) → 다시 저장해도 '손대지 않음'
+  //  - 직접 고쳤으면 처음 값 그대로 → 다시 저장해도 고친 날짜가 지켜짐 (예전엔 고친 날짜가 '처음 보여 준 값'이 되어 저장 시각으로 바뀌었음)
+  //  - 고치던 글이 지워져 새 글로 바뀌면 빈 값 → 화면에 남은 그 글의 작성일이 지켜짐
+  const createdShown = !f.has('created_at_shown') ? '' : dtUntouched ? undefined : String(f.get('created_at_shown'));
   const data = {
     category,
     title: s('title', 255),
@@ -806,9 +815,14 @@ async function writeSave(c) {
   // 고치는 글(글 고치기 화면): 이 화면을 열 때의 수정 시각(base_updated). 아래 저장은 지금 DB 의 수정 시각이 이것과 같을 때만 함
   //  (새 글 화면에서 다시 보낸 저장은 확인하지 않음: 그 화면이 처음 만든 글이므로)
   const base = urlId && f.has('base_updated') ? String(f.get('base_updated')) : null;
-  // 입력 오류로 다시 그린 화면에도 처음 받은 기준 시각을 그대로 넘김
+  // + 그때의 카테고리·작품명(base_place): 작품명 바꾸기·카테고리 주소 바꾸기·카테고리 지우기는 글의 수정 시각을 바꾸지 않으므로 따로 확인
+  //   (안 하면 고치기 화면을 연 사이 작품명을 A→B 로 바꾼 경우, 이 회차만 옛 작품명 A 로 떨어져 나감)
+  const basePlaceRaw = base != null && f.has('base_place') ? String(f.get('base_place')) : null;
+  let basePlace = null;
+  try { const v = JSON.parse(basePlaceRaw); if (Array.isArray(v) && v.length === 2) basePlace = [String(v[0]), v[1] == null ? '' : String(v[1])]; } catch { /* 없거나 잘못된 값 → 수정 시각만 확인 */ }
+  // 입력 오류로 다시 그린 화면에도 처음 받은 기준(시각·카테고리·작품명)을 그대로 넘김
   //  → 고쳐서 다시 저장할 때도, 그사이 다른 곳에서 고친 내용을 확인 없이 덮어쓰지 않게
-  if (errors.length) return writeForm(c, { ...(old || emptyPost(c, category)), ...data, ...(base != null ? { updated_at: base } : {}) }, errors);
+  if (errors.length) return writeForm(c, { ...(old || emptyPost(c, category)), ...data, ...(base != null ? { updated_at: base } : {}), ...(basePlace ? { base_place: basePlaceRaw } : {}), created_at_shown: createdShown }, errors);
 
   // (화수를 비웠을 때: 같은 작품의 글을 고치는 중이면 원래 화수 그대로 — 같은 화면에서 다시 저장한 새 회차가 그사이 생긴 회차 뒤로 밀리지 않게)
   let autoEp = false;
@@ -831,29 +845,37 @@ async function writeSave(c) {
   const cols = Object.keys(data);
   const vals = Object.values(data);
   let newId = id;
-  // 고치는 글은 base(위)와 지금 DB 의 수정 시각이 같을 때만 저장 → 다른 창·기기에서 먼저 고친 내용을 모르고 덮어쓰지 않게 (다르면 아래에서 안내)
+  // 고치는 글은 base(위)와 지금 DB 의 수정 시각(+ 카테고리·작품명)이 같을 때만 저장 → 다른 창·기기에서 먼저 고친 내용을 모르고 덮어쓰지 않게 (다르면 아래에서 안내)
   // 글 저장과 "글 수 다시 세기" 표시를 한 묶음으로 (카테고리·비공개가 바뀌면 메뉴의 글 수도 바뀌므로)
+  const guardSql = base != null ? ` AND updated_at = ?${basePlace ? " AND category = ? AND COALESCE(series, '') = ?" : ''}` : '';
+  const guardArgs = base != null ? [base, ...(basePlace || [])] : [];
   const save = id
-    ? c.env.DB.prepare(`UPDATE posts SET ${cols.map((k) => k + ' = ?').join(', ')} WHERE id = ?${base != null ? ' AND updated_at = ?' : ''}`)
-      .bind(...vals, id, ...(base != null ? [base] : []))
+    ? c.env.DB.prepare(`UPDATE posts SET ${cols.map((k) => k + ' = ?').join(', ')} WHERE id = ?${guardSql}`).bind(...vals, id, ...guardArgs)
     : c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...vals);
   // 회차를 다른 작품·카테고리로 옮겼으면, 회차가 하나도 안 남은 원래 작품의 정보도 정리
   const leftSeries = old && old.series && (old.series !== data.series || old.category !== data.category);
   // 이 글이 쓰는 이미지 기록 (비공개 글 사진 보호·안 쓰는 사진 정리용): 글 저장과 같은 묶음으로
-  const imgs = postImagesStmts(c.env, id || null, data.content, data.thumb, data.is_private);
+  //  기준 확인이 있는 저장은 사진 기록도 같은 조건일 때만 바꿈 (글 저장보다 먼저 실행 — 같은 묶음 안이라 조건 결과가 글 저장과 똑같음)
+  //  → 저장을 거절하면 사진 기록도 그대로 (거절된 화면의 내용으로 잠깐이라도 바뀌어 비공개 사진이 공개로 보이는 일이 없게)
+  const guardedImgs = !!(id && base != null);
+  const imgs = postImagesStmts(c.env, id || null, data.content, data.thumb, data.is_private,
+    guardedImgs ? { sql: `EXISTS (SELECT 1 FROM posts WHERE id = ?${guardSql})`, args: [id, ...guardArgs] } : null);
   // 고치려던 글이 저장하는 바로 그사이 지워졌으면(고칠 글이 없음 — 글 고치기 화면이든, 같은 화면에서 다시 보낸 저장이든):
   // 쓴 내용을 그대로 둔 화면을 다시 보여 줌 → 다시 저장하면 새 글. (없는 글로 넘어가 "저장됨"으로 처리하지 않음)
   const goneWhileSaving = async (goneId) => {
     await forgetPostImagesStmt(c.env, goneId).run(); // (방금 묶음이 지워진 글 번호로 남긴 사진 기록을 지움: 그 사진이 공개 글의 것으로 남지 않게)
     c.submitTok = '';
     c.url.searchParams.delete('id'); // (새 글 화면으로 다시 그림)
-    return writeForm(c, { ...emptyPost(c, category), ...(old || {}), ...data, id: 0 }, ['저장하는 사이 이 글이 지워져 저장하지 못했습니다. 다시 저장하면 새 글로 저장됩니다.' + catNote]);
+    return writeForm(c, { ...emptyPost(c, category), ...(old || {}), ...data, id: 0, created_at_shown: createdShown }, ['저장하는 사이 이 글이 지워져 저장하지 못했습니다. 다시 저장하면 새 글로 저장됩니다.' + catNote]);
   };
   if (goneEarly) return goneWhileSaving(urlId);
   let r;
   try {
     const unTok = staleTokOf ? [c.env.DB.prepare('UPDATE posts SET submit_tok = NULL WHERE id = ? AND submit_tok = ?').bind(staleTokOf, tok)] : [];
-    [r] = (await c.env.DB.batch([...unTok, save, ...imgs, countsStaleStmt(c.env), ...(leftSeries ? [seriesInfoCleanupStmt(c.env)] : [])])).slice(unTok.length);
+    // (조건을 건 사진 기록은 글 저장 앞에: 저장 전의 수정 시각으로 확인해야 하므로. 새 글의 사진 기록은 방금 만든 글 번호를 쓰므로 글 저장 뒤에)
+    const before = guardedImgs ? imgs : [];
+    const after = guardedImgs ? [] : imgs;
+    [r] = (await c.env.DB.batch([...unTok, ...before, save, ...after, countsStaleStmt(c.env), ...(leftSeries ? [seriesInfoCleanupStmt(c.env)] : [])])).slice(unTok.length + before.length);
   } catch (e) {
     // 같은 화면에서 거의 동시에 두 번 보낸 저장: 먼저 들어간 쪽이 이 번호를 차지함(같은 번호는 한 글에만)
     // → 이번 내용으로 그 글을 고침 (늦게 온 쪽의 내용이 버려지지 않게)
@@ -877,11 +899,12 @@ async function writeSave(c) {
     // (이 화면은 #saved 로 가지 않으므로 편집기의 임시 저장본도 남음. 다시 저장하면 그때의 최신 글 위에 덮어씀)
     const cur = await c.env.DB.prepare(`SELECT ${POST_COLS} FROM posts WHERE id = ?`).bind(id).first();
     if (!cur) return goneWhileSaving(id);
-    // 같은 묶음에서 사진 기록(post_images)은 거절된 화면의 내용으로 바뀌었으므로, 지금 저장된 글 기준으로 되돌림
-    //  (안 하면 다른 곳에서 비공개로 바꾼 글의 사진이 '공개'로 남거나, 다른 곳에서 넣은 사진이 '안 쓰는 사진'이 되어 사진 정리에서 지워질 수 있음)
-    await c.env.DB.batch(postImagesStmts(c.env, id, cur.content, cur.thumb, cur.is_private));
     const { updated_at: _u, submit_tok: _t, ...mine } = data; // (수정 시각·일회용 번호는 빼고 쓴 내용만: 다시 그린 화면의 기준 시각은 cur 의 것)
-    return writeForm(c, { ...cur, ...mine }, ['다른 창이나 기기에서 이 글이 먼저 수정되었습니다. 아래는 지금 쓰신 내용입니다. 이대로 저장하면 그쪽에서 고친 내용을 덮어씁니다.']);
+    // 카테고리·작품명은 이 화면에서 손대지 않았으면(또는 카테고리 주소가 바뀌어 찾지 못했으면) 지금 값으로 맞춤
+    //  (다른 곳에서 작품명을 바꿨거나 카테고리 주소를 바꾼 경우, 다시 저장해도 옛 이름·첫 카테고리로 옮겨지지 않게)
+    if (basePlace && (askedCat === basePlace[0] || askedCat !== category)) mine.category = cur.category;
+    if (basePlace && (data.series || '') === basePlace[1]) mine.series = cur.series;
+    return writeForm(c, { ...cur, ...mine }, ['이 글을 연 뒤에 다른 창이나 기기에서(또는 이 화면에서 앞서 저장해) 글이 바뀌었습니다. 아래는 지금 쓰신 내용입니다. 이대로 저장하면 그 사이 바뀐 내용을 덮어씁니다.']);
   }
   if (!id) newId = r.meta.last_row_id;
   return redirect(`/post?id=${newId}#saved`); // #saved: 저장이 끝났다는 표시 → 편집기의 임시 저장본을 지움 (site.js)

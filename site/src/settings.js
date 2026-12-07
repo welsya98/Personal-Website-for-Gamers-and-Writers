@@ -2,7 +2,7 @@
 import { ASSET_VER } from './config.js';
 import { VERSION } from './version.js';
 import {
-  h, findCat, mbSubstr, randomHex, normColor, colorField, DEFAULT_ACCENT, upsertStmt, countsStaleStmt, TITLE_FONTS, HAND_FONTS, titleFontOf, subTabs,
+  h, findCat, mbSubstr, randomHex, normColor, colorField, DEFAULT_ACCENT, upsertStmt, countsStaleStmt, TITLE_FONTS, HAND_FONTS, titleFontOf, subTabs, loadSite,
 } from './lib.js';
 import { titleFontClass } from './layout.js';
 import { page, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
@@ -32,8 +32,13 @@ const DESIGN_SUBS = [['sitename', '사이트 이름'], ['corner', '모서리 장
 // 설정 → 관리 탭의 소분류
 const MANAGE_SUBS = [['images', '사진 정리'], ['security', '보안'], ['update', '업데이트']];
 
-/** 카테고리 주소 목록을 한 줄로 (설정 화면을 연 뒤 다른 창에서 카테고리가 바뀌었는지 비교용) */
-const catsBase = (cats) => cats.map((x) => x.key).sort().join(',');
+const CATS_STALE_MSG = '다른 창에서 카테고리가 바뀌었습니다. 아래는 지금의 카테고리 목록입니다. 카테고리를 다시 확인한 뒤 저장하세요. (다른 설정은 이 창에서 고친 그대로입니다)';
+/** DB 에 저장된 카테고리 설정 전체(주소·이름·게임·소설 여부·순서)의 짧은 지문 (설정 화면을 연 뒤 다른 창에서 카테고리가 바뀌었는지 비교용) */
+const catsBase = (raw) => {
+  let x = 0x811c9dc5; // FNV-1a 32비트
+  for (const ch of String(raw ?? '')) { x ^= ch.codePointAt(0); x = Math.imul(x, 0x01000193) >>> 0; }
+  return x.toString(16).padStart(8, '0');
+};
 
 export async function settingsForm(c, form = null, errors = [], saved = false) {
   requireAdmin(c);
@@ -79,7 +84,7 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
     <!-- 카테고리 목록: 스크립트가 저장 직전에 화면의 목록으로 채움. 스크립트가 없으면 지금 목록 그대로 보냄(카테고리는 바뀌지 않음) -->
     <input type="hidden" name="categories_json" id="categories-json" value="${h(JSON.stringify(s.categories.map((x) => ({ key: x.key, name: x.name, game: !!x.game, novel: !!x.novel }))))}">
     <!-- 이 화면을 그릴 때 DB 에 있던 카테고리 주소들: 저장할 때 그 사이 다른 창에서 카테고리가 바뀌었는지 확인 (settingsSave 의 catsBase) -->
-    <input type="hidden" name="cats_base" value="${h(catsBase(c.site.categories))}">
+    <input type="hidden" name="cats_base" value="${h(catsBase(c.site.categoriesRaw))}">
     <input type="hidden" name="tab" value="${tab}" data-tab-input>
 
     <div class="set-site">
@@ -329,9 +334,9 @@ export async function settingsSave(c) {
   // 오래 열어 둔 설정 창: 그 사이 다른 창에서 카테고리를 만들거나 지웠으면 이 창의 목록은 옛것
   // → 그대로 저장하면 새로 만든 카테고리를 "지운 카테고리"로 보고 그 글을 옮겨 버림. 지금 목록으로 다시 그려 다시 고르게 함
   //  (카테고리 말고 다른 칸은 이 창에서 고친 값 그대로 남김)
-  const catsStale = f.has('cats_base') && String(f.get('cats_base')) !== catsBase(c.site.categories);
+  const catsStale = f.has('cats_base') && String(f.get('cats_base')) !== catsBase(c.site.categoriesRaw);
   if (catsStale) {
-    errors.unshift('다른 창에서 카테고리가 바뀌었습니다. 아래는 지금의 카테고리 목록입니다. 카테고리를 다시 확인한 뒤 저장하세요. (다른 설정은 이 창에서 고친 그대로입니다)');
+    errors.unshift(CATS_STALE_MSG);
     form.categories = c.site.categories;
   }
   if (errors.length) {
@@ -353,6 +358,9 @@ export async function settingsSave(c) {
   const target = (catAt[moveIdx] || cats[0]).key;
 
   const stmts = [
+    // 맨 앞: 이 요청이 읽은 카테고리 설정이 지금도 그대로인지 확인. 그 사이(위 확인 ~ 여기) 다른 창이 저장했으면
+    // 오류를 내 묶음 전체를 취소함 (json() 에 JSON 이 아닌 값을 주면 오류) → 아래 catch 에서 지금 목록으로 다시 그림
+    c.env.DB.prepare("SELECT CASE WHEN (SELECT v FROM settings WHERE k = 'categories') IS ? THEN 1 ELSE json('stale categories') END").bind(c.site.categoriesRaw),
     upsertStmt(c.env, 'site_title', form.title),
     upsertStmt(c.env, 'site_desc', form.desc),
     upsertStmt(c.env, 'all_label', form.allLabel),
@@ -387,7 +395,17 @@ export async function settingsSave(c) {
   const keepKeys = cats.map((x) => x.key);
   stmts.push(c.env.DB.prepare(`DELETE FROM series_info WHERE category NOT IN (${keepKeys.map(() => '?').join(', ')})`).bind(...keepKeys));
   stmts.push(countsStaleStmt(c.env)); // 글이 다른 카테고리로 옮겨졌을 수 있으므로 메뉴의 글 수를 다시 셈
-  await c.env.DB.batch(stmts);
+  try {
+    await c.env.DB.batch(stmts);
+  } catch (e) {
+    if (!/malformed JSON/i.test(String(e && e.message))) throw e;
+    const now = await loadSite(c.env); // (거의 동시에 다른 창이 저장한 카테고리로 다시 그림)
+    c.site = now;
+    form.categories = now.categories;
+    form.moveTo = null;
+    form.removed = 0;
+    return settingsForm(c, form, [CATS_STALE_MSG]);
+  }
   return redirect(`/settings?saved=1#${form.tab}`);
 }
 

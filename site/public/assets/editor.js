@@ -4,6 +4,53 @@
   var form = document.getElementById('write-form');
   if (!form || !window.tinymce) return;
 
+  // ---------- 새 글 임시 저장 칸을 탭마다 따로 ----------
+  // 새 글 화면은 모두 같은 칸(site-draft-new)을 쓰므로, 새 글 탭 두 개를 열어 두면 20초마다 서로의 임시 저장본을 덮어쓰고
+  // 한쪽을 저장하면(#saved) 다른 쪽 임시 저장본까지 지워졌음. 그래서:
+  //  - 다른 탭이 지금 쓰고 있는 칸(살아 있음 표시가 12초 안)이면 이 탭은 새 칸(site-draft-new-무작위)을 씀
+  //  - 같은 탭(새로고침·로그인 화면에 다녀옴)은 전에 쓰던 칸 그대로 → 저장하지 못한 글 되살리기가 그대로 동작
+  //  - 기본 칸이 비어 있으면, 닫힌 탭이 남긴 새 칸의 임시 저장본 중 가장 최근 것을 기본 칸으로 옮겨 와 되살림 (예전처럼 새 글 화면에서 다시 열림)
+  if (form.dataset.draftKey === 'site-draft-new') {
+    try {
+      var BASE = 'site-draft-new';
+      var tabId = sessionStorage.getItem('tab-id');
+      if (!tabId) { tabId = Math.random().toString(36).slice(2, 10); sessionStorage.setItem('tab-id', tabId); }
+      var aliveOther = function (k) {
+        var v = String(localStorage.getItem(k + '-alive') || '').split(':');
+        return v[0] !== tabId && Date.now() - (parseInt(v[1], 10) || 0) < 12000;
+      };
+      var mine = sessionStorage.getItem('draft-new-key');
+      var key = mine && mine.indexOf(BASE) === 0 && !aliveOther(mine) ? mine
+        : !aliveOther(BASE) ? BASE : BASE + '-' + Math.random().toString(36).slice(2, 10);
+      if (key === BASE && !localStorage.getItem(BASE + '-draft')) {
+        // 닫힌 탭이 남긴 칸 중 가장 최근 것(살아 있는 탭 것은 건드리지 않음)
+        var best = null, bestAt = 0;
+        for (var i = 0; i < localStorage.length; i++) {
+          var tk = localStorage.key(i);
+          var m = tk && /^(site-draft-new-[a-z0-9]+)-time$/.exec(tk);
+          if (!m || aliveOther(m[1]) || !localStorage.getItem(m[1] + '-draft')) continue;
+          var t = parseInt(localStorage.getItem(tk), 10) || 0;
+          if (t > bestAt) { best = m[1]; bestAt = t; }
+        }
+        if (best) {
+          ['-draft', '-time', '-fields'].forEach(function (x) {
+            var v = localStorage.getItem(best + x);
+            if (v != null) localStorage.setItem(BASE + x, v);
+            localStorage.removeItem(best + x);
+          });
+          localStorage.removeItem(best + '-alive');
+        }
+      }
+      sessionStorage.setItem('draft-new-key', key);
+      form.dataset.draftKey = key;
+      var beat = function () { try { localStorage.setItem(key + '-alive', tabId + ':' + Date.now()); } catch (e) { /* 가득 참 */ } };
+      beat();
+      var beatTimer = setInterval(beat, 5000);
+      window.addEventListener('pagehide', function () { clearInterval(beatTimer); try { localStorage.removeItem(key + '-alive'); } catch (e) { /* 무시 */ } });
+      window.addEventListener('pageshow', function (e) { if (e.persisted) { beat(); beatTimer = setInterval(beat, 5000); } });
+    } catch (e) { /* 저장 공간을 못 쓰는 브라우저: 기본 칸 그대로 */ }
+  }
+
   var CSRF = form.dataset.csrf;
   var UPLOAD_URL = form.dataset.upload;
   var MAX_MB = parseInt(form.dataset.maxmb, 10) || 20;
@@ -519,8 +566,9 @@
   // ---------- 저장하지 못한 글 되살리기 ----------
   // 저장을 눌렀는데 저장이 끝난 화면(#saved)에 가지 못했으면(로그인이 끊겨 로그인 화면으로 갔다 오는 등) 표시(draft-pending)가 남아 있음.
   // 같은 글쓰기 화면을 다시 열면 그때 남겨 둔 본문(임시 저장본)과 제목·카테고리·게임 정보·체크박스 등을 되살리고 알려 줌
-  // (base_updated: 글 고치기 화면을 열 때의 수정 시각. 로그인이 끊겨 되살린 글도 그때 기준으로 "다른 곳에서 먼저 수정됨"을 확인하게)
-  var FIELD_NAMES = ['title', 'category', 'series', 'episode', 'game_title', 'platform', 'playtime', 'rating', 'created_at', 'is_private', 'no_copy', 'base_updated'];
+  // (base_updated·base_place: 글 고치기 화면을 열 때의 수정 시각·카테고리·작품명. 로그인이 끊겨 되살린 글도 그때 기준으로 "다른 곳에서 먼저 수정됨"을 확인하게)
+  // (created_at_shown: 새 글 화면이 처음 보여 준 작성일. 같이 되살려야 '손대지 않은 작성일 → 저장 시각' 판단이 그대로 맞음)
+  var FIELD_NAMES = ['title', 'category', 'series', 'episode', 'game_title', 'platform', 'playtime', 'rating', 'created_at', 'is_private', 'no_copy', 'base_updated', 'base_place', 'created_at_shown'];
   var fieldsKey = form.dataset.draftKey + '-fields';
   // 제목·카테고리 등 본문 밖의 칸을 고쳤는지 (로그아웃할 때 묻는 데 씀: site.js 의 siteChanged)
   var fieldsChanged = false;
