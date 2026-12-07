@@ -159,7 +159,12 @@ export async function logout(c) {
   if (c.request.method !== 'POST') return redirect('/');
   // 다른 사이트가 보낸 요청은 무시 (그런 요청에는 로그인 쿠키가 실려 오지 않아 아래 검사를 건너뛰고 쿠키만 지워질 수 있으므로)
   if (!sameOrigin(c.request)) return redirect('/');
-  if (!c.session.admin) return loggedOut(c); // 이미 로그인이 끊긴 상태(다른 기기에서 모두 로그아웃·기간 지남 등)여도 이 브라우저 정리는 함
+  // 이미 로그인이 끊긴 상태(다른 기기에서 모두 로그아웃·기간 지남 등)여도 이 브라우저 정리는 함.
+  // 단 보안 토큰으로 확인할 수 없으므로, 이 사이트의 화면에서 보냈다는 표시가 분명할 때만 (Origin 을 빼고 보내는 아주 오래된 브라우저 등은 정리하지 않음)
+  if (!c.session.admin) {
+    const site = c.request.headers.get('Sec-Fetch-Site');
+    return (site ? site === 'same-origin' : !!c.request.headers.get('Origin')) ? loggedOut(c) : redirect('/');
+  }
   const f = await c.request.formData().catch(() => null);
   // 보안 토큰이 맞지 않음 = 다른 탭에서 비밀번호를 바꾸는 등으로 이 화면이 오래된 것 → 조용히 넘기지 않고 알려 줌
   if (!f || !(await csrfOk(c.session, f.get('csrf')))) throw new HttpError(400, '화면이 오래되어 로그아웃하지 못했습니다. 새로고침한 뒤 다시 눌러 주세요.');

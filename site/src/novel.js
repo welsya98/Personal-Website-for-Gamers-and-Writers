@@ -210,7 +210,8 @@ export async function seriesEdit(c) {
     } else {
       const stmts = [];
       if (newName !== series) {
-        stmts.push(db.prepare('UPDATE posts SET series = ? WHERE category = ? AND series = ?').bind(newName, cat, series));
+        // (submit_tok 지움: 예전 새 글 화면에서 다시 저장해도 옛 작품명으로 덮어쓰지 않고 새 글로)
+        stmts.push(db.prepare('UPDATE posts SET series = ?, submit_tok = NULL WHERE category = ? AND series = ?').bind(newName, cat, series));
         stmts.push(db.prepare('DELETE FROM series_info WHERE category = ? AND name = ?').bind(cat, series));
       }
       if (!target) {

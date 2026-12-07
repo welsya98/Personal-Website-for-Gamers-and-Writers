@@ -142,10 +142,10 @@ test('구조를 끝까지 읽지 못한 파일은 전체에서 메타데이터 �
   assert.ok(stripMetadata(new Uint8Array(gif), 'gif') === null);
 });
 
-test('서명 도구(tools)의 wrangler·esbuild·hash-wasm 버전이 사이트(site)와 같음 — 다르면 서명할 때 서버 코드 지문이 달라짐', () => {
+test('서명 도구(tools)의 wrangler·esbuild·hash-wasm 등 묶는 도구 버전이 사이트(site)와 같음 — 다르면 서명할 때 서버 코드 지문이 달라짐', () => {
   const lock = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8')).packages;
   const site = lock('../site/package-lock.json'), tools = lock('../tools/package-lock.json');
-  for (const name of ['wrangler', 'esbuild', 'hash-wasm']) {
+  for (const name of ['wrangler', 'esbuild', 'hash-wasm', 'unenv', '@cloudflare/unenv-preset', 'workerd']) {
     assert.equal(tools[`node_modules/${name}`]?.version, site[`node_modules/${name}`]?.version, name);
   }
 });
@@ -535,6 +535,41 @@ test('JPEG: EXIF 미리보기 사진(IFD1)도 지움 (잘라 내기 전 원본 �
   assert.ok(withThumb.includes(thumb) && !out.includes(thumb) && out.length === withThumb.length);
 });
 
+// EXIF(TIFF)를 JPEG 에 넣기
+const jpegWithExif = (t) => {
+  const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0, 0]), Buffer.from('Exif\0\0', 'latin1'), t]); app1.writeUInt16BE(app1.length - 2, 2);
+  const jpg = Buffer.from(fixture('clean.jpg'));
+  return Buffer.concat([jpg.subarray(0, 2), app1, jpg.subarray(2)]);
+};
+const ent = (t, at, tag, type, count, val) => { t.writeUInt16LE(tag, at); t.writeUInt16LE(type, at + 2); t.writeUInt32LE(count, at + 4); t.writeUInt32LE(val, at + 8); };
+
+test('JPEG: 압축하지 않은 미리보기(조각 여러 개)·카메라 회사별 정보(MakerNote)도 지우고, 사진 방향은 그대로', () => {
+  const mn = Buffer.from('MAKER-PREVIEW-SECRET', 'latin1'), sa = Buffer.from('STRIPA-', 'latin1'), sb = Buffer.from('STRIPB-', 'latin1');
+  const t = Buffer.alloc(136);
+  t.write('II', 0, 'latin1'); t.writeUInt16LE(42, 2); t.writeUInt32LE(8, 4);
+  t.writeUInt16LE(2, 8); ent(t, 10, 0x0112, 3, 1, 6); ent(t, 22, 0x8769, 4, 1, 38); t.writeUInt32LE(56, 34); // IFD0: 방향=6, Exif → 38, 다음 IFD1 → 56
+  t.writeUInt16LE(1, 38); ent(t, 40, 0x927c, 7, mn.length, 102);                                          // Exif: MakerNote
+  t.writeUInt16LE(2, 56); ent(t, 58, 0x0111, 4, 2, 86); ent(t, 70, 0x0117, 4, 2, 94);                      // IFD1: 조각 위치들·길이들
+  t.writeUInt32LE(122, 86); t.writeUInt32LE(129, 90); t.writeUInt32LE(sa.length, 94); t.writeUInt32LE(sb.length, 98);
+  mn.copy(t, 102); sa.copy(t, 122); sb.copy(t, 129);
+  const src = jpegWithExif(t);
+  const out = Buffer.from(stripMetadata(new Uint8Array(src), 'jpg'));
+  assert.ok(src.includes(mn) && src.includes(sa));
+  assert.ok(!out.includes(mn) && !out.includes(sa) && !out.includes(sb) && out.length === src.length);
+  const b = out.indexOf(Buffer.from('Exif\0\0', 'latin1')) + 6;
+  assert.equal(out.readUInt16LE(b + 10), 0x0112); assert.equal(out.readUInt16LE(b + 18), 6); // 방향 그대로
+});
+
+test('JPEG: 깨진 EXIF(미리보기 자리가 IFD0 과 겹침)여도 사진 방향을 지우지 않음', () => {
+  const t = Buffer.alloc(30);
+  t.write('II', 0, 'latin1'); t.writeUInt16LE(42, 2); t.writeUInt32LE(8, 4);
+  t.writeUInt16LE(1, 8); ent(t, 10, 0x0112, 3, 1, 6); t.writeUInt32LE(8, 22); // 다음 IFD 가 IFD0 자신을 가리킴
+  const out = Buffer.from(stripMetadata(new Uint8Array(jpegWithExif(t)), 'jpg'));
+  const b = out.indexOf(Buffer.from('Exif\0\0', 'latin1')) + 6;
+  assert.equal(out.readUInt16LE(b + 8), 1); assert.equal(out.readUInt16LE(b + 10), 0x0112); assert.equal(out.readUInt16LE(b + 18), 6);
+  assert.equal(out.readUInt32LE(b + 22), 0); // 연결만 끊음
+});
+
 test('방문자 요청 횟수 제한(tooOften): 1분에 한도까지, 넘은 뒤의 요청은 기억하지 않음', async () => {
   const { tooOften } = await import('../site/src/lib.js');
   const req = (ip) => new Request('https://a.example/', { headers: { 'CF-Connecting-IP': ip } });
@@ -543,6 +578,40 @@ test('방문자 요청 횟수 제한(tooOften): 1분에 한도까지, 넘은 뒤
   for (let i = 0; i < 100; i++) assert.equal(tooOften(name, req('2001:db8::' + (i + 2)), 3), true); // 같은 /64 묶음
   assert.equal(tooOften(name, req('203.0.113.5'), 3), false); // 다른 곳은 따로
   assert.equal(tooOften('other-' + name, req('2001:db8::1'), 3), false); // 이름마다 따로
+});
+
+test('서명 도구: 다시 만든 결과와 update.json 비교 (compareBuild)', async () => {
+  const { compareBuild } = await import('../tools/sign-config.mjs');
+  const VJS = "// export const VERSION = '9.9.9';\nexport const VERSION = '1.0.0';\n";
+  const base = () => ({
+    manifest: { version: '1.0.0', compatibility_date: '2025-01-01', headers: 'H', worker: { sha256: 'w' },
+      assets: [{ path: '/a.js', size: 1, sha256: 'x', cf: 'c1' }, { path: '/b.css', size: 2, sha256: 'y', cf: 'c2' }] },
+    worker: 'w', headers: 'H', compat: '2025-01-01', versionJs: VJS,
+    files: new Map([['/a.js', { size: 1, sha: 'x', cf: 'c1' }], ['/b.css', { size: 2, sha: 'y', cf: 'c2' }]]),
+  });
+  assert.equal(compareBuild(base()), '');
+  const bad = (f) => { const b = base(); f(b); return compareBuild(b); };
+  assert.match(bad((b) => { b.worker = 'z'; }), /^서버 코드/);
+  assert.match(bad((b) => { b.manifest.assets[1] = { ...b.manifest.assets[0] }; }), /두 번/);                // 같은 파일 두 번
+  assert.match(bad((b) => { b.files.delete('/b.css'); }), /정적 파일 목록/);                                // 빠진 파일
+  assert.match(bad((b) => { b.files.set('/evil.js', { size: 1, sha: 'q' }); }), /evil\.js/);                // 목록에 없는 파일
+  assert.match(bad((b) => { b.files.get('/a.js').size = 9; }), /a\.js/);                                     // 크기 다름
+  assert.match(bad((b) => { b.files.get('/a.js').sha = 'q'; }), /a\.js/);                                    // 내용 다름
+  assert.match(bad((b) => { b.files.get('/a.js').cf = 'other'; }), /a\.js/);                                  // 구분값 다름
+  assert.equal(bad((b) => { b.manifest.assets.forEach((a) => delete a.cf); b.files.get('/a.js').cf = undefined; }), ''); // 구분값 없는 예전 목록
+  assert.match(bad((b) => { b.headers = 'X'; }), /_headers/);
+  assert.match(bad((b) => { b.manifest.headers = undefined; }), /_headers/);
+  assert.match(bad((b) => { b.compat = '2024-01-01'; }), /호환 날짜/);
+  assert.match(bad((b) => { b.versionJs = "// export const VERSION = '1.0.0';\n"; }), /version\.js/);          // 주석 속 값에 속지 않음
+  assert.match(bad((b) => { b.manifest.version = '9.9.9'; }), /version\.js/);
+});
+
+test('서명 도구: 터미널 칸 수로 자르기 (한글은 2칸)', async () => {
+  const { cutWidth } = await import('../tools/sign-config.mjs');
+  assert.equal(cutWidth('abc', 5), 'abc');
+  assert.equal(cutWidth('abcdef', 5), 'abcde…');
+  assert.equal(cutWidth('가나다라', 5), '가나…');
+  assert.equal(cutWidth('가'.repeat(100), 60).length, 31);
 });
 
 test('서명 도구: main 의 기록에 든 커밋인지 (GitHub compare/<커밋>...main 결과 읽기)', async () => {

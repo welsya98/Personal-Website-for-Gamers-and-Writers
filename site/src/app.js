@@ -779,7 +779,9 @@ async function writeSave(c) {
   if (errors.length) return writeForm(c, { ...(old || emptyPost(c, category)), ...data }, errors);
 
   // (화수를 비웠을 때: 같은 작품의 글을 고치는 중이면 원래 화수 그대로 — 같은 화면에서 다시 저장한 새 회차가 그사이 생긴 회차 뒤로 밀리지 않게)
+  let autoEp = false;
   if (isNovel && data.episode == null) {
+    autoEp = true;
     data.episode = old && old.series === data.series && old.category === category && old.episode != null
       ? old.episode : await nextEpisode(c.env, category, data.series, id);
   }
@@ -813,7 +815,8 @@ async function writeSave(c) {
     // → 이번 내용으로 그 글을 고침 (늦게 온 쪽의 내용이 버려지지 않게)
     const dup = tok && /UNIQUE/i.test(String(e && e.message)) && await c.env.DB.prepare('SELECT id FROM posts WHERE submit_tok = ?').bind(tok).first();
     if (!dup) throw e;
-    const upd = cols.filter((k) => k !== 'submit_tok');
+    // (화수를 비워 자동으로 정했으면 먼저 들어간 쪽의 화수 그대로: 이쪽은 그 글이 생긴 뒤에 세어 한 화 뒤로 밀렸을 수 있음)
+    const upd = cols.filter((k) => k !== 'submit_tok' && !(autoEp && k === 'episode'));
     await c.env.DB.batch([
       c.env.DB.prepare(`UPDATE posts SET ${upd.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...upd.map((k) => data[k]), dup.id),
       ...postImagesStmts(c.env, dup.id, data.content, data.thumb, data.is_private), countsStaleStmt(c.env),

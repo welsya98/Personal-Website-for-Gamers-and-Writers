@@ -242,6 +242,7 @@ export async function updateApi(c, action) {
   if (!(await csrfOk(c.session, c.request.headers.get('X-CSRF-Token')))) return json({ error: '보안 토큰이 만료되었습니다. 페이지를 새로고침하세요.' }, 400);
   let body = {};
   try { body = await c.request.json(); } catch { /* 본문 없음 */ }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) body = {}; // (null·숫자 등)
   const s = updateSetup(c.env, c.url);
   try {
     if (action === 'check') return json(await doCheck(c, s));
@@ -445,6 +446,8 @@ export async function noteVersionChange(env, prevVersion) {
   const claim = await env.DB.prepare(`INSERT INTO settings (k, v) VALUES ('code_version', ?)
       ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE v IS NOT excluded.v`).bind(VERSION).run();
   if (!claim.meta.changes) return;
+  // 1.3.2 이하가 쓰던 "같은 화면에서 두 번 저장" 표시: 그 버전으로 되돌렸다가 다시 올라와도(데이터베이스 바꾸기는 이미 끝나 다시 안 돎) 남지 않게
+  await env.DB.prepare("DELETE FROM settings WHERE k IN ('submit_tok', 'submit_post')").run();
   // 업데이트 버튼(또는 되돌리기)이 지금 바로 이 버전으로 바꾸는 중이면, 기록은 그쪽이 남김
   //  (배포 직후 ~ 기록을 남기기 전 사이에 새 코드로 들어온 요청이 "직접 배포" 줄을 덧붙이거나 기록을 덮어쓰지 않게)
   const job = await loadJob(env);

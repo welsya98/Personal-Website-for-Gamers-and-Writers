@@ -328,6 +328,8 @@
           if (!restoredNow && /-new$/.test(form.dataset.draftKey) && !form.querySelector('.error') && !contentField.value && editor.getContent() && !form.elements.title.value) {
             var note = document.createElement('p');
             note.className = 'notice';
+            note.setAttribute('role', 'status');
+            editor.setDirty(true); // 되살린 본문은 아직 저장 안 됨 (로그아웃할 때 묻게)
             note.textContent = '예전에 쓰던 글의 본문(임시 저장본)을 되살렸습니다. 제목·카테고리 등은 다시 입력해 주세요. 필요 없으면 본문을 지우세요.';
             form.insertBefore(note, form.firstChild);
           }
@@ -459,13 +461,21 @@
   // HTML 탭에서 고친 내용도 보호: 고치면 "저장하지 않은 내용 있음"으로 표시(떠날 때 묻기)하고, 잠시 멈추면 편집기에도 넣어 둠
   // → 편집기의 자동 임시 저장(20초마다·떠날 때)이 HTML 탭의 내용을 저장 (저장 버튼을 누를 때는 HTML 칸의 글을 그대로 저장)
   var htmlSync = 0;
-  window.siteEditorStop = function () { clearTimeout(htmlSync); }; // 로그아웃할 때 (site.js)
+  window.siteEditorStop = function () { clearTimeout(htmlSync); htmlSync = 0; }; // 로그아웃할 때 (site.js)
   htmlArea.addEventListener('input', function () {
     var editor = tinymce.get('editor-area');
     if (!editor) return;
     editor.setDirty(true);
     clearTimeout(htmlSync);
-    htmlSync = setTimeout(function () { if (htmlMode) { editor.setContent(htmlArea.value); editor.setDirty(true); } }, 1500);
+    htmlSync = setTimeout(function () { htmlSync = 0; if (htmlMode) { editor.setContent(htmlArea.value); editor.setDirty(true); } }, 1500);
+  });
+  // 옮겨 넣기를 기다리는 중에 창을 닫으면 지금 바로 넣음 → 편집기가 떠날 때 남기는 임시 저장본에 마지막 입력까지 들어감
+  // (편집기의 "떠날 때 저장"보다 먼저 돌도록 편집기가 뜨기 전에 등록)
+  window.addEventListener('beforeunload', function () {
+    if (!htmlSync || window.siteDraftsOff) return;
+    clearTimeout(htmlSync); htmlSync = 0;
+    var editor = tinymce.get('editor-area');
+    if (editor && htmlMode) { editor.setContent(htmlArea.value); editor.setDirty(true); }
   });
 
   // HTML 편집창에서 Tab 키 = 들여쓰기
@@ -482,6 +492,12 @@
   // 같은 글쓰기 화면을 다시 열면 그때 남겨 둔 본문(임시 저장본)과 제목·카테고리·게임 정보·체크박스 등을 되살리고 알려 줌
   var FIELD_NAMES = ['title', 'category', 'series', 'episode', 'game_title', 'platform', 'playtime', 'rating', 'created_at', 'is_private', 'no_copy'];
   var fieldsKey = form.dataset.draftKey + '-fields';
+  // 제목·카테고리 등 본문 밖의 칸을 고쳤는지 (로그아웃할 때 묻는 데 씀: site.js 의 siteChanged)
+  var fieldsChanged = false;
+  form.addEventListener('input', function (e) { if (e.target !== htmlArea) fieldsChanged = true; });
+  form.addEventListener('change', function (e) { if (e.target !== htmlArea) fieldsChanged = true; });
+  if (window.siteChanged) window.siteChanged.push(function () { return fieldsChanged; });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) fieldsChanged = false; });
   function saveFields() {
     var v = { at: Date.now() }; // at: 1시간 지나면 site.js 가 지움
     FIELD_NAMES.forEach(function (n) {
@@ -501,7 +517,7 @@
     sessionStorage.removeItem('draft-pending'); // 한 번만 (그만두고 나중에 다시 열 때마다 되살리지 않게. 다시 저장하면 새로 남김)
     if (form.querySelector('.error')) return; // 서버가 입력 오류로 다시 그린 화면: 보낸 내용이 이미 화면에 있음
     var restored = false;
-    if (editor.plugins.autosave && editor.plugins.autosave.hasDraft()) { editor.plugins.autosave.restoreDraft(); restored = true; }
+    if (editor.plugins.autosave && editor.plugins.autosave.hasDraft()) { editor.plugins.autosave.restoreDraft(); editor.setDirty(true); restored = true; } // 되살린 글은 아직 저장 안 됨
     if (fields) {
       FIELD_NAMES.forEach(function (n) {
         var el = form.elements[n];
@@ -513,8 +529,10 @@
     if (restored) {
       var note = document.createElement('p');
       note.className = 'notice';
+      note.setAttribute('role', 'status');
       note.textContent = '저장하지 못한 글(로그인이 끊겼거나 화면이 오래된 경우 등)을 되살렸습니다. 확인한 뒤 다시 저장하세요.';
       form.insertBefore(note, form.firstChild);
+      fieldsChanged = true;
     }
     return restored;
   }
@@ -559,6 +577,8 @@
         }));
       } catch (err) { /* 저장 공간을 못 쓰면 예전처럼 임시 저장본이 남아 있을 뿐 */ }
     }
+    clearTimeout(htmlSync); htmlSync = 0; // (떠날 때 다시 "저장 안 됨"으로 만들지 않게)
+    fieldsChanged = false;
     editor.setDirty(false);
     submittedAt = Date.now();
   });

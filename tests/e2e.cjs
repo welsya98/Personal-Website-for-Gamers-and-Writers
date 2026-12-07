@@ -366,6 +366,14 @@ async function startServer() {
     const x = await A.request.post(B + '/logout', { form: { csrf: 'x' }, headers: { Origin: 'https://evil.example' }, maxRedirects: 0 });
     await A.goto(B + '/list');
     check('다른 사이트에서 보낸 로그아웃 → 무시 (로그인 유지)', x.status() === 303 && !(x.headers()['set-cookie'] || '') && await A.locator('#admin-gear').count() === 1);
+    // 로그인 쿠키 없이(이미 끊긴 상태) 온 로그아웃: 이 사이트 화면에서 보냈다는 표시(Origin·Sec-Fetch-Site)가 없으면 정리 표시(site_bye)를 주지 않음
+    const anon = await b.newContext({ userAgent: UA });
+    const y = await anon.request.post(B + '/logout', { form: { csrf: 'x' }, maxRedirects: 0 });
+    const z = await anon.request.post(B + '/logout', { form: { csrf: 'x' }, headers: { Origin: B }, maxRedirects: 0 });
+    const w = await anon.request.post(B + '/logout', { form: { csrf: 'x' }, headers: { Origin: B, 'Sec-Fetch-Site': 'cross-site' }, maxRedirects: 0 });
+    check('끊긴 로그인의 로그아웃: 이 사이트에서 보낸 것만 브라우저 정리 표시를 줌', !/site_bye/.test(y.headers()['set-cookie'] || '') && /site_bye=1/.test(z.headers()['set-cookie'] || '') && !/site_bye/.test(w.headers()['set-cookie'] || ''),
+      `${y.headers()['set-cookie']} | ${z.headers()['set-cookie']} | ${w.headers()['set-cookie']}`);
+    await anon.close();
   }
   // 편집기(TinyMCE)를 불러오지 못해도 글쓰기 칸에 쓴 내용이 그대로 저장됨
   {
@@ -509,10 +517,14 @@ async function startServer() {
   check('파비콘 적용', /\/uploads\/.+\.png/.test(await V.getAttribute('link[rel=icon]', 'href')));
 
   // ---------- 9. 작품 정보 편집 (이름 바꾸기) ----------
+  // (이름을 바꾸면 회차들의 "같은 화면 다시 저장" 표시도 지움: 예전 새 글 화면에서 다시 저장해도 옛 작품명으로 덮어쓰지 않게)
+  d1(`UPDATE posts SET submit_tok = 'ab' || id WHERE category = '${NOVEL}' AND series = '은빛 도서관'`);
   await A.goto(B + `/series/edit?cat=${NOVEL}&series=` + encodeURIComponent('은빛 도서관'));
   await A.fill('input[name=name]', '은빛 도서관의 사서'); await A.selectOption('select[name=status]', '완결');
   await Promise.all([A.waitForNavigation(), A.click('#series-form button[type=submit]')]);
   check('작품명 바꾸기 → 모든 회차 반영·완결 표시', (await A.content()).includes('은빛 도서관의 사서') && (await A.content()).includes('완결') && await A.locator('.nv-toc li').count() === 2);
+  const leftTok = JSON.parse(d1(`SELECT COUNT(*) AS n FROM posts WHERE submit_tok LIKE 'ab%'`))[0].results[0].n;
+  check('작품명 바꾸기 → 회차들의 "같은 화면 다시 저장" 표시도 지움', leftTok === 0, String(leftTok));
 
 
   // ---------- 9-2. 작품명 합치기: 이미 있는 작품명이면 확인을 받고, 합치면 원래 작품 정보 유지 ----------
@@ -813,12 +825,49 @@ async function startServer() {
       await Promise.all([T.waitForNavigation(), T.click('#admin-drop button[type=submit]')]);
       const drafts = await T.evaluate(() => Object.keys(localStorage).filter((k) => /^site-draft-/.test(k)));
       check('확인하면 로그아웃 → "나가시겠습니까?"는 다시 묻지 않고, 초안이 다시 저장되지 않음', dialogs.join() === 'confirm' && drafts.length === 0, `${dialogs} ${drafts}`);
-      await T2.evaluate(() => tinymce.get('editor-area').plugins.autosave.storeDraft()); // 다른 탭의 자동 저장이 돌아도
-      await T2.waitForTimeout(22000); // 편집기의 20초마다 자동 저장이 한 번 돌아도
-      const t2 = await T2.evaluate(() => [Object.keys(localStorage).filter((k) => /^site-draft-/.test(k)), !!document.querySelector('main .notice')]);
-      check('다른 글쓰기 탭도 임시 저장을 멈추고 안내 (로그아웃 뒤 초안이 다시 생기지 않음)', t2[0].length === 0 && t2[1], JSON.stringify(t2));
+      // 다른 탭의 자동 저장(20초마다·떠날 때 모두 같은 storeDraft)이 "저장 안 됨" 상태에서 돌아도 남지 않음
+      await T2.evaluate(() => { const ed = tinymce.get('editor-area'); ed.setDirty(true); ed.plugins.autosave.storeDraft(); });
+      const t2 = await T2.evaluate(() => [Object.keys(localStorage).filter((k) => /^site-draft-/.test(k)), !!document.querySelector('main .logout-note'), tinymce.get('editor-area').isDirty()]);
+      check('다른 글쓰기 탭도 임시 저장을 멈추고 안내 (로그아웃 뒤 초안이 다시 생기지 않음, 창을 닫으면 경고는 남음)', t2[0].length === 0 && t2[1] && t2[2], JSON.stringify(t2));
+      // 그 탭에서 저장을 누르면: 보내지 않고 알림 (보내면 로그인 화면·오류로 가서 쓰던 글을 되살릴 수 없음)
+      let blocked = '';
+      T2.once('dialog', (d) => { blocked = d.message(); d.accept(); });
+      await T2.fill('input[name=title]', '다른 탭의 글'); // (빈 제목이면 브라우저가 보내기 전에 막음)
+      await T2.evaluate(() => document.getElementById('write-form').requestSubmit());
+      await T2.waitForTimeout(300);
+      check('다른 탭에서 로그아웃한 뒤 저장을 누르면 보내지 않고 알림 (쓰던 글은 화면에 그대로)', /다른 탭에서 로그아웃/.test(blocked) && new URL(T2.url()).pathname === '/write' && (await T2.evaluate(() => tinymce.get('editor-area').getContent())).includes('다른 탭의 비밀 본문'), `${blocked} ${T2.url()}`);
       await T2.close();
       T.removeAllListeners('dialog');
+      await T.goto(B + '/login'); await T.fill('input[name=password]', PW2); await Promise.all([T.waitForNavigation(), T.click('button[type=submit]')]);
+    }
+    // 되살린 글은 "저장 안 됨": 로그아웃하면 묻고, 취소하면 그대로
+    {
+      await T.evaluate(() => { localStorage.setItem('site-draft-new-draft', '<p>되살릴 본문</p>'); localStorage.setItem('site-draft-new-time', String(Date.now())); });
+      await T.goto(B + '/write');
+      await T.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized && tinymce.get('editor-area').getContent().includes('되살릴 본문'));
+      await T.waitForSelector('#write-form .notice[role=status]');
+      const dirtyNow = await T.evaluate(() => tinymce.get('editor-area').isDirty());
+      let msg = '';
+      T.once('dialog', (d) => { msg = d.message(); d.dismiss(); });
+      await T.click('#admin-gear'); await T.click('#admin-drop button[type=submit]'); await T.waitForTimeout(300);
+      check('되살린 글은 "저장 안 됨"으로 봄 → 로그아웃 전에 물음 (취소하면 그대로)', dirtyNow && /저장하지 않은 내용/.test(msg) && new URL(T.url()).pathname === '/write' &&
+        (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) !== null, `${dirtyNow} ${msg}`);
+      await T.evaluate(() => { tinymce.get('editor-area').setDirty(false); localStorage.removeItem('site-draft-new-draft'); localStorage.removeItem('site-draft-new-time'); });
+      // 누르기만 하는 편집(프로필 항목 지우기)도 "고친 것": 로그아웃 전에 물음
+      await T.goto(B + '/about/edit');
+      await T.click('[data-list="likes"] .pe-row .pe-btns button[data-act="del"]');
+      msg = '';
+      T.once('dialog', (d) => { msg = d.message(); d.dismiss(); });
+      await T.click('#admin-gear'); await T.click('#admin-drop button[type=submit]'); await T.waitForTimeout(300);
+      check('누르기만 하는 편집(프로필 항목 지우기)도 로그아웃 전에 물음', /저장하지 않은 내용/.test(msg) && new URL(T.url()).pathname === '/about/edit', msg);
+      // 아무것도 안 고쳤으면 묻지 않음
+      await T.goto(B + '/settings');
+      let asked = false;
+      const onD = (d) => { asked = true; d.dismiss(); };
+      T.on('dialog', onD);
+      await T.click('#admin-gear'); await Promise.all([T.waitForNavigation(), T.click('#admin-drop button[type=submit]')]);
+      T.off('dialog', onD);
+      check('고친 것도 남은 임시 저장본도 없으면 묻지 않고 로그아웃', !asked && !(await T.locator('#admin-gear').count()), String(asked));
       await T.goto(B + '/login'); await T.fill('input[name=password]', PW2); await Promise.all([T.waitForNavigation(), T.click('button[type=submit]')]);
     }
     // 다른 탭이 페이지를 열어도, 1시간 안에 남긴 되살리기용 입력(다른 탭의 저장 실패분)은 지우지 않음. 1시간 지난 것만 지움
@@ -834,7 +883,11 @@ async function startServer() {
     await T.goto(B + '/');
     await T.evaluate(() => { localStorage.setItem('site-draft-new-draft', '<p>비공개 초안</p>'); localStorage.setItem('unsaved-profile', '{}'); localStorage.setItem('theme', 'dark'); });
     await T.click('#admin-gear');
+    // 이 브라우저에 남은 임시 저장본이 있으면 함께 지워진다고 먼저 알려 줌 (다른 글의 것이어도)
+    let leftMsg = '';
+    T.once('dialog', (d) => { leftMsg = d.message(); d.accept(); });
     await Promise.all([T.waitForNavigation(), T.click('#admin-drop button[type=submit]')]);
+    check('남은 임시 저장본이 있으면 로그아웃 전에 개수와 함께 알림', /남아 있는 글 임시 저장본.*\(2개\)/.test(leftMsg), leftMsg);
     const left = await T.evaluate(() => [localStorage.getItem('site-draft-new-draft'), localStorage.getItem('unsaved-profile'), localStorage.getItem('theme')]);
     check('로그아웃: 이 브라우저의 글 임시 저장본·되살리기용 입력을 지움 (화면 설정은 그대로)', left[0] === null && left[1] === null && left[2] === 'dark', JSON.stringify(left));
     // 로그아웃이 실패하면(화면이 오래되어 보안 토큰이 안 맞음) 아무것도 지우지 않음
@@ -842,6 +895,7 @@ async function startServer() {
     await T.goto(B + '/list');
     await T.evaluate(() => { localStorage.setItem('site-draft-new-draft', '<p>남아야 할 초안</p>'); document.querySelector('#admin-drop input[name=csrf]').value = 'stale'; });
     await T.click('#admin-gear');
+    T.once('dialog', (d) => d.accept());
     await Promise.all([T.waitForNavigation(), T.click('#admin-drop button[type=submit]')]);
     check('로그아웃이 실패하면(오래된 화면) 임시 저장본을 지우지 않음', (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) === '<p>남아야 할 초안</p>' && (await T.content()).includes('화면이 오래되어'));
     // 주소(링크)만으로는 정리되지 않음 (예전의 /#loggedout 같은 주소를 눌러도 그대로)
@@ -851,6 +905,7 @@ async function startServer() {
     await T.goto(B + '/list');
     await tc.clearCookies(); await tc.addCookies([trustCookie]); // 로그인만 끊김 (화면의 문 아이콘은 그대로)
     await T.click('#admin-gear');
+    T.once('dialog', (d) => d.accept());
     await Promise.all([T.waitForNavigation(), T.click('#admin-drop button[type=submit]')]);
     check('로그인이 이미 끊긴 채 로그아웃해도 이 브라우저의 임시 저장본을 지움', (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) === null);
     await T.goto(B + '/login'); await T.fill('input[name=password]', PW2); await Promise.all([T.waitForNavigation(), T.click('button[type=submit]')]);

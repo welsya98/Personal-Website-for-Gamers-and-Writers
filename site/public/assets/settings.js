@@ -174,7 +174,8 @@
     if (e.target.classList.contains('cat-name')) refreshMove();
   });
 
-  form.addEventListener('submit', function () {
+  /** 카테고리 줄들을 보낼 칸(categories_json)에 모음 (저장할 때, 그리고 고친 것이 있는지 볼 때) */
+  function packCats() {
     jsonField.value = JSON.stringify(rows().map(function (r) {
       return {
         key: r.dataset.key || '',
@@ -183,7 +184,8 @@
         novel: r.querySelector('.cat-novel').checked
       };
     }));
-  });
+  }
+  form.addEventListener('submit', packCats);
 
   refreshMove();
   if (list.dataset.move !== '' && list.dataset.move !== undefined) {
@@ -275,7 +277,7 @@
     // 이 화면을 열 때 있던 카테고리 (되살릴 때: 이 중에서 빠진 것만 "지운 것"으로 봄. 그 뒤 다른 곳에서 새로 만든 카테고리는 지우지 않게)
     var knownKeys = rows().map(function (r) { return r.dataset.key; }).filter(Boolean);
     window.siteUnsaved(form, 'settings', '/settings', function () {
-      return { f: window.siteUnsaved.fields(form, ['csrf', 'tab', 'categories_json']), cats: JSON.parse(jsonField.value || '[]'), known: knownKeys };
+      return { f: window.siteUnsaved.fields(form, ['csrf', 'tab', 'categories_json']), cats: (packCats(), JSON.parse(jsonField.value || '[]')), known: knownKeys };
     }, function (d) {
       // 카테고리: 있던 줄은 그대로 쓰고(글 수 표시 유지), 새로 만든 줄은 새로, 지운 줄은 지움 → 남겨 둔 순서대로
       var byKey = {};
@@ -291,9 +293,9 @@
       });
       order = order.filter(Boolean);
       if (order.length) { // 비어 있으면 남겨 둔 내용이 이상함 → 카테고리는 그대로 두고 나머지 칸만
-        var known = d.known || [];
+        var known = d.known || []; // (예전 버전이 남긴 것에는 known 이 없음 → 예전처럼 남은 줄은 지운 것으로 봄)
         Object.keys(byKey).forEach(function (k) {
-          if (known.indexOf(k) < 0) { order.push(byKey[k]); return; } // 남겨 둔 뒤 다른 곳에서 새로 만든 카테고리: 그대로 둠 (맨 뒤에)
+          if (d.known && known.indexOf(k) < 0) { order.push(byKey[k]); return; } // 남겨 둔 뒤 다른 곳에서 새로 만든 카테고리: 그대로 둠 (맨 뒤에)
           removedWithPosts += parseInt(byKey[k].dataset.count, 10) || 0; byKey[k].remove();
         });
         order.forEach(function (r) { list.appendChild(r); });

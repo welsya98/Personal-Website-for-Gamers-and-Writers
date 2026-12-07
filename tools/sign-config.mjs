@@ -82,3 +82,38 @@ export function safeText(s, keepNewline = false) {
 export function commitInMain(cmp) {
   return !!cmp && (cmp.status === 'identical' || cmp.status === 'ahead') && cmp.behind_by === 0;
 }
+
+/** 터미널에서 cols 칸까지만 (한글·한자·그림 문자 등 넓은 글자는 2칸으로 셈: 긴 한글로 줄을 넘겨 가짜 줄처럼 보이게 하지 못하게) */
+export function cutWidth(s, cols) {
+  let w = 0, out = '';
+  for (const ch of String(s)) {
+    const cp = ch.codePointAt(0);
+    const wide = (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xfe30 && cp <= 0xfe4f) || (cp >= 0xff00 && cp <= 0xff60) || (cp >= 0xffe0 && cp <= 0xffe6) || (cp >= 0x1f300 && cp <= 0x1faff) || (cp >= 0x20000 && cp <= 0x3fffd);
+    w += wide ? 2 : 1;
+    if (w > cols) return out + '…';
+    out += ch;
+  }
+  return out;
+}
+
+/**
+ * 커밋에서 이 PC 가 다시 만든 결과와 update.json(manifest)이 모두 같은지. 다르면 그 이유, 같으면 ''
+ *  worker: 다시 묶은 서버 코드의 지문 / files: Map(경로 → { size, sha, cf }) / headers: _headers 내용 / compat: 호환 날짜 / versionJs: src/version.js 내용
+ */
+export function compareBuild({ manifest, worker, files, headers, compat, versionJs }) {
+  if (worker !== manifest.worker?.sha256) return `서버 코드가 다릅니다.\n  update.json: ${manifest.worker?.sha256}\n  이 PC 에서 만든 것: ${worker}`;
+  const assets = Array.isArray(manifest.assets) ? manifest.assets : [];
+  // 경로 집합이 정확히 같은지도 확인 (같은 파일을 두 번 적고 다른 파일을 빼서 개수만 맞춘 목록을 거부)
+  const listed = new Set(assets.map((a) => a.path));
+  if (listed.size !== assets.length) return '정적 파일 목록에 같은 파일이 두 번 들어 있습니다.';
+  // Cloudflare 구분값(cf)은 적혀 있을 때만 비교 (구분값이 없는 예전 update.json)
+  const bad = assets.filter((a) => { const f = files.get(a.path); return !f || f.sha !== a.sha256 || f.size !== a.size || (a.cf !== undefined && f.cf !== a.cf); }).map((a) => a.path);
+  const extra = [...files.keys()].filter((p) => !listed.has(p));
+  if (bad.length || extra.length || files.size !== listed.size) return `정적 파일 목록이 커밋의 파일과 다릅니다. ${[...bad, ...extra].slice(0, 5).join(', ')}`;
+  if (headers !== (manifest.headers || '')) return '캐시 규칙(_headers)이 커밋의 파일과 다릅니다.';
+  if (compat !== manifest.compatibility_date) return '호환 날짜가 커밋의 wrangler.toml 과 다릅니다.';
+  const ver = (/^export const VERSION = '([^']+)';/m.exec(versionJs) || [])[1]; // (줄 맨 앞부터: 주석 속 가짜 값에 속지 않게)
+  if (ver !== manifest.version) return `커밋의 version.js(${ver})와 update.json 의 버전(${manifest.version})이 다릅니다.`;
+  return '';
+}

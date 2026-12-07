@@ -381,6 +381,7 @@ async function startSite() {
     d1(`UPDATE settings SET v = replace(v, '"to":"${NEW}"', '"to":"${CUR}"') WHERE k = 'update_history'`);
     // 응답이 끊겨 다시 보낸 배포(작업은 이미 정리됨): 방금 그 버전으로 업데이트했으면 성공으로 알림. 다른 버전·직접 배포 기록이면 거부
     {
+      d1(`UPDATE settings SET v = json_set(v, '$[0].at', ${Date.now()}) WHERE k = 'update_history'`); // (느린 CI 에서도 "방금(10분 안)" 기록이 되게)
       const before = mock.deploy;
       x = await api('deploy', { version: CUR });
       check('다시 보낸 배포: 방금 같은 버전으로 업데이트했으면 성공 (다시 배포하지 않음)', x.status === 200 && x.j.deployed === CUR && mock.deploy === before, JSON.stringify(x.j));

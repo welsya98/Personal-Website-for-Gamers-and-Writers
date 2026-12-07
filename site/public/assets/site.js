@@ -8,7 +8,9 @@
   // 지우기·로그아웃 같은 버튼: data-confirm 의 문구로 한 번 더 묻기
   // (콘텐츠 보안 정책 때문에 HTML 안의 onsubmit·onclick 은 실행되지 않으므로 여기서 처리)
   // 본문이 없는 화면(설정 등)에서도 동작해야 하므로, 아래 라이트박스의 "본문 없으면 끝" 보다 먼저 둠
+  // (이 기기에서 로그아웃하는 버튼은 아래 "로그아웃" 쪽에서 남은 임시 저장본 안내와 함께 한 번에 물음)
   document.addEventListener('submit', function (e) {
+    if (thisDeviceLogout(e)) return;
     var by = e.submitter && e.submitter.dataset.confirm ? e.submitter : e.target;
     var msg = by.dataset && by.dataset.confirm;
     if (msg && !window.confirm(msg)) e.preventDefault();
@@ -60,21 +62,61 @@
   //  2. 서버가 로그아웃을 마치면 표시 쿠키(site_bye)를 줌 → 다음 화면에서 임시 저장본 등을 지우고 같은 브라우저의 다른 탭에도 알림
   //     (쿠키는 서버 응답으로만 생기므로 링크만으로는 일어나지 않고, 로그아웃이 실패하면 아무것도 지우지 않음)
   var formChanged = false; // 프로필·설정·작품 정보 편집 화면에서 고친 것이 있는지 (siteUnsaved 가 표시)
+  window.siteChanged = []; // 화면마다 "고친 것이 있는지" 알려 주는 함수들 (siteUnsaved·editor.js 가 넣음: 누르기만 하는 편집도 포함)
+  function pageChanged() {
+    if (formChanged) return true;
+    if (window.tinymce && tinymce.get().some(function (ed) { try { return ed.isDirty(); } catch (err) { return false; } })) return true;
+    return window.siteChanged.some(function (f) { try { return f(); } catch (err) { return false; } });
+  }
+  /** 이 브라우저에 남아 있는 글 임시 저장본·되살리기용 입력 수 (로그아웃하면 함께 지워짐) */
+  function leftDrafts() {
+    var n = 0;
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && ((/^site-draft-.*-draft$/.test(k) && localStorage.getItem(k)) || /^unsaved-/.test(k))) n++;
+      }
+    } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
+    return n;
+  }
+  function thisDeviceLogout(e) {
+    var act = e.target && e.target.getAttribute && e.target.getAttribute('action');
+    return act === '/logout' || (act === '/settings/logout-all' && !!e.submitter && e.submitter.name === 'keep_this' && e.submitter.value === '0');
+  }
+  var resumeTimer = 0;
   document.addEventListener('submit', function (e) {
-    var f = e.target;
-    if (e.defaultPrevented || !f) return;
-    var act = f.getAttribute('action');
-    var thisDevice = act === '/logout' || (act === '/settings/logout-all' && e.submitter && e.submitter.name === 'keep_this' && e.submitter.value === '0');
-    if (!thisDevice) return;
-    var dirty = formChanged || (window.tinymce && tinymce.get().some(function (ed) { try { return ed.isDirty(); } catch (err) { return false; } }));
-    if (dirty && !window.confirm('저장하지 않은 내용이 있습니다. 로그아웃하면 이 내용은 사라집니다. 로그아웃할까요?')) { e.preventDefault(); return; }
-    draftsOff(false);
+    if (e.defaultPrevented || !thisDeviceLogout(e)) return;
+    var by = e.submitter && e.submitter.dataset.confirm ? e.submitter : e.target;
+    var ask = [];
+    if (by.dataset && by.dataset.confirm) ask.push(by.dataset.confirm);
+    if (pageChanged()) ask.push('이 화면에 저장하지 않은 내용이 있습니다. 로그아웃하면 이 내용은 사라집니다.');
+    var left = leftDrafts();
+    if (left) ask.push('이 브라우저에 남아 있는 글 임시 저장본·저장하지 못한 내용(' + left + '개)도 함께 지워집니다.');
+    if (ask.length && !window.confirm(ask.join('\n\n') + (by.dataset && by.dataset.confirm ? '' : '\n\n로그아웃할까요?'))) { e.preventDefault(); return; }
+    pause();
   });
   /**
-   * 이 탭의 임시 저장을 모두 끔: 편집기 자동 저장(20초마다·떠날 때)·HTML 탭·제목 등·프로필/설정 되살리기용 입력
-   * keepDirty: 화면의 글은 "저장 안 됨" 상태로 두어 창을 닫을 때 경고는 남김 (다른 탭에서 로그아웃한 경우)
+   * 로그아웃하러 떠나는 동안: 편집기가 "저장 안 됨"으로 남아 떠날 때 다시 묻거나 임시 저장본을 새로 쓰지 않게 함
+   * (편집기 자동 저장은 "저장 안 됨"일 때만 저장함). 로그아웃은 서버가 마친 뒤 다음 화면에서 정리(아래 site_bye).
+   * Esc·중지 등으로 떠나지 못하고 이 화면에 남으면 15초 뒤 원래대로 (자동 저장·떠날 때 묻기가 다시 동작)
    */
-  function draftsOff(keepDirty) {
+  function pause() {
+    var dirtyEds = [];
+    var was = formChanged;
+    if (window.siteEditorStop) window.siteEditorStop();
+    if (window.tinymce) tinymce.get().forEach(function (ed) { try { if (ed.isDirty()) { dirtyEds.push(ed); ed.setDirty(false); } } catch (err) { /* 편집기가 이미 닫힘 */ } });
+    clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(function () {
+      dirtyEds.forEach(function (ed) { try { if (!window.siteDraftsOff) ed.setDirty(true); } catch (err) { /* 편집기가 이미 닫힘 */ } });
+      formChanged = formChanged || was;
+    }, 15000);
+  }
+  window.addEventListener('pagehide', function () { clearTimeout(resumeTimer); });
+  /**
+   * 다른 탭에서 로그아웃함 → 이 탭의 임시 저장을 모두 끔: 편집기 자동 저장(20초마다·떠날 때)·HTML 탭·제목 등·프로필/설정 되살리기용 입력
+   * 화면의 글은 "저장 안 됨" 상태로 두어 창을 닫을 때 경고는 남김
+   */
+  function draftsOff() {
     window.siteDraftsOff = true; // editor.js·siteUnsaved 가 직접 쓰는 곳도 이 표시를 보고 쓰지 않음
     if (window.siteEditorStop) window.siteEditorStop(); // HTML 탭에서 편집기로 옮겨 넣기 대기 중이면 취소 (editor.js)
     if (!window.tinymce) return;
@@ -82,7 +124,6 @@
       try {
         // 편집기 자동 저장은 저장한 직후 StoreDraft 를 알림 → 바로 지움 (자동 저장 타이머는 밖에서 끌 수 없으므로)
         if (ed.plugins.autosave && !ed.siteDraftsOff) { ed.siteDraftsOff = true; ed.on('StoreDraft', function () { ed.plugins.autosave.removeDraft(false); }); }
-        if (!keepDirty) ed.setDirty(false); // 이 탭은 곧 떠나므로 "나가시겠습니까?"를 또 묻지 않게
       } catch (err) { /* 편집기가 이미 닫힘 */ }
     });
   }
@@ -106,23 +147,42 @@
   window.addEventListener('storage', function (e) {
     if (e.key !== 'site-logout' || !e.newValue) return;
     var hadEditor = !!(window.tinymce && tinymce.get().length) || !!document.querySelector('#profile-form, #settings-form, #series-form');
-    draftsOff(true);
+    clearTimeout(resumeTimer);
+    draftsOff();
     clearDrafts();
     if (hadEditor && !document.querySelector('.logout-note')) {
       var note = document.createElement('p');
       note.className = 'notice logout-note';
       note.setAttribute('role', 'alert');
-      note.textContent = '다른 탭에서 로그아웃해서 이 화면의 내용은 저장되지 않습니다(임시 저장도 멈춤). 필요하면 내용을 복사해 두세요.';
+      note.textContent = '다른 탭에서 로그아웃해서 이 화면에서는 저장할 수 없습니다(임시 저장도 멈춤). 필요하면 내용을 복사해 두세요. ';
+      var close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'logout-note-close';
+      close.setAttribute('aria-label', '안내 닫기');
+      close.textContent = '×';
+      close.addEventListener('click', function () { note.remove(); });
+      note.appendChild(close);
       var main = document.querySelector('main');
       if (main) main.insertBefore(note, main.firstChild);
     }
   });
+  // 다른 탭에서 로그아웃한 뒤 이 탭의 편집 화면에서 저장을 누르면: 보내지 않고 알림
+  // (보내면 로그인 화면으로 가거나 "화면이 오래됨" 오류가 나는데, 임시 저장도 꺼져 있어 쓰던 내용을 되살릴 수 없음)
+  document.addEventListener('submit', function (e) {
+    if (!window.siteDraftsOff || !e.target || !e.target.matches || !e.target.matches('#write-form, #profile-form, #settings-form, #series-form')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    alert('다른 탭에서 로그아웃해서 이 화면에서는 저장할 수 없습니다.\n\n쓰던 내용을 복사해 둔 뒤, 다시 로그인하고 이 화면을 새로고침해 주세요.');
+  }, true);
 
   // ---------- 저장하지 못한 입력 되살리기 (프로필·설정·작품 정보 편집. 글쓰기는 editor.js) ----------
   // 저장을 누를 때 입력한 내용(collect)을 이 브라우저에 남겨 두고, 저장이 끝난 화면(done)에 도착하면 위에서 지움.
   // 로그인이 끊겨 저장되지 못했으면, 같은 편집 화면을 다시 열 때(1시간 안) 되살리고(apply) 알려 줌
   window.siteUnsaved = function (form, key, done, collect, apply) {
     var store = 'unsaved-' + key;
+    var restoredNow = false;
+    var first = '';
+    try { first = JSON.stringify(collect()); } catch (e) { /* 아래에서 비교하지 않음 */ }
     try {
       var p = JSON.parse(sessionStorage.getItem('draft-pending') || 'null');
       var saved = JSON.parse(localStorage.getItem(store) || 'null');
@@ -135,17 +195,25 @@
       else if (p && p.prefix === store && Date.now() - p.at < 3600000 && saved) {
         sessionStorage.removeItem('draft-pending'); // 한 번만 (그만두고 나중에 다시 열 때마다 되살리지 않게. 다시 저장하면 새로 남김)
         apply(saved);
+        restoredNow = true;
         var note = document.createElement('p');
         note.className = 'notice';
+        note.setAttribute('role', 'status');
         note.textContent = '저장하지 못한 내용(로그인이 끊겼거나 화면이 오래된 경우 등)을 되살렸습니다. 확인한 뒤 다시 저장하세요.';
         form.insertBefore(note, form.firstChild);
       }
     } catch (e) { /* 저장 공간을 못 쓰거나 남겨 둔 내용이 깨짐 → 되살리지 않음 */ }
+    if (restoredNow) formChanged = true; // 되살린 내용은 아직 저장되지 않음
     form.addEventListener('input', function () { formChanged = true; });
     form.addEventListener('change', function () { formChanged = true; });
+    // 항목 추가·지우기·순서 바꾸기처럼 누르기만 하는 편집도 "고친 것"으로 봄 (처음 연 때의 내용과 비교)
+    var sent = false;
+    window.siteChanged.push(function () { return !sent && !!first && JSON.stringify(collect()) !== first; });
     form.addEventListener('submit', function (e) {
       if (e.defaultPrevented) return;
       formChanged = false;
+      sent = true;
+      window.addEventListener('pageshow', function () { sent = false; }, { once: true });
       if (window.siteDraftsOff) return; // 로그아웃한 뒤에는 이 브라우저에 남기지 않음
       try {
         localStorage.setItem(store, JSON.stringify({ at: Date.now(), data: collect() })); // at: 1시간 지나면 위에서 지움

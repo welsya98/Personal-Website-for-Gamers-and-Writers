@@ -200,6 +200,7 @@ function removeExifGps(t) {
   const n0 = u16(ifd0);
   if (ifd0 + 2 + n0 * 12 > t.length) return -1;
 
+  const SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8 }; // 값 종류별 크기
   let found = 0;
   for (let k = 0; k < n0; k++) {
     const e = ifd0 + 2 + k * 12;
@@ -208,7 +209,6 @@ function removeExifGps(t) {
     if (gps + 2 > t.length) return -1;
     const n = u16(gps);
     if (gps + 2 + n * 12 + 4 > t.length) return -1;
-    const SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8 };
     for (let j = 0; j < n; j++) {
       const g = gps + 2 + j * 12;
       const total = (SIZE[u16(g + 2)] || 1) * u32(g + 4);
@@ -220,24 +220,55 @@ function removeExifGps(t) {
     t.fill(0, gps, gps + 2 + n * 12 + 4); // 항목 수 0 + 항목 + 다음 IFD 위치 모두 0
     found = 1;
   }
+  // 항목 e 의 값이 있는 자리 [시작, 길이] (4바이트 이하는 항목 안에, 넘으면 다른 곳에)
+  const where = (e) => { const len = (SIZE[u16(e + 2)] || 1) * u32(e + 4); return [len > 4 ? u32(e + 8) : e + 8, len]; };
+  const wipe = (off, len) => { if (len > 0 && off >= 8 && off + len <= t.length) t.fill(0, off, off + len); };
+  // 숫자 목록 값(SHORT·LONG)의 i 번째
+  const num = (e, i) => { const [base] = where(e); return u16(e + 2) === 3 ? u16(base + i * 2) : u32(base + i * 4); };
   // 미리보기 사진(IFD1): 편집 프로그램이 새로 만들지 않았으면 잘라 내거나 흐리게 하기 전 원본 모습이 남아 있을 수 있어 지움
+  //  - JPEG 미리보기(0x0201 위치·0x0202 길이)와 압축하지 않은 미리보기(0x0111 조각 위치들·0x0117 조각 길이들) 모두
   const nextAt = ifd0 + 2 + n0 * 12;
   const ifd1 = nextAt + 4 <= t.length ? u32(nextAt) : 0;
   if (ifd1) {
-    if (ifd1 + 2 <= t.length) {
-      const n1 = u16(ifd1);
-      const end1 = Math.min(t.length, ifd1 + 2 + n1 * 12 + 4);
-      let off = 0, len = 0;
-      for (let k = 0; k < n1 && ifd1 + 2 + k * 12 + 12 <= t.length; k++) {
+    const n1 = ifd1 >= 8 && ifd1 + 2 <= t.length ? u16(ifd1) : 0;
+    const end1 = ifd1 + 2 + n1 * 12 + 4;
+    // (깨진 파일: IFD1 이 머리말·IFD0 와 겹치면 그 자리는 지우지 않고 연결만 끊음 — 사진 방향 등 IFD0 이 지워지지 않게)
+    if (n1 && end1 <= t.length && (ifd1 >= nextAt + 4 || end1 <= ifd0)) {
+      let off = 0, len = 0, strips = null, counts = null;
+      for (let k = 0; k < n1; k++) {
         const e = ifd1 + 2 + k * 12;
-        if (u16(e) === 0x0201) off = u32(e + 8); // 미리보기 사진(JPEG) 위치
-        if (u16(e) === 0x0202) len = u32(e + 8); // 그 길이
+        const tag = u16(e);
+        if (tag === 0x0201) off = u32(e + 8);
+        if (tag === 0x0202) len = u32(e + 8);
+        if (tag === 0x0111) strips = e;
+        if (tag === 0x0117) counts = e;
       }
-      if (off && len && off + len <= t.length) t.fill(0, off, off + len);
+      wipe(off, len);
+      if (strips && counts) {
+        const n = Math.min(u32(strips + 4), u32(counts + 4), 4096);
+        const [sb, sl] = where(strips), [cb, cl] = where(counts);
+        if (sb + sl <= t.length && cb + cl <= t.length) for (let k = 0; k < n; k++) wipe(num(strips, k), num(counts, k));
+      }
+      for (let k = 0; k < n1; k++) { const [vo, vl] = where(ifd1 + 2 + k * 12); if (vl > 4) wipe(vo, vl); } // 다른 곳에 있는 값들
       t.fill(0, ifd1, end1);
     }
     t.fill(0, nextAt, nextAt + 4); // IFD0 → IFD1 연결도 끊음
     found = 1;
+  }
+  // 카메라 회사별 정보(MakerNote, Exif 안의 0x927C): 회사마다 미리보기 사진·기기 일련번호 등이 들어 있을 수 있어 내용을 지움
+  for (let k = 0; k < n0; k++) {
+    const e = ifd0 + 2 + k * 12;
+    if (u16(e) !== 0x8769) continue; // Exif 포인터
+    const ex = u32(e + 8);
+    if (ex < 8 || ex + 2 > t.length) continue;
+    const nx = u16(ex);
+    if (ex + 2 + nx * 12 > t.length) continue;
+    for (let j = 0; j < nx; j++) {
+      const g = ex + 2 + j * 12;
+      if (u16(g) !== 0x927c) continue;
+      const [mo, ml] = where(g);
+      if (mo + ml <= t.length) { t.fill(0, mo, mo + ml); found = 1; }
+    }
   }
   return found;
 }

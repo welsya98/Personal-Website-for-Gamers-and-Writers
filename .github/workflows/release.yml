@@ -91,6 +91,8 @@ jobs:
       - name: 초안 릴리스 올리기
         run: |
           set -o pipefail   # (아래 목록 확인에서 gh 가 실패하면 멈추게)
+          # 버전 형식 다시 확인 (앞 작업에서도 확인하지만, 쓰기 권한이 있는 이 작업만 따로 고쳐져도 안전하게)
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "버전 형식이 맞지 않습니다"; exit 1; }
           # 같은 버전의 릴리스(초안 포함)가 이미 있으면 멈춤. 쓰기 권한 토큰이라 초안도 보임. 확인 자체가 실패해도 멈춤
           # (릴리스가 100개를 넘어도 모두 보도록 여러 쪽을 다 읽음)
           n=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"v$VERSION\") | .id" | wc -l) || { echo "릴리스 목록을 확인하지 못했습니다"; exit 1; }

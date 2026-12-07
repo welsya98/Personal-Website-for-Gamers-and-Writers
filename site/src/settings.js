@@ -358,12 +358,13 @@ export async function settingsSave(c) {
   ];
   // 주소가 바뀐 카테고리: 글·작품 정보를 새 코드로 옮김
   for (const [oldKey, newKey] of Object.entries(renames)) {
-    stmts.push(c.env.DB.prepare('UPDATE posts SET category = ? WHERE category = ?').bind(newKey, oldKey));
+    // (submit_tok 지움: 예전 새 글 화면에서 다시 저장해도 옛 카테고리로 덮어쓰지 않고 새 글로)
+    stmts.push(c.env.DB.prepare('UPDATE posts SET category = ?, submit_tok = NULL WHERE category = ?').bind(newKey, oldKey));
     stmts.push(c.env.DB.prepare('UPDATE series_info SET category = ? WHERE category = ?').bind(newKey, oldKey));
   }
   if (orphanKeys.length) {
     const inList = orphanKeys.map(() => '?').join(', ');
-    stmts.push(c.env.DB.prepare(`UPDATE posts SET category = ? WHERE category IN (${inList})`).bind(target, ...orphanKeys));
+    stmts.push(c.env.DB.prepare(`UPDATE posts SET category = ?, submit_tok = NULL WHERE category IN (${inList})`).bind(target, ...orphanKeys));
     // 작품 정보(줄거리·표지)도 글과 함께 옮김. 옮길 카테고리에 같은 이름의 작품이 이미 있으면 그쪽 정보를 남김
     stmts.push(c.env.DB.prepare(`UPDATE OR IGNORE series_info SET category = ? WHERE category IN (${inList})`).bind(target, ...orphanKeys));
   }

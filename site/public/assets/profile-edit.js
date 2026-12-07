@@ -108,6 +108,10 @@
   form.addEventListener('submit', function (e) {
     if (uploading) { e.preventDefault(); alert('사진을 올리는 중입니다. 끝난 뒤 저장해 주세요.'); return; }
     if (tagInput.value.trim()) addTag(); // 입력만 하고 추가를 안 누른 키워드도 포함
+    pack();
+  });
+  /** 화면의 내용을 모아 보낼 칸(profile-json)에 넣음 (저장할 때, 그리고 고친 것이 있는지 볼 때) */
+  function pack() {
     var titles = {};
     form.querySelectorAll('[data-title]').forEach(function (i) { titles[i.dataset.title] = i.value; });
     var data = {
@@ -130,7 +134,8 @@
       })
     };
     document.getElementById('profile-json').value = JSON.stringify(data);
-  });
+    return data;
+  }
 
   // ---------- 저장하지 못한 내용 되살리기 (로그인이 끊겨 저장되지 않았을 때. site.js 의 siteUnsaved) ----------
   function setVal(root, sel, v) {
@@ -151,7 +156,7 @@
   }
   if (window.siteUnsaved) {
     window.siteUnsaved(form, 'profile', '/about', function () {
-      return JSON.parse(document.getElementById('profile-json').value || '{}');
+      return pack();
     }, function (d) {
       showPhoto(d.photo || '');
       ['soft', 'ink'].forEach(function (k) { if (d.colors && d.colors[k]) setVal(form, '[data-pf-color="' + k + '"]', d.colors[k]); });

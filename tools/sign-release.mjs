@@ -27,12 +27,12 @@
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline/promises';
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { prepareBuildDir, safeText, commitInMain } from './sign-config.mjs';
+import { prepareBuildDir, safeText, commitInMain, cutWidth, compareBuild } from './sign-config.mjs';
 
 const args = process.argv.slice(2);
 const noRebuild = args.includes('--no-rebuild');
@@ -60,7 +60,9 @@ try { manifest = JSON.parse(data.toString('utf8')); } catch { fail('update.json 
 // 이 도구가 서명해도 되는 저장소 (site/src/version.js 의 RELEASE_REPO 와 같아야 함)
 const REPO = 'welsya98/Personal-Website-for-Gamers-and-Writers';
 const sha = (b) => createHash('sha256').update(b).digest('hex');
-const run = (cmd, cwd) => execSync(cmd, { cwd, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } });
+const runOpts = (cwd) => ({ cwd, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } });
+const run = (cmd, cwd) => execSync(cmd, runOpts(cwd)); // (고정된 명령만: npm 은 Windows 에서 셸을 거쳐야 실행됨)
+const runFile = (file, args, cwd) => execFileSync(file, args, runOpts(cwd)); // 경로가 들어가는 명령은 셸을 거치지 않고
 
 // 이 스크립트가 있는 tools 폴더 (고정해 둔 wrangler·hash-wasm 을 여기에 설치해 씀)
 const TOOLS = dirname(fileURLToPath(import.meta.url));
@@ -72,7 +74,7 @@ function toolsWrangler() {
   const lock = readFileSync(join(TOOLS, 'package-lock.json'));
   const mark = join(TOOLS, 'node_modules', '.site-tools-lock');
   const want = sha(lock);
-  const have = existsSync(bin) && existsSync(mark) ? readFileSync(mark, 'utf8').trim() : '';
+  const have = existsSync(bin) && existsSync(join(TOOLS, 'node_modules', 'hash-wasm', 'package.json')) && existsSync(mark) ? readFileSync(mark, 'utf8').trim() : '';
   if (have !== want) {
     let ver = '?';
     try { ver = JSON.parse(lock.toString('utf8')).packages['node_modules/wrangler'].version; } catch { fail('tools/package-lock.json 을 읽지 못했습니다. tools 폴더를 새로 받아 주세요.'); }
@@ -100,7 +102,11 @@ if (!/^\d+\.\d+\.\d+$/.test(manifest.version || '')) fail('❌ 서명하지 않�
     if (!r.ok) fail(`GitHub 에서 커밋 정보를 받지 못했습니다 (응답 ${r.status}). 인터넷 연결을 확인하고 잠시 후 다시 시도하세요.`);
     return r.json();
   };
-  const [c, head, cmp] = [await gh(`commits/${manifest.commit}`), await gh('commits/main'), await gh(`compare/${manifest.commit}...main`)];
+  // main "브랜치"의 최신 커밋을 먼저 받고, 그 커밋 번호로 비교 (같은 이름의 태그 main 이 있어도 헷갈리지 않게)
+  const branch = await gh('branches/main');
+  const head = { sha: String(branch?.commit?.sha || '') };
+  if (!/^[0-9a-f]{40}$/.test(head.sha)) fail('GitHub 에서 main 브랜치 정보를 받지 못했습니다. 잠시 후 다시 시도하세요.');
+  const [c, cmp] = [await gh(`commits/${manifest.commit}`), await gh(`compare/${manifest.commit}...${head.sha}`)];
   const isHead = head.sha === manifest.commit;
   // main 의 기록에 들어 있는 커밋인지 (GitHub 은 이 저장소를 복사해 간 다른 저장소(포크)의 커밋도 같은 주소로 보여 줄 수 있음)
   // compare/<커밋>...main 의 status 는 "main 이 그 커밋보다 어떤가": 같으면 identical, main 이 그 커밋을 포함하고 더 나아갔으면 ahead.
@@ -114,11 +120,11 @@ if (!/^\d+\.\d+\.\d+$/.test(manifest.version || '')) fail('❌ 서명하지 않�
   }
   say(`\n이번 릴리스: 버전 ${manifest.version}`);
   // 이름도 공백을 하나로 줄여서 (긴 공백으로 줄을 넘겨 가짜 ✓ 줄처럼 보이게 하지 못하게)
-  const who = (p) => safeText(`${p?.name || '?'} <${p?.email || '?'}>`).replace(/\s+/g, ' ').slice(0, 80);
+  const who = (p) => cutWidth(safeText(`${p?.name || '?'} <${p?.email || '?'}>`).replace(/\s+/g, ' '), 60);
   say(`  커밋   ${manifest.commit.slice(0, 7)}  (${safeText(String(c.commit?.committer?.date || '').replace('T', ' ').slice(0, 16))})`);
   say(`  작성자 ${who(c.commit?.author)} · 올린 사람 ${who(c.commit?.committer)}  (커밋에 적힌 이름이라 누구나 꾸밀 수 있음: 참고만)`);
   // 메시지는 첫 줄만, 공백을 하나로 줄여서 (긴 공백으로 줄을 넘겨 가짜 ✓ 줄처럼 보이게 하지 못하게)
-  say(`  메시지 ${safeText(String(c.commit?.message || '').split('\n')[0]).replace(/\s+/g, ' ').slice(0, 100)}`);
+  say(`  메시지 ${cutWidth(safeText(String(c.commit?.message || '').split('\n')[0]).replace(/\s+/g, ' '), 60)}`);
   say(isHead ? '  ✓ main 의 최신 커밋입니다.' : `  ⚠️ main 의 최신 커밋이 아닙니다 (main 최신: ${String(head.sha).slice(0, 7)}). --allow-old-commit 으로 일부러 허용했습니다.`);
   say('  내가 올린(또는 올리라고 한) 커밋이 맞는지, 저장소의 커밋 기록에서 확인하세요.');
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -139,7 +145,7 @@ if (noRebuild) {
     const res = await fetch(`https://codeload.github.com/${manifest.repo}/tar.gz/${manifest.commit}`);
     if (!res.ok) fail(`소스를 받지 못했습니다 (응답 ${res.status}). 인터넷 연결을 확인하세요.`);
     writeFileSync(join(work, 'src.tar.gz'), Buffer.from(await res.arrayBuffer()));
-    try { run('tar -xzf src.tar.gz', work); } catch (e) { fail(`❌ 서명하지 않았습니다: 받은 소스를 풀지 못했습니다.\n${String(e.stderr || e.message).slice(-800)}`); }
+    try { runFile('tar', ['-xzf', 'src.tar.gz'], work); } catch (e) { fail(`❌ 서명하지 않았습니다: 받은 소스를 풀지 못했습니다.\n${String(e.stderr || e.message).slice(-800)}`); }
     const tops = readdirSync(work).filter((n) => n !== 'src.tar.gz' && lstatSync(join(work, n)).isDirectory());
     if (tops.length !== 1) fail('❌ 서명하지 않았습니다: 받은 소스의 모양이 예상과 다릅니다.');
     // 2. 서버 코드 다시 묶기 (필요한 파일만 새 폴더로 복사해, 이 tools 폴더에 고정해 둔 wrangler 로. 커밋의 도구는 쓰지 않음)
@@ -148,19 +154,15 @@ if (noRebuild) {
     const { config, compat } = prepareBuild(join(work, tops[0]), site);
     const wrangler = toolsWrangler();
     try {
-      run(`node "${wrangler}" deploy --dry-run --config ${config} --outdir "${join(work, 'bundle')}"`, site);
+      runFile(process.execPath, [wrangler, 'deploy', '--dry-run', '--config', config, '--outdir', join(work, 'bundle')], site);
     } catch (e) {
       fail(`서버 코드를 묶지 못했습니다.\n${String(e.stderr || e.message).slice(-1500)}`);
     }
     const mine = sha(readFileSync(join(work, 'bundle', 'worker.js')));
-    if (mine !== manifest.worker.sha256) {
-      fail(`❌ 서명하지 않았습니다: 서버 코드가 다릅니다.\n  update.json: ${manifest.worker.sha256}\n  이 PC 에서 만든 것: ${mine}\n` +
-        '초안의 worker.js 가 저장소 코드로 만든 것이 아닐 수 있습니다. 초안을 지우고 Actions 기록을 확인하세요.\n' +
-        '(Windows 에서만 결과가 다르게 나오는 경우라면, 그 이유를 확인한 뒤에만 --no-rebuild 를 쓰세요)');
-    }
     // 3. 정적 파일·캐시 규칙·호환 날짜
     console.log('  3/3 정적 파일 확인 중…');
     const pub = join(site, 'public');
+    if (!existsSync(join(pub, '.assetsignore'))) fail('❌ 서명하지 않았습니다: 커밋에 site/public/.assetsignore 가 없습니다.');
     const ignore = new Set(readFileSync(join(pub, '.assetsignore'), 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')));
     const walk = (d) => readdirSync(d).flatMap((n) => (lstatSync(join(d, n)).isDirectory() ? walk(join(d, n)) : ignore.has(n) ? [] : [join(d, n)]));
     // Cloudflare 구분값(cf)은 wrangler 와 같은 방식(BLAKE3(base64 내용 + 확장자) 앞 32자리)인지도 확인 — 다른 파일의 구분값을 적어 바꿔치기하지 못하게
@@ -173,16 +175,12 @@ if (noRebuild) {
       const path = '/' + relative(pub, p).split(sep).join('/');
       files.set(path, { size: b.length, sha: sha(b), cf: withCf ? (await blake3(b.toString('base64') + ((/\.([^./]+)$/.exec(path) || ['', ''])[1]))).slice(0, 32) : undefined });
     }
-    const bad = manifest.assets.filter((a) => { const f = files.get(a.path); return !f || f.sha !== a.sha256 || f.size !== a.size || (a.cf !== undefined && f.cf !== a.cf); }).map((a) => a.path);
-    // 경로 집합이 정확히 같은지도 확인 (같은 파일을 두 번 적고 다른 파일을 빼서 개수만 맞춘 목록을 거부)
-    const listed = new Set(manifest.assets.map((a) => a.path));
-    if (listed.size !== manifest.assets.length) fail('❌ 서명하지 않았습니다: 정적 파일 목록에 같은 파일이 두 번 들어 있습니다.');
-    if (bad.length || files.size !== listed.size || [...files.keys()].some((p) => !listed.has(p))) fail(`❌ 서명하지 않았습니다: 정적 파일 목록이 커밋의 파일과 다릅니다. ${bad.slice(0, 5).join(', ')}`);
     const headers = existsSync(join(pub, '_headers')) ? readFileSync(join(pub, '_headers'), 'utf8') : '';
-    if (headers !== (manifest.headers || '')) fail('❌ 서명하지 않았습니다: 캐시 규칙(_headers)이 커밋의 파일과 다릅니다.');
-    if (compat !== manifest.compatibility_date) fail('❌ 서명하지 않았습니다: 호환 날짜가 커밋의 wrangler.toml 과 다릅니다.');
-    const ver = (/^export const VERSION = '([^']+)';/m.exec(readFileSync(join(site, 'src', 'version.js'), 'utf8')) || [])[1]; // (줄 맨 앞부터: 주석 속 가짜 값에 속지 않게)
-    if (ver !== manifest.version) fail(`❌ 서명하지 않았습니다: 커밋의 version.js(${ver})와 update.json 의 버전(${manifest.version})이 다릅니다.`);
+    const why = compareBuild({ manifest, worker: mine, files, headers, compat, versionJs: readFileSync(join(site, 'src', 'version.js'), 'utf8') });
+    if (why) {
+      fail(`❌ 서명하지 않았습니다: ${why}` + (why.startsWith('서버 코드') ? '\n초안의 worker.js 가 저장소 코드로 만든 것이 아닐 수 있습니다. 초안을 지우고 Actions 기록을 확인하세요.\n' +
+        '(Windows 에서만 결과가 다르게 나오는 경우라면, 그 이유를 확인한 뒤에만 --no-rebuild 를 쓰세요)' : ''));
+    }
     say(`  ✓ 서버 코드·정적 파일 ${manifest.assets.length}개(지문·구분값)·캐시 규칙·호환 날짜 모두 일치`);
   } finally {
     rmSync(work, { recursive: true, force: true });

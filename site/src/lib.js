@@ -418,7 +418,9 @@ export async function verifyPassword(password, stored) {
 }
 
 // ---------- 로그인 세션 (서버 저장소 없이 서명된 쿠키) ----------
-const COOKIE ='site_s';
+const COOKIE = 'site_s';
+/** 로그인 쿠키가 있는지만 봄 (맞는지는 아님: 비공개 사진처럼 없으면 바로 거절해도 되는 곳의 빠른 확인용) */
+export const hasSessionCookie = (request) => !!getCookie(request, COOKIE);
 
 export function getCookie(request, name) {
   const c = request.headers.get('Cookie') || '';

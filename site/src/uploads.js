@@ -1,6 +1,6 @@
 // 사진 올리기(편집기 → R2)와 사진 내보내기(R2 → 브라우저, 비공개 글 사진은 관리자에게만)
 import {
-  loadSite, readSession, sessionSecret, nowKst, randomHex, csrfOk, baseHeaders, json, getCookie,
+  loadSite, readSession, sessionSecret, nowKst, randomHex, csrfOk, baseHeaders, json, hasSessionCookie,
 } from './lib.js';
 import { stripMetadata } from './strip.js';
 import { imageVisibility } from './images.js';
@@ -115,7 +115,7 @@ export async function serveUpload(c, path) {
   const vis = await imageVisibility(c.env, key);
   if (vis !== 'public') {
     // 로그인 쿠키가 아예 없으면 관리자일 리 없음 → 사이트 설정을 읽지 않고 바로 거절 (주소를 지어내 반복 요청해도 DB 를 덜 읽게)
-    if (!getCookie(c.request, 'site_s')) return new Response('Not found', { status: 404, headers: baseHeaders({ 'Cache-Control': 'no-store' }) });
+    if (!hasSessionCookie(c.request)) return new Response('Not found', { status: 404, headers: baseHeaders({ 'Cache-Control': 'no-store' }) });
     const site = await loadSite(c.env);
     const session = await readSession(c.request, sessionSecret(site));
     if (!session.admin) return new Response('Not found', { status: 404, headers: baseHeaders({ 'Cache-Control': 'no-store' }) });
