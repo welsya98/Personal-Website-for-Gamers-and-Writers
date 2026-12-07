@@ -295,6 +295,10 @@ async function startSite() {
     await A.goto(B + '/settings/update');
     await A.waitForSelector('[data-update-info] .notice');
     check('지금 버전이 더 새것이라는 안내', (await A.locator('[data-update-info] .notice').innerText()).includes('보다 새 버전입니다'));
+    // 서명이 맞는 예전 버전이어도 설치는 시작하지 않음 (예전 릴리스를 다시 내밀어 낮은 버전으로 끌어내리지 못하게). 다시 설치로도 안 됨
+    x = await api('start');
+    const xr = await api('start', { reinstall: true });
+    check('서명이 맞는 예전 버전은 설치 시작 거부 (다시 설치로도)', x.status === 400 && xr.status === 400 && /설치할 새 버전이 없습니다/.test(x.j.error) && /설치할 새 버전이 없습니다/.test(xr.j.error), `${x.status} ${xr.status} ${JSON.stringify(x.j)} ${JSON.stringify(xr.j)}`);
     mock.release = signed({ ...manifest, version: CUR });
     check('같은 버전은 설치 시작 거부', (await api('start')).status === 400);
     // 정적 파일(CSS·JS)이 모두 깨진 사이트에서도 업데이트 화면은 동작하고, 같은 버전을 "다시 설치"로 복구할 수 있음

@@ -7,7 +7,7 @@ import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFile
 import { join, relative, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { assetIgnore, listAssets } from './sign-config.mjs';
+import { assetIgnore, listAssets, assetExt } from './sign-config.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
 for (const k of ['version', 'commit', 'repo', 'worker', 'out']) if (!args[k]) { console.error(`--${k} 가 필요합니다`); process.exit(1); }
@@ -22,9 +22,11 @@ if (ai.bad.length) { console.error(`site/public/.assetsignore 에는 파일 이�
 // Cloudflare 정적 파일 구분값: wrangler 와 같은 방식(BLAKE3(base64 내용 + 확장자) 앞 32자리).
 // 같은 값을 쓰면 `npx wrangler deploy` 로 올린 파일을 버튼 업데이트가 다시 올리지 않음 (바뀐 파일만 올림)
 const { blake3 } = createRequire(join(ROOT, 'site', 'package.json'))('hash-wasm');
-const wranglerHash = async (b, path) => (await blake3(b.toString('base64') + (/\.([^./]+)$/.exec(path) || ['', ''])[1])).slice(0, 32);
+const wranglerHash = async (b, path) => (await blake3(b.toString('base64') + assetExt(path))).slice(0, 32);
 
-const assets = (await Promise.all(listAssets(PUBLIC, ai.names).map(async (p) => {
+let assetFiles;
+try { assetFiles = listAssets(PUBLIC, ai.names); } catch (e) { console.error(e.message); process.exit(1); }
+const assets = (await Promise.all(assetFiles.map(async (p) => {
   const b = readFileSync(p);
   const path = '/' + relative(PUBLIC, p).split(sep).join('/');
   return { path, size: b.length, sha256: sha(b), cf: await wranglerHash(b, path) };

@@ -298,7 +298,9 @@ export async function handleComment(c) {
     if (tooOften('cmtpw', c.request, 20) || tooOften('cmtpw48', c.request, 60, 48)) return 'locked';
     // 세 가지로 셈: 이 사람(/64) · 같은 /48 전체 · 이 댓글 (ip_hash 칸에 서로 구분되는 값으로 한 줄씩)
     // 댓글별 한도는 그 댓글을 쓴 곳(같은 /64)에서 온 시도에는 적용하지 않음: 남이 일부러 계속 틀려 글쓴이를 자기 댓글에서 잠가 두지 못하게
-    const keys = [[ip, FAIL_LIMIT], [ip48, FAIL_LIMIT_48], ...(cm.ip_hash === ip ? [] : [['c:' + id, FAIL_LIMIT_ONE]])];
+    // (1.3.3 까지의 댓글은 ip_hash 가 /48 묶음이었음 → 그 기록으로도 글쓴이를 알아봄)
+    const mine48 = cm.ip48 == null && cm.ip_hash === await ipHash(c.request, salt, 'comment', 48);
+    const keys = [[ip, FAIL_LIMIT], [ip48, FAIL_LIMIT_48], ...(cm.ip_hash === ip || mine48 ? [] : [['c:' + id, FAIL_LIMIT_ONE]])];
     const since = minutesAgo(RATE_WINDOW_MIN);
     const res = await db.batch([
       ...keys.map(([k]) => db.prepare('INSERT INTO comment_fails (ip_hash, created_at) VALUES (?, ?) RETURNING rowid AS id').bind(k, now)),

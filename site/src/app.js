@@ -744,7 +744,13 @@ async function writeSave(c) {
     if (ex && String(ex.updated_at || '') >= tenMinAgo) id = ex.id;
     else if (ex) staleTokOf = ex.id;
   }
-  const old = id ? await loadPost(c, id) : null;
+  // 글 고치기 화면에서 보냈는데 그 글이 이미 지워졌으면: 404 로 끝내지 않고(쓴 내용을 잃음) 아래에서 새 글 화면으로 다시 보여 줌
+  let goneEarly = false;
+  // (같은 화면에서 다시 보낸 저장이 가리키는 글이 바로 그사이 지워진 경우도 404 로 끝내지 않고 새 글로 저장)
+  let goneAny = false;
+  const old = id ? await loadPost(c, id).catch((e) => { if (e instanceof HttpError && e.status === 404) { goneAny = true; goneEarly = !!urlId; return null; } throw e; }) : null;
+  if (goneAny) id = 0;
+  if (goneEarly) c.url.searchParams.delete('id'); // (아래에서 화면을 다시 그릴 때 지워진 글의 고치기 화면이 아니라 새 글 화면으로)
 
   const s = (k, max) => mbSubstr(String(f.get(k) ?? '').trim(), max);
   let category = String(f.get('category') ?? '');
@@ -781,6 +787,7 @@ async function writeSave(c) {
   const contentBytes = byteLen(data.content);
   if (contentBytes > MAX_CONTENT_BYTES) errors.push(TOO_LONG_MSG);
   c.submitTok = tok; // 입력 오류로 다시 그린 화면도 같은 번호 → 고쳐서 다시 보내도 글이 하나만
+  if (goneEarly && errors.length) errors.push('고치던 글은 이미 지워졌습니다. 다시 저장하면 새 글로 저장됩니다.');
   if (errors.length) return writeForm(c, { ...(old || emptyPost(c, category)), ...data }, errors);
 
   // (화수를 비웠을 때: 같은 작품의 글을 고치는 중이면 원래 화수 그대로 — 같은 화면에서 다시 저장한 새 회차가 그사이 생긴 회차 뒤로 밀리지 않게)
@@ -820,6 +827,7 @@ async function writeSave(c) {
     c.url.searchParams.delete('id'); // (새 글 화면으로 다시 그림)
     return writeForm(c, { ...emptyPost(c, category), ...(old || {}), ...data, id: 0 }, ['저장하는 사이 이 글이 지워져 저장하지 못했습니다. 다시 저장하면 새 글로 저장됩니다.']);
   };
+  if (goneEarly) return goneWhileSaving(urlId);
   let r;
   try {
     const unTok = staleTokOf ? [c.env.DB.prepare('UPDATE posts SET submit_tok = NULL WHERE id = ? AND submit_tok = ?').bind(staleTokOf, tok)] : [];

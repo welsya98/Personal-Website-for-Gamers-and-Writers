@@ -11,7 +11,8 @@
   // (이 기기에서 로그아웃하는 버튼은 아래 "로그아웃" 쪽에서 남은 임시 저장본 안내와 함께 한 번에 물음)
   document.addEventListener('submit', function (e) {
     if (thisDeviceLogout(e)) return;
-    var by = e.submitter && e.submitter.dataset.confirm ? e.submitter : e.target;
+    var sub0 = submitterOf(e);
+    var by = sub0 && sub0.dataset.confirm ? sub0 : e.target;
     var msg = by.dataset && by.dataset.confirm;
     if (!msg) return;
     // 이 화면에 고친 것이 있으면 같은 확인창에서 함께 알림 (확인창 뒤에 "나가시겠습니까?"가 또 뜨지 않게)
@@ -27,8 +28,16 @@
       (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     var next = cur === 'dark' ? 'light' : 'dark';
     root.setAttribute('data-theme', next);
+    themeBtn.setAttribute('aria-pressed', String(next === 'dark'));
     try { localStorage.setItem('theme', next); } catch (e) {}
   });
+  // (화면 설정을 따로 고르지 않았으면 기기의 밝게/어둡게 설정을 따르므로, 그 설정이 바뀔 때도 버튼의 켜짐 표시를 맞춤)
+  if (themeBtn && window.matchMedia) {
+    var darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+    var onDark = function () { if (!root.getAttribute('data-theme')) themeBtn.setAttribute('aria-pressed', String(darkMq.matches)); };
+    if (darkMq.addEventListener) darkMq.addEventListener('change', onDark); else if (darkMq.addListener) darkMq.addListener(onDark);
+  }
+  if (themeBtn) themeBtn.setAttribute('aria-pressed', String((root.getAttribute('data-theme') || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark'));
 
   // ---------- 글 저장이 끝났으면 편집기의 임시 저장본 지우기 ----------
   // 편집기(editor.js)는 저장 버튼을 누를 때 임시 저장본을 남겨 두고 표시만 해 둠.
@@ -57,6 +66,15 @@
       var at = 0;
       try { at = (JSON.parse(localStorage.getItem(k)) || {}).at || 0; } catch (err) { /* 깨진 값 → 지움 */ }
       if (!(Date.now() - at < 3600000)) localStorage.removeItem(k);
+    }
+    // 본문 임시 저장본도 24시간(편집기가 되살려 주는 기간)이 지나면 지움: 다시 열지 않은 글의 것은 편집기가 지워 주지 않으므로
+    for (var j = localStorage.length - 1; j >= 0; j--) {
+      var tk = localStorage.key(j);
+      if (!tk || !/^site-draft-.*-time$/.test(tk)) continue;
+      if (!(Date.now() - (parseInt(localStorage.getItem(tk), 10) || 0) < 86400000)) {
+        localStorage.removeItem(tk.replace(/-time$/, '-draft'));
+        localStorage.removeItem(tk);
+      }
     }
   } catch (e) { /* 저장 공간을 못 쓰는 브라우저 */ }
 
@@ -87,14 +105,29 @@
     } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
     return n;
   }
+  /** 이 저장(submit)을 일으킨 버튼 (예전 브라우저에는 e.submitter 가 없어, 그때는 지금 눌린(초점이 있는) 그 양식의 버튼으로) */
+  function submitterOf(e) {
+    if (e.submitter) return e.submitter;
+    // (예전 Safari 는 버튼을 눌러도 초점을 주지 않으므로, 방금 누른 버튼을 따로 기억해 둔 것을 먼저 씀)
+    if (lastBtn && lastBtn.form === e.target && Date.now() - lastBtnAt < 1500) return lastBtn;
+    var a = document.activeElement;
+    return a && a.form === e.target && (a.type === 'submit' || a.tagName === 'BUTTON') ? a : null;
+  }
+  var lastBtn = null, lastBtnAt = 0;
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('button, input[type=submit]') : null;
+    if (b && b.form && b.type !== 'button' && b.type !== 'reset') { lastBtn = b; lastBtnAt = Date.now(); }
+  }, true);
   function thisDeviceLogout(e) {
     var act = e.target && e.target.getAttribute && e.target.getAttribute('action');
-    return act === '/logout' || (act === '/settings/logout-all' && !!e.submitter && e.submitter.name === 'keep_this' && e.submitter.value === '0');
+    var sub = submitterOf(e);
+    return act === '/logout' || (act === '/settings/logout-all' && !!sub && sub.name === 'keep_this' && sub.value === '0');
   }
   var resumeTimer = 0;
   document.addEventListener('submit', function (e) {
     if (e.defaultPrevented || !thisDeviceLogout(e)) return;
-    var by = e.submitter && e.submitter.dataset.confirm ? e.submitter : e.target;
+    var sub1 = submitterOf(e);
+    var by = sub1 && sub1.dataset.confirm ? sub1 : e.target;
     var ask = [];
     if (by.dataset && by.dataset.confirm) ask.push(by.dataset.confirm);
     var changed = pageChanged();
@@ -120,7 +153,7 @@
   });
   // 로그아웃하면 서버가 이 사이트의 브라우저 저장 공간을 통째로 비움(Clear-Site-Data: 다음 화면이 뜨지 않아도 지워지게)
   // → 화면 설정(다크 모드·사진 넣기 방식)만 잠깐 쿠키로 옮겨 두었다가 다음 화면에서 되돌림
-  var PREFS = ['theme', 'imgMode'];
+  var PREFS = ['theme', 'imgMode', 'nvFont']; // 다크 모드·사진 넣기 방식·소설 글자 크기
   function keepPrefs() {
     try {
       var v = {};
@@ -170,13 +203,15 @@
     window.siteDraftsOff = true; // editor.js·siteUnsaved 가 직접 쓰는 곳도 이 표시를 보고 쓰지 않음
     if (window.siteEditorStop) window.siteEditorStop(); // HTML 탭에서 편집기로 옮겨 넣기 대기 중이면 취소 (editor.js)
     if (!window.tinymce) return;
-    tinymce.get().forEach(function (ed) {
-      try {
-        // 편집기 자동 저장은 저장한 직후 StoreDraft 를 알림 → 바로 지움 (자동 저장 타이머는 밖에서 끌 수 없으므로)
-        if (ed.plugins.autosave && !ed.siteDraftsOff) { ed.siteDraftsOff = true; ed.on('StoreDraft', function () { ed.plugins.autosave.removeDraft(false); }); }
-      } catch (err) { /* 편집기가 이미 닫힘 */ }
-    });
+    tinymce.get().forEach(window.siteDraftsHook);
   }
+  /** 편집기 하나의 임시 저장을 끔. 아직 뜨지 않은 편집기는 뜰 때 editor.js 가 부름 */
+  window.siteDraftsHook = function (ed) {
+    try {
+      // 편집기 자동 저장은 저장한 직후 StoreDraft 를 알림 → 바로 지움 (자동 저장 타이머는 밖에서 끌 수 없으므로)
+      if (ed.plugins.autosave && !ed.siteDraftsOff) { ed.siteDraftsOff = true; ed.on('StoreDraft', function () { ed.plugins.autosave.removeDraft(false); }); }
+    } catch (err) { /* 편집기가 이미 닫힘 */ }
+  };
   /** 이 브라우저에 남긴 글 임시 저장본·되살리기용 입력·소설 읽던 곳(비공개 회차 제목이 들어 있을 수 있음)을 지움 */
   function clearDrafts() {
     try {
@@ -212,14 +247,14 @@
   }
   function otherTabLoggedOut() {
     if (window.siteDraftsOff) return; // (이미 함)
-    var hadEditor = !!(window.tinymce && tinymce.get().length) || !!document.querySelector('#profile-form, #settings-form, #series-form');
+    var hadEditor = !!(window.tinymce && tinymce.get().length) || !!document.querySelector('#write-form, #profile-form, #settings-form, #series-form');
     resume(); // (이 탭에서 로그아웃을 눌렀다 취소한 직후라면 글을 다시 "저장 안 됨"으로: 창을 닫을 때 경고가 뜨게)
     draftsOff();
     clearDrafts();
     if (hadEditor && !document.querySelector('.logout-note')) {
       var note = document.createElement('p');
       // (좁은 화면에서 편집기가 있으면 화면에 붙이지 않음: 편집기 도구 막대가 붙는 자리와 겹치므로)
-      note.className = 'notice logout-note' + (document.querySelector('.tox-tinymce') ? ' with-editor' : '');
+      note.className = 'notice logout-note' + (document.querySelector('.tox-tinymce, #write-form') ? ' with-editor' : '');
       note.setAttribute('role', 'alert');
       note.textContent = '다른 탭에서 로그아웃해서 이 화면에서는 저장할 수 없습니다(임시 저장도 멈춤). 필요하면 내용을 복사해 두세요. ';
       var close = document.createElement('button');
@@ -383,7 +418,9 @@
       if (document.body.classList.contains('side-open')) measureTop();
     }, { passive: true });
     // 서랍을 연 채 화면을 넓히면(1200px 이상) 닫힘 상태로 정리
-    window.matchMedia('(min-width: 1200px)').addEventListener('change', function (m) { if (m.matches) setOpen(false); });
+    var wideMq = window.matchMedia('(min-width: 1200px)');
+    var onWide = function (m) { if (m.matches) setOpen(false); };
+    if (wideMq.addEventListener) wideMq.addEventListener('change', onWide); else if (wideMq.addListener) wideMq.addListener(onWide); // (예전 Safari)
   }
 
   // ---------- 색 입력칸 (설정·프로필 편집): 색 고르기 ↔ 색상 코드 맞추기, 기본값으로 ----------
@@ -450,6 +487,9 @@
   function build() {
     box = document.createElement('div');
     box.className = 'lightbox';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-label', '사진 크게 보기');
     box.innerHTML =
       '<button type="button" class="lb-close" aria-label="닫기">×</button>' +
       '<button type="button" class="lb-prev" aria-label="이전 이미지">‹</button>' +
@@ -508,11 +548,18 @@
     show();
     box.classList.add('open');
     document.body.style.overflow = 'hidden';
+    // 키보드·화면 읽기 프로그램: 창 안의 닫기 버튼으로 초점을 옮기고, 닫으면 원래 자리로
+    lastFocus = document.activeElement;
+    var cb = box.querySelector('.lb-close');
+    if (cb) cb.focus({ preventScroll: true });
   }
+  var lastFocus = null;
   function close() {
     box.classList.remove('open');
     document.body.style.overflow = '';
     boxImg.removeAttribute('src');
+    if (lastFocus && lastFocus.focus && document.contains(lastFocus)) lastFocus.focus({ preventScroll: true });
+    lastFocus = null;
   }
 
   entry.addEventListener('click', function (e) {
@@ -522,6 +569,14 @@
   });
   document.addEventListener('keydown', function (e) {
     if (!box || !box.classList.contains('open')) return;
+    if (e.key === 'Tab') { // 초점이 창 뒤의 페이지로 빠져나가지 않게, 창 안의 버튼들 사이에서만 돎
+      var btns = Array.prototype.filter.call(box.querySelectorAll('button'), function (x) { return x.offsetParent !== null; });
+      if (!btns.length) { e.preventDefault(); return; }
+      var at = btns.indexOf(document.activeElement);
+      e.preventDefault();
+      btns[(at + (e.shiftKey ? -1 : 1) + btns.length) % btns.length].focus();
+      return;
+    }
     if (e.key === 'Escape') close();
     else if (e.key === 'ArrowLeft') go(-1);
     else if (e.key === 'ArrowRight') go(1);

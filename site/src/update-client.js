@@ -188,11 +188,14 @@ export function updateClient() {
       if (busy || !confirm(rollBtn.textContent + '를 할까요?\n\n글·사진·설정은 그대로입니다.')) return;
       busy = true;
       rollBtn.disabled = true;
+      window.addEventListener('beforeunload', guard); // 되돌리는 중에 창을 닫지 않게 (업데이트할 때와 같음)
       say('되돌리는 중…');
       call('rollback', {}, 3).catch(function (e) { return doneAnyway(e, rollBtn.dataset.version); }).then(function () {
+        window.removeEventListener('beforeunload', guard);
         say('되돌렸습니다. 잠시 뒤 새로고침합니다.');
         setTimeout(function () { location.reload(); }, 5000);
       }).catch(function (e) {
+        window.removeEventListener('beforeunload', guard);
         busy = false;
         rollBtn.disabled = false;
         say('');

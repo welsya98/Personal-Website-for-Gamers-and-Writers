@@ -318,6 +318,7 @@
     mobile: { toolbar_mode: 'sliding' },
 
     setup: function (editor) {
+      var bySelf = false; // restoreUnsaved 가 직접 되살리는 중인지 (그때는 그쪽 안내만)
       editor.on('init', function () {
         // 편집기가 떴으니 내용은 저장 직전에 채우는 content-field 로 보냄 (편집기가 안 뜨면 글쓰기 칸 그대로 보냄)
         contentField.name = 'content';
@@ -325,7 +326,11 @@
         // 저장하지 못한 글 되살리기. 그게 아닌데 새 글 화면에 본문이 이미 들어 있으면 = 편집기가 예전 임시 저장본을 되살린 것
         // (로그인이 끊긴 지 1시간이 지나 제목·카테고리 등은 지워진 경우 등) → 본문만 돌아왔다고 알려 줌
         // (편집기의 자동 되살리기는 이 init 다음에 돌므로 한 박자 뒤에 확인)
-        var restoredNow = restoreUnsaved(editor);
+        // 편집기가 뜨기 전에 다른 탭에서 이미 로그아웃했으면, 이 편집기도 임시 저장을 남기지 않게 (site.js)
+        if (window.siteDraftsOff && window.siteDraftsHook) window.siteDraftsHook(editor);
+        bySelf = true;
+        restoreUnsaved(editor); // (저장하지 못한 글 되살리기: 안내는 그쪽에서)
+        bySelf = false;
         // 입력 오류로 되돌아온 화면: 보낸 내용이 화면에 있지만 아직 저장되지 않음 → 떠날 때·로그아웃할 때 묻게
         if (form.querySelector('.error')) { fieldsChanged = true; editor.setDirty(true); }
         // 창 크기·방향이 바뀌어 맨 위 메뉴 줄이 생기거나 없어지면 도구 막대가 붙는 자리도 따라 바꿈
@@ -338,21 +343,23 @@
           };
           if (mq.addEventListener) mq.addEventListener('change', onMq); else if (mq.addListener) mq.addListener(onMq);
         }
-        setTimeout(function () {
-          if (!restoredNow && /-new$/.test(form.dataset.draftKey) && !form.querySelector('.error') && !contentField.value && editor.getContent() && !form.elements.title.value) {
-            var note = document.createElement('p');
-            note.className = 'notice draft-note';
-            note.setAttribute('role', 'status');
-            // (임시 저장본이 이 브라우저에 남아 있으므로 로그아웃할 때 "남은 임시 저장본"으로 알림. "저장 안 됨"으로 두면 열 때마다 떠날 때 묻고
-            //  다시 저장되어 24시간이 지나도 사라지지 않음)
-            form.insertBefore(note, form.firstChild);
-            setTimeout(function () { note.textContent = '임시 저장글을 불러왔습니다.'; }, 100);
-          }
-        }, 0);
         if (window.siteSyncCategory) window.siteSyncCategory();
       });
       // 본문을 다 지우면 임시 저장본도 지움 (편집기는 빈 내용을 저장하지 않아, 예전 임시 저장본이 계속 되살아나므로)
       editor.on('change', function () { dropIfEmpty(editor); });
+      // 편집기가 임시 저장본을 되살렸을 때 (빈 화면을 열 때 스스로, 또는 도구 막대의 되살리기 버튼):
+      //  - 되살린 내용은 다듬지 않은 채로 들어오므로 한 번 다시 넣어 줌 → 영상 등이 편집기용 껍데기에 싸여, 눌러 고를 수 있음
+      //  - 스스로 되살린 경우 짧게 알림. "저장 안 됨"으로는 두지 않음(열 때마다 떠날 때 묻고 다시 저장되어 24시간이 지나도 사라지지 않음)
+      //    → 로그아웃할 때는 "남은 임시 저장본"으로 알림 (site.js)
+      editor.on('RestoreDraft', function () {
+        try { editor.setContent(editor.getContent()); } catch (err) { /* 무시 */ }
+        if (bySelf || form.querySelector('.draft-note') || form.querySelector('.error')) return;
+        var note = document.createElement('p');
+        note.className = 'notice draft-note';
+        note.setAttribute('role', 'status');
+        form.insertBefore(note, form.firstChild);
+        setTimeout(function () { note.textContent = '임시 저장글을 불러왔습니다.'; }, 100);
+      });
       // 메모장 등에서 복사한 긴 일반 텍스트를 붙여 넣으면 줄마다 <div>로 들어옴.
       // <div>는 문단(<p>)이 아니라 소설 들여쓰기·문단 간격이 안 먹으므로, 에디터에 들어가기 직전에 맨 바깥 <div>를 <p>로 바꿈
       editor.on('PastePostProcess', function (e) {
@@ -528,6 +535,7 @@
       var el = form.elements[n];
       if (el) v[n] = el.type === 'checkbox' ? el.checked : el.value;
     });
+    v.emptyBody = !contentField.value; // 본문을 일부러 비워 보냈는지 (되살릴 때 서버의 예전 본문이 보이지 않게)
     try { localStorage.setItem(fieldsKey, JSON.stringify(v)); } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
   }
   function restoreUnsaved(editor) {
@@ -542,6 +550,7 @@
     if (form.querySelector('.error')) return; // 서버가 입력 오류로 다시 그린 화면: 보낸 내용이 이미 화면에 있음
     var restored = false;
     if (editor.plugins.autosave && editor.plugins.autosave.hasDraft()) { editor.plugins.autosave.restoreDraft(); editor.setDirty(true); restored = true; } // 되살린 글은 아직 저장 안 됨
+    if (fields && fields.emptyBody && !restored) { editor.setContent(''); editor.setDirty(true); } // 본문을 비워 보냈던 것
     if (fields) {
       FIELD_NAMES.forEach(function (n) {
         var el = form.elements[n];
@@ -588,12 +597,17 @@
     // (HTML 탭에서는 편집기 내용이 아니라 HTML 칸의 내용을 편집기 임시 저장본과 같은 자리에 직접 남김)
     // (다른 탭에서 로그아웃해 임시 저장을 끈 뒤면 이 브라우저에 남기지 않음: site.js 의 siteDraftsOff)
     if (!window.siteDraftsOff) {
-      if (htmlMode) {
-        try {
-          localStorage.setItem(form.dataset.draftKey + '-draft', htmlArea.value);
+      // 지금 보내는 본문을 그대로 직접 써 둠. 편집기의 storeDraft 는 본문을 고쳤을 때만 쓰므로, 제목만 고쳐 저장하면
+      // 예전에 버린 임시 저장본이 그대로 남아 "저장하지 못한 글"로 되살아나 진짜 글을 덮어쓸 수 있음
+      try {
+        if (contentField.value) {
+          localStorage.setItem(form.dataset.draftKey + '-draft', contentField.value);
           localStorage.setItem(form.dataset.draftKey + '-time', String(Date.now()));
-        } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
-      } else if (editor.plugins.autosave) editor.plugins.autosave.storeDraft();
+        } else {
+          localStorage.removeItem(form.dataset.draftKey + '-draft');
+          localStorage.removeItem(form.dataset.draftKey + '-time');
+        }
+      } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
       saveFields();
       try {
         sessionStorage.setItem('draft-pending', JSON.stringify({

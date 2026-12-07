@@ -20,7 +20,8 @@
 //   - 서버 코드는 이 tools 폴더에 고정해 둔 wrangler 로 묶음 (커밋의 package-lock.json·node_modules 는 쓰지 않음).
 //     처음 실행할 때(또는 tools/package-lock.json 이 바뀌었을 때) 이 폴더에 한 번 설치함 (설치 스크립트는 돌리지 않음)
 //   - 받은 커밋에서 필요한 일반 파일(site/src, site/public)만 새 빈 폴더로 복사해 그 폴더에서 묶음.
-//     바로가기(심볼릭 링크)가 하나라도 있으면 서명하지 않음 (바로가기를 따라가 PC 의 다른 파일을 덮어쓰거나 지우지 않게)
+//     그 폴더들(site, site/src, site/public)과 wrangler.toml 에 바로가기(심볼릭 링크)가 하나라도 있으면 서명하지 않음
+//     (바로가기를 따라가 PC 의 다른 파일을 덮어쓰거나 지우지 않게. 커밋의 다른 곳은 복사하지 않으므로 상관없음)
 //   - 커밋의 설정 파일(wrangler.toml)은 그대로 쓰지 않음: 거기서 시작 파일·호환 날짜만 읽어, 이 도구가 최소 설정 파일을 새로 만들어 묶음
 //     → 커밋에 묶기 전에 명령을 실행하는 설정(build)이 어떤 모양으로 들어 있어도 쓰이지 않고, 다른 설정 파일(.env 등)도 복사되지 않음
 //     (커밋의 설정에 묶음 결과를 바꾸는 다른 값(compatibility_flags 등)이 있으면 지문이 달라져 서명하지 않음 — 안전한 쪽으로 멈춤.
@@ -35,7 +36,7 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { prepareBuildDir, safeText, commitInMain, cutWidth, compareBuild, manifestShape, assetIgnore, listAssets } from './sign-config.mjs';
+import { prepareBuildDir, safeText, commitInMain, cutWidth, compareBuild, manifestShape, assetIgnore, listAssets, assetExt, unknownFlags } from './sign-config.mjs';
 
 const args = process.argv.slice(2);
 const noRebuild = args.includes('--no-rebuild');
@@ -50,7 +51,9 @@ const fail = (msg) => {
   process.exit(1);
 };
 const say = (msg) => console.log(safeText(msg, true));
+const NET_HINT = '\n(회사·학교처럼 프록시를 거치는 곳이면 NODE_USE_ENV_PROXY=1 을 설정한 뒤 다시 실행해 보세요)';
 if (!manifestPath) fail('사용법: node tools/sign-release.mjs <update.json 경로> [비밀 열쇠 경로]');
+{ const bad = unknownFlags(args); if (bad.length) fail(`모르는 선택지입니다: ${bad.join(' ')}\n쓸 수 있는 선택지: --check-only, --allow-old-commit, --skip-worker-hash, --no-rebuild`); }
 
 const mPath = resolve(manifestPath);
 if (!existsSync(mPath)) fail(`update.json 을 찾지 못했습니다: ${mPath}\n초안 릴리스에서 내려받은 위치(보통 다운로드 폴더)를 확인하세요.`);
@@ -105,8 +108,10 @@ if (!/^[0-9a-f]{40}$/.test(manifest.commit || '')) fail('❌ 서명하지 않았
 if (!/^\d+\.\d+\.\d+$/.test(manifest.version || '')) fail('❌ 서명하지 않았습니다: update.json 의 버전 정보가 올바르지 않습니다.');
 {
   const gh = async (path) => {
-    const r = await fetch(`https://api.github.com/repos/${REPO}/${path}`, { headers: { 'User-Agent': 'site-sign-release', Accept: 'application/vnd.github+json' } });
-    if (!r.ok) fail(`GitHub 에서 커밋 정보를 받지 못했습니다 (응답 ${r.status}). 인터넷 연결을 확인하고 잠시 후 다시 시도하세요.`);
+    // (연결 자체가 안 되면 fetch 가 오류를 던짐: 프록시를 거쳐야 하는 곳에서 흔함 → 같은 안내로)
+    const r = await fetch(`https://api.github.com/repos/${REPO}/${path}`, { headers: { 'User-Agent': 'site-sign-release', Accept: 'application/vnd.github+json' } })
+      .catch((e) => fail(`GitHub 에 연결하지 못했습니다 (${e?.cause?.code || e?.message || e}). 인터넷 연결을 확인하고 잠시 후 다시 시도하세요.${NET_HINT}`));
+    if (!r.ok) fail(`GitHub 에서 커밋 정보를 받지 못했습니다 (응답 ${r.status}). 인터넷 연결을 확인하고 잠시 후 다시 시도하세요.${NET_HINT}`);
     return r.json();
   };
   // main "브랜치"의 최신 커밋을 먼저 받고, 그 커밋 번호로 비교 (같은 이름의 태그 main 이 있어도 헷갈리지 않게)
@@ -142,6 +147,9 @@ if (!/^\d+\.\d+\.\d+$/.test(manifest.version || '')) fail('❌ 서명하지 않�
   rl.on('line', (l) => { if (waiting) { const w = waiting; waiting = null; w(l); } else got.push(l); });
   rl.on('close', () => { ended = true; if (waiting) { const w = waiting; waiting = null; w(''); } });
   const ask = async (q) => {
+    // 물음이 뜨기 전에 미리 친 답은 쓰지 않음(물음을 보고 답하게): 입력 통로에 쌓여 있던 줄이 들어올 틈을 잠깐 준 뒤 버림
+    await new Promise((res) => setTimeout(res, 200));
+    got.length = 0;
     process.stdout.write(q);
     const a = got.length ? got.shift() : ended ? '' : await new Promise((res) => { waiting = res; });
     return String(a).trim().toLowerCase();
@@ -167,8 +175,9 @@ if (noRebuild) {
   try {
     // 1. 그 커밋의 소스 받기
     console.log('  1/3 GitHub 에서 소스 받는 중…');
-    const res = await fetch(`https://codeload.github.com/${manifest.repo}/tar.gz/${manifest.commit}`);
-    if (!res.ok) fail(`소스를 받지 못했습니다 (응답 ${res.status}). 인터넷 연결을 확인하세요.`);
+    const res = await fetch(`https://codeload.github.com/${manifest.repo}/tar.gz/${manifest.commit}`)
+      .catch((e) => fail(`소스를 받지 못했습니다 (${e?.cause?.code || e?.message || e}). 인터넷 연결을 확인하세요.${NET_HINT}`));
+    if (!res.ok) fail(`소스를 받지 못했습니다 (응답 ${res.status}). 인터넷 연결을 확인하세요.${NET_HINT}`);
     writeFileSync(join(work, 'src.tar.gz'), Buffer.from(await res.arrayBuffer()));
     try { runFile('tar', ['-xzf', 'src.tar.gz'], work); } catch (e) { fail(`❌ 서명하지 않았습니다: 받은 소스를 풀지 못했습니다.\n${String(e.stderr || e.message).slice(-800)}`); }
     const tops = readdirSync(work).filter((n) => n !== 'src.tar.gz' && lstatSync(join(work, n)).isDirectory());
@@ -203,7 +212,7 @@ if (noRebuild) {
     for (const p of listAssets(pub, ai.names)) {
       const b = readFileSync(p);
       const path = '/' + relative(pub, p).split(sep).join('/');
-      files.set(path, { size: b.length, sha: sha(b), cf: withCf ? (await blake3(b.toString('base64') + ((/\.([^./]+)$/.exec(path) || ['', ''])[1]))).slice(0, 32) : undefined });
+      files.set(path, { size: b.length, sha: sha(b), cf: withCf ? (await blake3(b.toString('base64') + assetExt(path))).slice(0, 32) : undefined });
     }
     const headers = existsSync(join(pub, '_headers')) ? readFileSync(join(pub, '_headers'), 'utf8') : '';
     const why = compareBuild({ manifest, worker: mine, files, headers, compat, versionJs: readFileSync(join(site, 'src', 'version.js'), 'utf8') });

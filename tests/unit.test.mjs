@@ -612,6 +612,51 @@ test('JPEG: 지울 수 없는 자리(IFD0)를 가리키는 미리보기·위치 
   }
 });
 
+test('PNG: 끝이 잘린 파일도 앞에서 걸러 낸 글·EXIF 청크는 남기지 않음', () => {
+  const chunk = (type, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length, 0); b.write(type, 4, 'latin1'); data.copy(b, 8); return b; };
+  const gpsText = Buffer.from('exif:GPSLatitude\x0037/1 30/1', 'latin1');
+  const whole = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', Buffer.alloc(13)), chunk('tEXt', gpsText), chunk('IDAT', Buffer.alloc(200, 7))]);
+  const cut = whole.subarray(0, whole.length - 50); // IDAT 가 잘림
+  const out = stripMetadata(new Uint8Array(cut), 'png');
+  assert.ok(out && !Buffer.from(out).includes(Buffer.from('GPSLatitude')) && Buffer.from(out).includes(Buffer.from('IDAT')));
+  // 잘린 마지막 청크가 글 청크면 그것도 버림
+  const cut2 = Buffer.concat([whole.subarray(0, 8 + 25), chunk('tEXt', gpsText).subarray(0, 20)]);
+  const out2 = stripMetadata(new Uint8Array(cut2), 'png');
+  assert.ok(out2 && !Buffer.from(out2).includes(Buffer.from('GPSLat')));
+});
+
+test('PNG: 중간 청크의 길이만 망가진 파일(뒤에 글·EXIF 청크가 이어짐)은 거절 — 끝이 잘린 것으로 보고 통째로 남기지 않음', () => {
+  const chunk = (type, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length, 0); b.write(type, 4, 'latin1'); data.copy(b, 8); return b; };
+  const idat = chunk('IDAT', Buffer.alloc(100, 7)); idat.writeUInt32BE(999999, 0); // 길이가 터무니없이 큼
+  for (const tail of [chunk('tEXt', Buffer.from('GPSLatitude\x0037.5', 'latin1')), chunk('eXIf', Buffer.from('MM\0*', 'latin1'))]) {
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', Buffer.alloc(13)), idat, tail, chunk('IEND', Buffer.alloc(0))]);
+    assert.equal(stripMetadata(new Uint8Array(png), 'png'), null);
+  }
+});
+
+test('JPEG: 끝 표시가 없는 사진 뒤에 글로 된 위치 정보가 붙어 있으면 거절', () => {
+  const jpg = Buffer.from(fixture('clean.jpg'));
+  const noEnd = jpg.subarray(0, jpg.length - 2); // 끝 표시(FFD9)를 뗌
+  assert.ok(stripMetadata(new Uint8Array(noEnd), 'jpg')); // 덧붙은 것이 없으면 그대로 받음
+  assert.equal(stripMetadata(new Uint8Array(Buffer.concat([noEnd, Buffer.from('<x:xmpmeta> exif:GPSLatitude="37,30N"')])), 'jpg'), null);
+});
+
+test('JPEG: 위치 정보 포인터가 촬영 정보 칸·미리보기 칸 안에 있으면 EXIF 를 통째로 버림', () => {
+  const gone = (t) => assert.equal(Buffer.from(stripMetadata(new Uint8Array(jpegWithExif(t)), 'jpg')).indexOf(Buffer.from('Exif\0\0', 'latin1')), -1);
+  const base = (n) => { const t = Buffer.alloc(n); t.write('II', 0, 'latin1'); t.writeUInt16LE(42, 2); t.writeUInt32LE(8, 4); return t; };
+  let t = base(90); t.writeUInt16LE(1, 8); ent(t, 10, 0x8769, 4, 1, 26); t.writeUInt16LE(1, 26); ent(t, 28, 0x8825, 4, 1, 50); t.write('GPS-SECRET', 50, 'latin1'); gone(t); // 촬영 정보 칸 안
+  t = base(90); t.writeUInt16LE(0, 8); t.writeUInt32LE(14, 10); t.writeUInt16LE(1, 14); ent(t, 16, 0x8825, 4, 1, 50); t.write('GPS-SECRET', 50, 'latin1'); gone(t);       // 미리보기 칸 안
+  t = base(90); t.writeUInt16LE(0, 8); t.writeUInt32LE(14, 10); t.writeUInt16LE(1, 14); ent(t, 16, 0x8769, 4, 1, 50); t.writeUInt16LE(0, 50); gone(t);                      // 미리보기 칸 안의 촬영 정보 포인터
+});
+
+test('서명 도구: 구분값에 넣는 확장자는 wrangler 와 같은 방식, 모르는 선택지는 거부', async () => {
+  const { assetExt, unknownFlags } = await import('../tools/sign-config.mjs');
+  assert.equal(assetExt('/assets/a.min.js'), 'js'); assert.equal(assetExt('/a/b.woff2'), 'woff2');
+  assert.equal(assetExt('/.nojekyll'), ''); assert.equal(assetExt('/a/.env'), ''); assert.equal(assetExt('/noext'), ''); assert.equal(assetExt('/a.b/c'), '');
+  assert.deepEqual(unknownFlags(['u.json', 'k.pem', '--check-only', '--checkonly', '-x']), ['--checkonly', '-x']);
+  assert.deepEqual(unknownFlags(['--no-rebuild', '--skip-worker-hash', '--check-only', '--allow-old-commit']), []);
+});
+
 test('방문자 요청 횟수 제한(tooOften): 1분에 한도까지, 넘은 뒤의 요청은 기억하지 않음', async () => {
   const { tooOften } = await import('../site/src/lib.js');
   const req = (ip) => new Request('https://a.example/', { headers: { 'CF-Connecting-IP': ip } });
@@ -704,6 +749,10 @@ test('서명 도구: 정적 파일 목록은 wrangler 와 같은 규칙 (이름�
   const rel = (list) => list.map((p) => '/' + relative(pub, p).split(sep).join('/')).sort();
   assert.deepEqual(rel(listAssets(pub, new Set())), ['/a.js', '/assets/b.css', '/sub/_redirects', '/vendor/x.js']);
   assert.deepEqual(rel(listAssets(pub, new Set(['VENDOR', 'A.JS']))), ['/assets/b.css', '/sub/_redirects']);
+  // 바로가기(심볼릭 링크)가 있으면 거부 (어디에 있는지 알려 줌)
+  const { symlinkSync } = await import('node:fs');
+  symlinkSync(join(pub, 'a.js'), join(pub, 'assets', 'link.js'));
+  assert.throws(() => listAssets(pub, new Set()), /바로가기.*assets[\\/]link\.js/);
 });
 
 test('서명 도구: .assetsignore 맨 앞의 보이지 않는 표시(BOM)는 떼고 읽음', async () => {
@@ -754,6 +803,14 @@ test('서명 도구: 버전·저장소·커밋 정보가 이상한 update.json �
   assert.ok(r.status === 1 && /버전 (형식이|정보가) 올바르지 않습니다/.test(r.stderr) && !r.stderr.includes('\u001b'), r.stderr);
   r = runWith({ ...good, assets: undefined }); // 파일 목록이 없으면 오래 걸리는 확인 전에 거부
   assert.ok(r.status === 1 && /파일 목록이 비어 있습니다/.test(r.stderr), r.stderr);
+  // 잘못 친 선택지·같이 쓸 수 없는 선택지도 인터넷에 묻기 전에 거부
+  const runArgs = (...more) => { writeFileSync(join(dir, 'u.json'), JSON.stringify(good)); return spawnSync(process.execPath, [fileURLToPath(new URL('../tools/sign-release.mjs', import.meta.url)), join(dir, 'u.json'), join(dir, 'k.pem'), ...more], { encoding: 'utf8', input: '' }); };
+  r = runArgs('--checkonly');
+  assert.ok(r.status === 1 && /모르는 선택지/.test(r.stderr), r.stderr);
+  r = runArgs('--check-only', '--no-rebuild');
+  assert.ok(r.status === 1 && /같이 쓸 수 없습니다/.test(r.stderr), r.stderr);
+  r = runArgs('--check-only', '--skip-worker-hash');
+  assert.ok(r.status === 1 && /같이 쓸 수 없습니다/.test(r.stderr), r.stderr);
 });
 
 test('릴리스 설명: 번호 목록은 번호로, 점·번호가 섞여도 단계대로', async () => {

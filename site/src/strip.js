@@ -29,6 +29,8 @@ export function stripMetadata(buf, ext) {
 
 // 구조를 읽지 못한 파일에 메타데이터 표시가 있는지 (파일 전체를 봄: 덧붙은 메타데이터는 파일 뒤쪽에 있을 수도 있음)
 const META_SIGNS = ['Exif\0\0', 'EXIF', 'eXIf', 'exIf', 'http://ns.adobe.com/xap/1.0/', 'Photoshop 3.0'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
+// 끝 표시 없는 JPEG 의 뒤쪽에서 찾는 표시 (글로 적힌 위치 정보 포함. 사진 데이터에 우연히 나올 일이 없을 만큼 긴 것만)
+const TAIL_SIGNS = ['Exif\0\0', 'http://ns.adobe.com/xap/1.0/', 'Photoshop 3.0', 'x:xmpmeta', 'exif:GPS', 'GPSLatitude', 'GPSLongitude'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
 const AVIF_SIGNS = ['application/rdf+xml', 'http://ns.adobe.com/xap/1.0/'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
 const INFE = Uint8Array.from('infe', (ch) => ch.charCodeAt(0));
 /**
@@ -136,7 +138,12 @@ function stripJpeg(b) {
     if (marker === 0xda) { // SOS: 머리 + 이어지는 화상 데이터를 다음 표식 앞까지 그대로
       const next = scanEnd(b, end, scan);
       if (next === -2) return null; // 화상 데이터 속 표시가 비정상적으로 많음 (일부러 만든 파일)
-      if (next < 0) { out.keep(i, b.length); return changed ? out.done() : b; } // 끝 표시 없이 끝남(잘린 사진): 덧붙은 내용도 없음
+      if (next < 0) { // 끝 표시 없이 끝남(잘린 사진)
+        // 사진 데이터 뒤에 글로 된 메타데이터가 붙어 있을 수 있음(끝 표시가 없어 어디까지가 사진인지 알 수 없음) → 표시가 보이면 거절
+        if (hasMetaSign(b.subarray(end), TAIL_SIGNS)) return null;
+        out.keep(i, b.length);
+        return changed ? out.done() : b;
+      }
       out.keep(i, next);
       i = next;
       continue;
@@ -227,6 +234,8 @@ function removeExifGps(t) {
   // (위치 정보·Exif 포인터, MakerNote 가 둘 이상인 이상한 파일: 하나만 지우고 나머지를 남길 수 없으므로 EXIF 를 버림)
   const many = (at, n, tag) => { let g = 0; for (let k = 0; k < n; k++) if (u16(at + 2 + k * 12) === tag) g++; return g > 1; };
   if (many(ifd0, n0, 0x8825) || many(ifd0, n0, 0x8769) || (exOk && many(ex, nx, 0x927c))) return -1;
+  // (위치 정보 포인터가 촬영 정보 칸 안에 있는 이상한 파일: 여기서는 따라가 지우지 않으므로 EXIF 를 버림. 미리보기 칸 쪽은 아래에서)
+  if (exOk && tagIn(ex, nx, 0x8825)) return -1;
   if (gpsPtr) {
     const gps = u32(gpsPtr + 8);
     if (gps + 2 > t.length) return -1;
@@ -259,6 +268,7 @@ function removeExifGps(t) {
     const n1 = u16(ifd1);
     const end1 = ifd1 + 2 + n1 * 12 + 4;
     if (end1 > t.length || keep.some(([a, b]) => ifd1 < b && end1 > a)) return -1;
+    if (tagIn(ifd1, n1, 0x8825) || tagIn(ifd1, n1, 0x8769)) return -1; // 미리보기 칸에 위치 정보·촬영 정보 포인터가 있는 이상한 파일
     if (n1) {
       const jpg = tagIn(ifd1, n1, 0x0201), jlen = tagIn(ifd1, n1, 0x0202);
       if (jpg && !(jlen && wipe(u32(jpg + 8), num(jlen, 0)))) return -1; // 길이를 모르거나 지울 수 없으면 EXIF 를 통째로 버림
@@ -282,6 +292,18 @@ function removeExifGps(t) {
 
 // ---------- PNG ----------
 const PNG_DROP = new Set(['eXIf', 'exIf', 'zxIf', 'tEXt', 'zTXt', 'iTXt', 'caBX', 'tIME']); // caBX: C2PA(콘텐츠 인증 정보, 촬영 위치 등이 들어 있을 수 있음), tIME: 저장한 시각
+/** from 뒤에 글·EXIF 청크의 머리가 있는지: 이름 앞 4바이트가 청크 길이로 그럴듯할 때만 (그림 데이터 속의 우연한 네 글자에 속지 않게) */
+const PNG_AHEAD = ['eXIf', 'exIf', 'zxIf', 'tEXt', 'zTXt', 'iTXt', 'caBX'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
+function pngDropAhead(b, from) {
+  for (const sig of PNG_AHEAD) {
+    for (let k = b.indexOf(sig[0], from + 4); k >= 0; k = b.indexOf(sig[0], k + 1)) {
+      if (b[k + 1] !== sig[1] || b[k + 2] !== sig[2] || b[k + 3] !== sig[3]) continue;
+      const len = ((b[k - 4] << 24) | (b[k - 3] << 16) | (b[k - 2] << 8) | b[k - 1]) >>> 0;
+      if (len <= 0x1000000 && k + 4 + len <= b.length + 4) return true; // 길이가 파일 안에 들어감 (마지막 청크는 잘렸을 수 있어 조금 넉넉히)
+    }
+  }
+  return false;
+}
 function stripPng(b) {
   if (ascii(b, 1, 4) !== 'PNG') return b;
   const out = collector(b);
@@ -292,8 +314,15 @@ function stripPng(b) {
     if (out.tooMany()) return null; // 청크가 비정상적으로 많음
     const len = ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
     const end = i + 12 + len;
-    if (end > b.length) return unsafe(b);
     const type = b[i + 4] === 0x49 && b[i + 5] === 0x44 ? (b[i + 6] === 0x41 ? 'IDAT' : 'ID??') : ascii(b, i + 4, i + 8); // 가장 흔한 IDAT 는 글자로 바꾸지 않고 바로
+    if (end > b.length) {
+      // 끝이 잘린 파일: 여기까지 걸러 낸 것(앞의 글·EXIF 청크는 이미 뺌)을 그대로 쓰고, 잘린 마지막 청크도 같은 규칙으로 (그림 데이터면 남기고 글·EXIF 면 버림)
+      // 단, 끝이 잘린 것이 아니라 중간 청크의 길이만 망가진 파일일 수 있음: 뒤쪽에 글·EXIF 청크의 머리(길이 + 이름)가 보이면
+      // 그것까지 통째로 남기게 되므로 거절
+      if (pngDropAhead(b, i + 8)) return null;
+      if (PNG_DROP.has(type)) changed = true; else out.keep(i, b.length);
+      return changed ? out.done() : b;
+    }
     // eXIf: EXIF, exIf·zxIf: 예전 프로그램(ImageMagick 등)이 쓰던 EXIF, tEXt·zTXt·iTXt: 글(XMP 포함), caBX: C2PA
     if (!PNG_DROP.has(type)) out.keep(i, end);
     else changed = true;

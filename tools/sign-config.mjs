@@ -11,7 +11,7 @@
 //       실행 방식만 바꾸는 값(일부 compatibility_flags, [assets] 의 run_worker_first 등)은 알아채지 못함.
 //       업데이트 버튼은 그런 값을 보내지 않으므로, 그런 설정을 쓰게 되면 업데이트 기능(updater.js)과 이 도구를 함께 고쳐야 함
 import { constants, copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 export const BUILD_CONFIG = '.sign-wrangler.toml';
 
@@ -163,7 +163,23 @@ export function listAssets(pub, names) {
   const walk = (d, top) => readdirSync(d).flatMap((n) => {
     if (low.has(n.toLowerCase()) || (top && ALWAYS_SKIP.includes(n.toLowerCase()))) return [];
     const p = join(d, n);
-    return lstatSync(p).isDirectory() ? walk(p, false) : [p];
+    const st = lstatSync(p);
+    if (st.isSymbolicLink()) reject(`site/public 안에 바로가기(심볼릭 링크)가 있습니다: ${relative(pub, p)}`); // (wrangler 는 따라가지만 이 도구는 다루지 않음)
+    return st.isDirectory() ? walk(p, false) : [p];
   });
   return walk(pub, true);
 }
+
+/**
+ * Cloudflare 정적 파일 구분값에 넣는 확장자: wrangler 와 같은 방식(path.extname 에서 점을 뗀 것).
+ * 이름이 점으로 시작하고 다른 점이 없는 파일(.nojekyll 등)은 확장자가 없는 것으로 봄
+ */
+export function assetExt(path) {
+  const base = String(path).split('/').pop() || '';
+  const i = base.lastIndexOf('.');
+  return i > 0 ? base.slice(i + 1) : '';
+}
+
+/** 서명 도구가 아는 선택지 (잘못 친 선택지를 조용히 넘기지 않게) */
+export const SIGN_FLAGS = ['--no-rebuild', '--skip-worker-hash', '--check-only', '--allow-old-commit'];
+export const unknownFlags = (args) => args.filter((a) => a.startsWith('-') && !SIGN_FLAGS.includes(a));

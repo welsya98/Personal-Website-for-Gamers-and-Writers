@@ -27,7 +27,10 @@ const text = async (p, sel) => (await p.locator(sel).first().innerText()).trim()
 const d1 = (sql) => execFileSync('npx', ['wrangler', 'd1', 'execute', 'site', '--local', '--persist-to', STATE, '--json', '--command', sql], { cwd: SITE, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 
 async function startServer() {
+  // 지난 실행이 도중에 죽어 시험 서버가 남아 있으면, 그 서버(상태 폴더는 이미 지워짐)로 시험하게 되어 엉뚱하게 실패함 → 먼저 확인
+  if (await fetch(B + '/robots.txt').then(() => true, () => false)) throw new Error(`${PORT} 포트에 이미 서버가 떠 있습니다. 남아 있는 시험 서버(wrangler dev)를 끄고 다시 실행하세요.`);
   const srv = spawn('npx', ['wrangler', 'dev', '--port', String(PORT), '--persist-to', STATE, '--var', 'UPDATE_GITHUB_BASE:http://127.0.0.1:9'], { cwd: SITE, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  liveServer = srv; // (뜨지 못하고 끝나도 끄려고)
   let log = '';
   srv.stdout.on('data', (d) => { log += d; });
   srv.stderr.on('data', (d) => { log += d; });
@@ -38,8 +41,10 @@ async function startServer() {
   throw new Error('시험 서버가 뜨지 않았습니다:\n' + log);
 }
 
+let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려고)
 (async () => {
   const server = await startServer();
+  liveServer = server.srv;
   const b = await chromium.launch();
   const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
   const adminCtx = await b.newContext({ viewport: { width: 1300, height: 900 }, userAgent: UA });
@@ -512,6 +517,24 @@ async function startServer() {
     await A.waitForTimeout(500);
     check('글쓰기 화면에서 제목만 고치고 떠나려 하면 "나가시겠습니까?"로 물음 (취소하면 그대로)', leaveAsk === 'beforeunload' && new URL(A.url()).pathname === '/write', `${leaveAsk} ${A.url()}`);
     await A.evaluate(() => { const t = document.querySelector('input[name=title]'); t.value = t.value.trim(); });
+    // 예전에 버린 임시 저장본이 남아 있는 글을 제목만 고쳐 저장: 임시 저장 자리에는 "지금 보내는 본문"이 들어감
+    // (버린 본문이 남아 있다가 로그인이 끊긴 뒤 "저장하지 못한 글"로 되살아나 진짜 글을 덮어쓰지 않게)
+    {
+      await A.goto(B + `/write?id=${gameId}`);
+      await A.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+      const kept = await A.evaluate((id) => {
+        const key = 'site-draft-' + id + '-draft';
+        const real = tinymce.get('editor-area').getContent();
+        localStorage.setItem(key, '<p>예전에 버린 본문</p>'); localStorage.setItem('site-draft-' + id + '-time', String(Date.now()));
+        document.addEventListener('submit', (e) => e.preventDefault()); // (편집기의 저장 처리만 돌리고 실제로 보내지는 않음)
+        const t = document.querySelector('input[name=title]'); t.value += ' ';
+        document.getElementById('write-form').requestSubmit();
+        return [localStorage.getItem(key) === real, real.length > 0, localStorage.getItem(key)];
+      }, gameId);
+      check('제목만 고쳐 저장해도 임시 저장 자리에는 지금 본문이 들어감 (예전에 버린 본문이 남지 않음)', kept[0] && kept[1], String(kept[2]).slice(0, 60));
+      await A.evaluate((id) => { localStorage.removeItem('site-draft-' + id + '-draft'); localStorage.removeItem('site-draft-' + id + '-time'); localStorage.removeItem('site-draft-' + id + '-fields'); sessionStorage.removeItem('draft-pending'); tinymce.get('editor-area').setDirty(false); }, gameId);
+      await A.goto(B + '/list');
+    }
     // 휴대폰 너비: 편집기 도구 막대는 맨 위 메뉴 줄(56px) 아래에 붙음
     {
       const mob = await b.newContext({ viewport: { width: 390, height: 800 }, userAgent: UA });
@@ -1107,4 +1130,8 @@ async function startServer() {
   try { process.kill(-server.srv.pid); } catch { /* 이미 꺼짐 */ }
   fs.rmSync(STATE, { recursive: true, force: true });
   process.exit(failed.length || pageErrors.length || serverErrors.length ? 1 : 0);
-})().catch((e) => { console.error('시험 스크립트 오류', e); process.exit(1); });
+})().catch((e) => {
+  console.error('시험 스크립트 오류', e);
+  try { if (liveServer) process.kill(-liveServer.pid); } catch { /* 이미 꺼짐 */ }
+  process.exit(1);
+});
