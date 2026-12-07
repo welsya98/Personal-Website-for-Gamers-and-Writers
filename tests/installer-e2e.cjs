@@ -31,12 +31,13 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 // ---------- 설치 도우미가 사이트와 같은 값을 쓰는지 (코드를 한 파일에 따로 두므로) ----------
 const INST = fs.readFileSync(path.join(ROOT, 'installer', 'installer.js'), 'utf8');
 const pick = (src, re) => (re.exec(src) || [])[1];
+const same = (a, b) => a !== undefined && a === b; // (둘 다 못 찾아서 undefined 끼리 같다고 통과하지 않게)
 const VERSION_JS = fs.readFileSync(path.join(SITE, 'src', 'version.js'), 'utf8');
 const UPDATER = fs.readFileSync(path.join(SITE, 'src', 'updater.js'), 'utf8');
-check('서명 확인 열쇠가 site/src/version.js 와 같음', pick(INST, /PUBLIC_KEY = '([^']+)'/) === pick(VERSION_JS, /RELEASE_PUBLIC_KEY = '([^']+)'/));
-check('저장소 이름이 site/src/version.js 와 같음', pick(INST, /REPO = '([^']+)'/) === pick(VERSION_JS, /RELEASE_REPO = '([^']+)'/));
-check('파일 종류 표가 원버튼 업데이트와 같음', pick(INST, /const TYPES = (\{[\s\S]*?\});/) === pick(UPDATER, /const TYPES = (\{[\s\S]*?\});/));
-check('묶음 크기가 원버튼 업데이트와 같음', ['CHUNK_BYTES', 'CHUNK_FILES'].every((k) => pick(INST, new RegExp(`const ${k} = ([^;]+);`)) === pick(UPDATER, new RegExp(`const ${k} = ([^;]+);`))));
+check('서명 확인 열쇠가 site/src/version.js 와 같음', same(pick(INST, /PUBLIC_KEY = '([^']+)'/), pick(VERSION_JS, /RELEASE_PUBLIC_KEY = '([^']+)'/)));
+check('저장소 이름이 site/src/version.js 와 같음', same(pick(INST, /REPO = '([^']+)'/), pick(VERSION_JS, /RELEASE_REPO = '([^']+)'/)));
+check('파일 종류 표가 원버튼 업데이트와 같음', same(pick(INST, /const TYPES = (\{[\s\S]*?\});/), pick(UPDATER, /const TYPES = (\{[\s\S]*?\});/)));
+check('묶음 크기가 원버튼 업데이트와 같음', ['CHUNK_BYTES', 'CHUNK_FILES'].every((k) => same(pick(INST, new RegExp(`const ${k} = ([^;]+);`)), pick(UPDATER, new RegExp(`const ${k} = ([^;]+);`)))));
 
 // ---------- 시험용 릴리스 ----------
 const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');

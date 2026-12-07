@@ -190,7 +190,17 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
       return !!box && box.hasAttribute('data-no-copy') && ev.defaultPrevented;
     });
     check('방문자: 우클릭 금지 글의 사진 크게 보기 창도 우클릭 막힘', lbBlocked);
+    const lbA11y = await V.evaluate(() => { const box = document.querySelector('.lightbox'); return [box.querySelector('img').alt === (document.querySelector('.entry img').alt || ''), box.querySelector('.lb-count').getAttribute('aria-live')]; });
     await V.keyboard.press('Escape');
+    // 마우스로 연 뒤 닫으면 사진에 초점을 돌려주지 않음 → Space 를 눌러도 사진이 다시 열리지 않음(화면이 내려감)
+    {
+      const afterMouse = await V.evaluate(() => document.activeElement === document.querySelector('.entry img'));
+      await V.keyboard.press(' ');
+      const reopened = await V.evaluate(() => document.querySelector('.lightbox').classList.contains('open'));
+      if (reopened) await V.keyboard.press('Escape');
+      check('사진 크게 보기: 마우스로 열고 닫은 뒤 Space 로 다시 열리지 않음 / 큰 사진에 설명(alt)·쪽 번호 읽어 주기',
+        !afterMouse && !reopened && lbA11y[0] && lbA11y[1] === 'polite', JSON.stringify([afterMouse, reopened, lbA11y]));
+    }
     // 키보드로도 사진을 크게 볼 수 있음: Tab 으로 사진에 초점 → Enter 로 열기 → Esc 로 닫으면 그 사진으로 초점이 돌아옴
     {
       const kb = await V.evaluate(() => { const i = document.querySelector('.entry img'); return [i.tabIndex, i.getAttribute('role'), /사진 크게 보기$/.test(i.getAttribute('aria-label') || '')]; });

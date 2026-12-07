@@ -163,6 +163,8 @@ function stripJpeg(b) {
       changed = true; // APP11 (JUMBF·C2PA 콘텐츠 인증 정보): 촬영 위치 등이 들어 있을 수 있어 제거
     } else if (marker === 0xfe) {
       changed = true; // COM (주석): 편집 프로그램·사용자가 남긴 글. 그림에는 필요 없음
+    } else if (marker === 0xe1) {
+      changed = true; // EXIF·XMP 가 아닌 APP1 (이름이 살짝 다른 EXIF 등): 그림에는 필요 없음
     } else {
       out.keep(i, end);
     }
@@ -304,41 +306,64 @@ function pngDropAhead(b, from, to = b.length) {
   }
   return false;
 }
+// 청크 확인값(CRC-32): 길이가 망가진 청크를 알아보는 데 씀
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+function crcOk(b, i, end) { // 청크 [i, end) 의 이름 + 데이터 확인값이 끝 4바이트와 같은지
+  let c = 0xffffffff;
+  for (let k = i + 4; k < end - 4; k++) c = CRC_TABLE[(c ^ b[k]) & 0xff] ^ (c >>> 8);
+  return ((c ^ 0xffffffff) >>> 0) === (((b[end - 4] << 24) | (b[end - 3] << 16) | (b[end - 2] << 8) | b[end - 1]) >>> 0);
+}
+// 표준 청크 이름: 확인값을 따지지 않는 큰 그림 데이터 청크라도 이 이름이면 제자리에서 읽은 것으로 봄
+const PNG_KNOWN = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'cHRM', 'gAMA', 'iCCP', 'sBIT', 'sRGB', 'cICP', 'mDCV', 'cLLI', 'bKGD', 'hIST', 'pHYs', 'sPLT', 'acTL', 'fcTL', 'fdAT', 'oFFs', 'pCAL', 'sCAL', 'sTER', 'gIFg', 'dSIG']);
+const PNG_CRC_MAX = 256 * 1024; // 남기는 청크는 이보다 작을 때만 확인값을 계산 (큰 그림 데이터까지 계산하면 느림)
 function stripPng(b) {
   if (ascii(b, 1, 4) !== 'PNG') return b;
   const out = collector(b);
   out.keep(0, 8);
   let changed = false;
   let i = 8;
-  // 길이가 망가진 청크가 있었다면 어디부터 어긋나게 읽었을 수 있는지: 마지막으로 "남긴" 청크의 데이터 시작
-  // (그 청크의 길이가 넘치게 망가져 뒤의 청크를 삼켰을 수 있음. 버린 청크가 삼킨 것은 함께 버려지므로 그 끝부터)
+  // 마지막으로 "제자리에서 읽었다고 확신한" 청크의 데이터 시작 (그 청크의 길이가 넘치게 망가져 뒤의 청크를 삼켰을 수 있음).
+  // 길이가 망가진 청크가 있었다면 그 뒤부터는 어긋난 자리를 읽은 것일 수 있으므로, 여기부터 끝까지에서 글·EXIF 흔적을 찾음
   let scanFrom = 8;
+  // 어긋난 자리를 읽었다고 판단될 때: 확신한 곳 뒤에 글·EXIF 청크의 머리나 메타데이터 표시가 보이면 거절,
+  // 없으면 지금 자리부터 끝까지를 그대로 남김 (scanTo: 그 앞까지만 봄. 지금 청크부터 끝까지를 버릴 때)
+  const lost = (scanTo, keepRest) => {
+    if (pngDropAhead(b, scanFrom, scanTo) || hasMetaSign(b.subarray(scanFrom, scanTo), TAIL_SIGNS)) return null;
+    if (keepRest) out.keep(i, b.length); else changed = true;
+    return changed ? out.done() : b;
+  };
   while (i + 12 <= b.length) {
     if (out.tooMany()) return null; // 청크가 비정상적으로 많음
     const len = ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
     const end = i + 12 + len;
     const type = b[i + 4] === 0x49 && b[i + 5] === 0x44 ? (b[i + 6] === 0x41 ? 'IDAT' : 'ID??') : ascii(b, i + 4, i + 8); // 가장 흔한 IDAT 는 글자로 바꾸지 않고 바로
-    if (end > b.length) {
-      // 끝이 잘린 파일: 여기까지 걸러 낸 것(앞의 글·EXIF 청크는 이미 뺌)을 그대로 쓰고, 잘린 마지막 청크도 같은 규칙으로 (그림 데이터면 남기고 글·EXIF 면 버림)
-      // 단, 끝이 잘린 것이 아니라 중간 청크의 길이만 망가진 파일일 수 있음(조금 모자라거나 넘치게): 그러면 여기부터는 어긋난 자리를
-      // 읽은 것이고, 뒤쪽의 글·EXIF 청크나 그림 끝 뒤에 덧붙은 내용까지 통째로 남기게 됨
-      // → 마지막으로 온전히 읽은 청크 뒤에 글·EXIF 청크의 머리(길이 + 이름)나 메타데이터 표시가 보이면 거절
-      // (지금 청크가 버릴 종류면 여기부터 끝까지는 어차피 버리므로, 그 앞부분만 봄)
-      const scanTo = PNG_DROP.has(type) ? i : b.length;
-      if (pngDropAhead(b, scanFrom, scanTo) || hasMetaSign(b.subarray(scanFrom, scanTo), TAIL_SIGNS)) return null;
-      if (PNG_DROP.has(type)) changed = true; else out.keep(i, b.length);
-      return changed ? out.done() : b;
-    }
+    const drop = PNG_DROP.has(type);
+    // 끝이 잘린 파일: 여기까지 걸러 낸 것을 쓰고, 잘린 마지막 청크도 같은 규칙으로 (그림 데이터면 남기고 글·EXIF 면 버림).
+    // 단, 끝이 잘린 것이 아니라 중간 청크의 길이만 망가진 파일일 수 있으므로 위의 흔적 검사를 거침
+    // (지금 청크가 버릴 종류면 여기부터 끝까지는 어차피 버리므로, 그 앞부분만 봄)
+    if (end > b.length) return lost(drop ? i : b.length, !drop);
     // eXIf: EXIF, exIf·zxIf: 예전 프로그램(ImageMagick 등)이 쓰던 EXIF, tEXt·zTXt·iTXt: 글(XMP 포함), caBX: C2PA
-    // (이름이 영문 네 글자가 아닌 청크는 이미 어긋난 자리를 읽은 것일 수 있으므로 scanFrom 을 옮기지 않음)
-    const named = [4, 5, 6, 7].every((d) => { const ch = b[i + d] | 0x20; return ch >= 0x61 && ch <= 0x7a; });
-    if (!PNG_DROP.has(type)) { out.keep(i, end); if (named) scanFrom = i + 8; }
-    else { changed = true; scanFrom = end; }
+    if (drop) {
+      // 버리는 청크의 길이가 망가졌다면(모자라거나 넘치게) 그 뒤를 어긋나게 읽어, 남은 글·EXIF 내용을 그림 데이터로 착각해 남길 수 있음
+      // → 확인값이 맞지 않으면 거절 (정상 파일은 늘 맞음)
+      if (!crcOk(b, i, end)) return null;
+      changed = true;
+      scanFrom = end;
+    } else {
+      const checked = type !== 'IDAT' && type !== 'fdAT' && len <= PNG_CRC_MAX;
+      if (checked && !crcOk(b, i, end)) return lost(b.length, true); // 어긋난 자리를 읽은 것일 수 있음
+      out.keep(i, end);
+      if (checked || PNG_KNOWN.has(type)) scanFrom = i + 8;
+    }
     i = end;
-    if (type === 'IEND') break;
+    if (type === 'IEND') return i < b.length ? out.done() : changed ? out.done() : b; // 그림 끝 뒤에 덧붙은 내용은 버림
   }
-  if (i < b.length) changed = true; // 그림 끝(IEND) 뒤에 덧붙은 내용은 버림
-  return changed ? out.done() : b;
+  // 끝(IEND) 표시 없이 끝남: 잘렸거나, 길이가 망가진 청크가 끝 표시까지 삼킨 것일 수 있음 (남은 12바이트 미만의 조각 청크 머리는 버림)
+  return lost(b.length, false);
 }
 
 // ---------- WebP ----------
@@ -377,7 +402,7 @@ function stripWebp(b) {
 
 // ---------- GIF ----------
 // 블록을 차례로 읽어, 응용 프로그램 확장(XMP·기타 정보)과 주석 확장을 버림. 움직이는 GIF 의 반복 설정(NETSCAPE2.0·ANIMEXTS1.0)은 남김.
-// 끝 표시(3B) 뒤에 덧붙은 내용도 버림. 구조가 이상하면 unsafe (전체에서 메타데이터 표시를 찾아 있으면 거절)
+// 끝 표시(3B) 뒤에 덧붙은 내용도 버림. 머리부터 읽지 못하면 unsafe (전체에서 메타데이터 표시를 찾아 있으면 거절)
 function stripGif(b) {
   if (ascii(b, 0, 3) !== 'GIF' || b.length < 13) return unsafe(b);
   let subSteps = 0;
@@ -396,6 +421,15 @@ function stripGif(b) {
   const out = collector(b);
   out.keep(0, i);
   let changed = false;
+  // 끝이 잘린 그림: 끝까지 남기되 메타데이터 표시가 보이면 거절. 주석 확장의 시작(21 FE)이 보이면 거기부터는 버림
+  // (블록 끝 표시가 망가져 뒤의 주석을 그림 데이터로 읽었을 수 있음. 그림 데이터에 우연히 나온 것이라도 잘린 그림이 조금 더 짧아질 뿐)
+  const cutImage = () => {
+    if (hasMetaSign(b.subarray(i))) return null;
+    let to = b.length;
+    for (let k = b.indexOf(0x21, i); k >= 0 && k + 1 < b.length; k = b.indexOf(0x21, k + 1)) if (b[k + 1] === 0xfe) { to = k; break; }
+    out.keep(i, to);
+    return changed || to < b.length ? out.done() : b;
+  };
   while (i < b.length) {
     if (out.tooMany()) return null; // 블록이 비정상적으로 많음
     const t = b[i];
@@ -405,28 +439,30 @@ function stripGif(b) {
     }
     if (t === 0x2c) { // 그림 한 장: 머리 10바이트 (+ 그 그림의 색 목록) + LZW 최소 크기 1바이트 + 데이터 블록들
       let j = i + 10;
-      if (j > b.length) return unsafe(b);
+      if (j > b.length) return cutImage();
       if (b[i + 9] & 0x80) j += 3 * (1 << ((b[i + 9] & 0x07) + 1));
       const end = subBlocksEnd(j + 1);
       if (end === -2) return null;
-      if (end < 0) return unsafe(b);
+      if (end < 0) return cutImage();
       out.keep(i, end);
       i = end;
     } else if (t === 0x21) { // 확장
       const label = b[i + 1];
-      const end = subBlocksEnd(i + 2);
-      if (end === -2) return null;
-      if (end < 0) return unsafe(b);
       const app = label === 0xff ? ascii(b, i + 3, i + 3 + Math.min(11, b[i + 2] || 0)) : '';
       // 남기는 것: 그래픽 제어(움직임)·글자 그림, 반복 설정(NETSCAPE2.0·ANIMEXTS1.0), 색 정보(ICC 색 프로필)
-      const keep = label === 0xf9 || label === 0x01 || (label === 0xff && (app === 'NETSCAPE2.0' || app === 'ANIMEXTS1.0' || app === 'ICCRGBG1012'));
+      // (그래픽 제어는 늘 4바이트 + 끝 표시. 모양이 다르면 끝 표시가 망가져 뒤의 주석까지 삼킨 것일 수 있으므로 버림)
+      const keep = (label === 0xf9 && b[i + 2] === 4 && b[i + 7] === 0) || label === 0x01 || (label === 0xff && (app === 'NETSCAPE2.0' || app === 'ANIMEXTS1.0' || app === 'ICCRGBG1012'));
+      const end = subBlocksEnd(i + 2);
+      if (end === -2) return null;
+      if (end < 0) return out.done(); // 끝이 잘린 확장: 그림이 아니므로 버림
       if (keep) out.keep(i, end); else changed = true;
       i = end;
     } else {
-      return unsafe(b);
+      // 알 수 없는 바이트: 브라우저도 여기서 그림을 끝냄 → 여기까지만 남기고 뒤(주석 등이 숨어 있을 수 있음)는 버림
+      return out.done();
     }
   }
-  return unsafe(b); // 끝 표시 없이 끝남
+  return changed ? out.done() : b; // 끝 표시 없이 끝남 (블록 경계에서 잘림)
 }
 
 function concat(parts) {

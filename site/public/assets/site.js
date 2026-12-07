@@ -495,7 +495,7 @@
       '<button type="button" class="lb-prev" aria-label="이전 이미지">‹</button>' +
       '<div class="lb-stage"><img alt=""></div>' +
       '<button type="button" class="lb-next" aria-label="다음 이미지">›</button>' +
-      '<span class="lb-count"></span>';
+      '<span class="lb-count" aria-live="polite"></span>';
     document.body.appendChild(box);
     // 우클릭 금지 글: 크게 보는 창은 글 밖(body)에 붙으므로 따로 막음 (우클릭 저장·끌어 옮기기·휴대폰 길게 눌러 저장)
     if (guarded) { box.setAttribute('data-no-copy', ''); guard(box); }
@@ -524,6 +524,7 @@
   function show() {
     var img = list[idx];
     boxImg.src = img.currentSrc || img.src;
+    boxImg.alt = img.alt || '';
     counter.textContent = list.length > 1 ? (idx + 1) + ' / ' + list.length : '';
     box.classList.toggle('single', list.length < 2);
     zoomed = false;
@@ -539,7 +540,7 @@
     return false;
   }
 
-  function open(img) {
+  function open(img, byKey) {
     if (!box) build();
     list = Array.prototype.filter.call(entry.querySelectorAll('img'), function (i) {
       return !i.closest('a') && (i === img || !inClosedFold(i));
@@ -548,19 +549,21 @@
     show();
     box.classList.add('open');
     document.body.style.overflow = 'hidden';
-    // 키보드·화면 읽기 프로그램: 창 안의 닫기 버튼으로 초점을 옮기고, 닫으면 보던 사진으로
+    // 키보드·화면 읽기 프로그램: 창 안의 닫기 버튼으로 초점을 옮기고, 키보드로 열었으면 닫을 때 보던 사진으로
+    // (마우스·손가락으로 연 경우엔 사진에 초점을 돌려주지 않음: 그러면 Space 로 화면을 내리려다 사진이 다시 열림)
     lastFocus = img;
+    openedByKey = !!byKey;
     var cb = box.querySelector('.lb-close');
     if (cb) cb.focus({ preventScroll: true });
   }
-  var lastFocus = null;
+  var lastFocus = null, openedByKey = false;
   function close() {
     box.classList.remove('open');
     document.body.style.overflow = '';
     boxImg.removeAttribute('src');
     // 초점은 마지막으로 보던 사진으로 (←/→ 로 넘겼으면 그 사진. 접힌 영역 안이라 초점을 줄 수 없으면 처음 연 사진)
     var back = list[idx] && list[idx].offsetParent !== null ? list[idx] : lastFocus;
-    if (back && back.focus && document.contains(back)) back.focus({ preventScroll: true });
+    if (openedByKey && back && back.focus && document.contains(back)) back.focus({ preventScroll: true });
     if (document.activeElement && box.contains(document.activeElement)) document.activeElement.blur(); // (숨겨진 닫기 버튼에 초점이 남지 않게)
     lastFocus = null;
   }
@@ -568,6 +571,7 @@
   entry.addEventListener('click', function (e) {
     var img = e.target.closest('img');
     if (!img || img.closest('a')) return;
+    if (img.closest('summary')) e.preventDefault(); // 접기 제목 속 사진: 크게 보면서 접기 영역까지 열고 닫히지 않게
     open(img);
   });
   // 키보드로도 열 수 있게: 본문 사진(링크가 걸린 것은 빼고)에 Tab 으로 초점이 가고, Enter·Space 로 크게 보기.
@@ -583,7 +587,7 @@
     var img = e.target;
     if (!img || img.tagName !== 'IMG' || img.closest('a')) return;
     e.preventDefault(); // (Space 로 화면이 내려가지 않게)
-    open(img);
+    open(img, true);
   });
   document.addEventListener('keydown', function (e) {
     if (!box || !box.classList.contains('open')) return;

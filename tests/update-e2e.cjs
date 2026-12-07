@@ -55,9 +55,11 @@ execFileSync(process.execPath, [path.join(ROOT, 'tools', 'build-manifest.mjs'), 
 const manifest = JSON.parse(fs.readFileSync(path.join(OUT, 'update.json'), 'utf8'));
 const workerCode = fs.readFileSync(path.join(OUT, 'worker.js'));
 
-// Cloudflare 가 "새로 올려야 한다"고 답할 파일: 앞쪽 40개 + 가장 큰 파일 (실제로는 이미 있는 파일은 빼고 알려 줌)
+// Cloudflare 가 "새로 올려야 한다"고 답할 파일: 앞쪽 40개 + 가장 큰 파일 + 글꼴 하나 (실제로는 이미 있는 파일은 빼고 알려 줌)
 const bySize = [...manifest.assets].sort((a, b) => b.size - a.size);
-const needAssets = [...new Set([...manifest.assets.slice(0, 40), bySize[0]])];
+const aFont = manifest.assets.find((a) => a.path.endsWith('.woff2'));
+if (!aFont) throw new Error('정적 파일에 글꼴(.woff2)이 없습니다 — 글꼴 종류 확인을 할 수 없음');
+const needAssets = [...new Set([...manifest.assets.slice(0, 40), bySize[0], aFont])];
 const needHashes = needAssets.map((a) => (a.cf || a.sha256.slice(32, 64)));
 
 // ---------- 가짜 GitHub·Cloudflare ----------
@@ -366,7 +368,7 @@ async function startSite() {
     check('GitHub 429·Cloudflare 503 은 다시 시도해서 넘어감', mock.rateLimited === 1 && mock.put5xx === 0);
     check('필요한 파일만 모두 올림', mock.uploaded.size === needHashes.length && needHashes.every((hh) => mock.uploaded.has(hh)), `${mock.uploaded.size}/${needHashes.length}`);
     check('올린 파일 내용이 모두 지문과 같음', mock.uploadErrors.length === 0, mock.uploadErrors.join(', '));
-    check('올린 파일 종류가 맞음 (CSS·JS·글꼴)', mock.types.css === 'text/css; charset=utf-8' && mock.types.js === 'text/javascript; charset=utf-8' && (!mock.types.woff2 || mock.types.woff2 === 'font/woff2'), JSON.stringify(mock.types));
+    check('올린 파일 종류가 맞음 (CSS·JS·글꼴)', mock.types.css === 'text/css; charset=utf-8' && mock.types.js === 'text/javascript; charset=utf-8' && mock.types.woff2 === 'font/woff2', JSON.stringify(mock.types));
     const d = mock.deploy || { metadata: {} };
     check('배포: 서버 코드 그대로', d.code && sha(d.code) === manifest.worker.sha256);
     check('배포: 정적 파일 완료 표시 사용', d.metadata.assets && d.metadata.assets.jwt === 'completion-jwt');

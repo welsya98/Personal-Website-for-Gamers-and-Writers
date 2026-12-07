@@ -13,6 +13,12 @@ import { plainText, excerpt, h, normColor } from '../site/src/lib.js';
 
 const fixture = (name) => new Uint8Array(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
 const sha = (b) => createHash('sha256').update(b).digest('hex');
+// PNG 청크 만들기 (길이 + 이름 + 데이터 + 확인값 CRC-32)
+import { crc32 } from 'node:zlib';
+const pngChunk = (type, data) => {
+  const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length, 0); b.write(type, 4, 'latin1'); data.copy(b, 8);
+  b.writeUInt32BE(crc32(b.subarray(4, 8 + data.length)), 8 + data.length); return b;
+};
 // 시험 중 만든 임시 폴더는 끝나면 지움
 import { mkdtempSync as mkdtempRaw, rmSync } from 'node:fs';
 const madeDirs = [];
@@ -117,8 +123,7 @@ test('JPEG: APP11(C2PA 콘텐츠 인증 정보) 지움, 끝 표시가 없는 잘
 
 test('PNG: 예전 프로그램이 쓰던 exIf 청크도 지움', () => {
   const png = fixture('clean.png');
-  const data = Buffer.from('Exif GPS', 'latin1');
-  const chunk = Buffer.concat([Buffer.from([0, 0, 0, data.length]), Buffer.from('exIf', 'latin1'), data, Buffer.alloc(4)]);
+  const chunk = pngChunk('exIf', Buffer.from('Exif GPS', 'latin1'));
   const withExif = Buffer.concat([Buffer.from(png.subarray(0, 33)), chunk, Buffer.from(png.subarray(33))]); // IHDR(8+25) 뒤
   assert.equal(sha(stripMetadata(new Uint8Array(withExif), 'png')), sha(png));
 });
@@ -140,7 +145,9 @@ test('구조를 끝까지 읽지 못한 파일은 전체에서 메타데이터 �
   Buffer.from('R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=', 'base64').subarray(0, 13).copy(gif); // 머리만
   gif[13] = 0x2c; // 그림 시작인데 데이터가 이상함 → 구조를 읽지 못함
   Buffer.from('http://ns.adobe.com/xap/1.0/', 'latin1').copy(gif, 300 * 1024);
-  assert.ok(stripMetadata(new Uint8Array(gif), 'gif') === null);
+  // GIF 는 알 수 없는 바이트에서 읽기를 멈추고 그 뒤를 버림 (브라우저도 거기서 그림을 끝냄) → XMP 가 남지 않음
+  const g = stripMetadata(new Uint8Array(gif), 'gif');
+  assert.ok(g === null || (g.length < 1024 && !Buffer.from(g).includes(Buffer.from('ns.adobe.com'))));
 });
 
 test('서명 도구(tools)의 wrangler·esbuild·hash-wasm 등 묶는 도구 버전이 사이트(site)와 같음 — 다르면 서명할 때 서버 코드 지문이 달라짐', () => {
@@ -492,7 +499,7 @@ test('WebP: 전체 크기 뒤에 덧붙은 내용·C2PA 청크를 지움 / PNG: 
   const withC2pa = Buffer.concat([Buffer.from(webp), c2pa]); withC2pa.writeUInt32LE(riff + c2pa.length, 4);
   assert.equal(sha(stripMetadata(new Uint8Array(withC2pa), 'webp')), sha(webp));
   const png = Buffer.from(fixture('clean.png'));
-  const chunk = (type, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length, 0); b.write(type, 4, 'latin1'); data.copy(b, 8); return b; };
+  const chunk = pngChunk;
   const withCabx = Buffer.concat([png.subarray(0, 33), chunk('caBX', Buffer.from('jumbf')), png.subarray(33)]);
   assert.equal(sha(stripMetadata(new Uint8Array(withCabx), 'png')), sha(png));
   const gifHead = Buffer.from('R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=', 'base64');
@@ -613,7 +620,7 @@ test('JPEG: 지울 수 없는 자리(IFD0)를 가리키는 미리보기·위치 
 });
 
 test('PNG: 끝이 잘린 파일도 앞에서 걸러 낸 글·EXIF 청크는 남기지 않음', () => {
-  const chunk = (type, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length, 0); b.write(type, 4, 'latin1'); data.copy(b, 8); return b; };
+  const chunk = pngChunk;
   const gpsText = Buffer.from('exif:GPSLatitude\x0037/1 30/1', 'latin1');
   const whole = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', Buffer.alloc(13)), chunk('tEXt', gpsText), chunk('IDAT', Buffer.alloc(200, 7))]);
   const cut = whole.subarray(0, whole.length - 50); // IDAT 가 잘림
@@ -626,7 +633,7 @@ test('PNG: 끝이 잘린 파일도 앞에서 걸러 낸 글·EXIF 청크는 남�
 });
 
 test('PNG: 중간 청크의 길이만 망가진 파일(뒤에 글·EXIF 청크가 이어짐)은 거절 — 끝이 잘린 것으로 보고 통째로 남기지 않음', () => {
-  const chunk = (type, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length, 0); b.write(type, 4, 'latin1'); data.copy(b, 8); return b; };
+  const chunk = pngChunk;
   const idat = chunk('IDAT', Buffer.alloc(100, 7)); idat.writeUInt32BE(999999, 0); // 길이가 터무니없이 큼
   for (const tail of [chunk('tEXt', Buffer.from('GPSLatitude\x0037.5', 'latin1')), chunk('eXIf', Buffer.from('MM\0*', 'latin1'))]) {
     const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', Buffer.alloc(13)), idat, tail, chunk('IEND', Buffer.alloc(0))]);
@@ -635,7 +642,7 @@ test('PNG: 중간 청크의 길이만 망가진 파일(뒤에 글·EXIF 청크�
 });
 
 test('PNG: 그림 데이터 청크의 길이가 조금 모자라거나 넘치게 망가진 파일도, 뒤에 EXIF·글·덧붙은 사진이 있으면 거절', () => {
-  const chunk = (type, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length, 0); b.write(type, 4, 'latin1'); data.copy(b, 8); return b; };
+  const chunk = pngChunk;
   const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const build = (delta, tail, after = Buffer.alloc(0)) => {
     const idat = chunk('IDAT', Buffer.alloc(100, 7)); idat.writeUInt32BE(100 + delta, 0);
@@ -651,6 +658,82 @@ test('PNG: 그림 데이터 청크의 길이가 조금 모자라거나 넘치게
   assert.equal(stripMetadata(new Uint8Array(build(-2, Buffer.alloc(0), appended)), 'png'), null);
   // 길이가 망가졌어도 뒤에 아무 메타데이터가 없으면 받음
   assert.ok(stripMetadata(new Uint8Array(build(-2, Buffer.alloc(0))), 'png'));
+});
+
+test('구조가 이상한 JPEG 은 전체에서 메타데이터 표시를 찾음 (256KB 너머의 XMP 도)', () => {
+  const jpg = Buffer.alloc(400 * 1024); jpg[0] = 0xff; jpg[1] = 0xd8; // 시작 표시 뒤가 표식이 아님
+  Buffer.from('http://ns.adobe.com/xap/1.0/', 'latin1').copy(jpg, 300 * 1024);
+  assert.equal(stripMetadata(new Uint8Array(jpg), 'jpg'), null);
+});
+
+test('PNG: 버리는 청크(EXIF·글)의 길이가 조금 모자라거나 넘치게 망가져도 위치 정보가 남지 않음 (앞쪽·뒤쪽 어디에 있든)', () => {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const secret = Buffer.from('GPS-SECRET', 'latin1');
+  const exifData = Buffer.concat([Buffer.from('MM\0*\0\0\0\x08', 'latin1'), Buffer.alloc(30, 0x41), secret, Buffer.alloc(30, 0x42)]);
+  const idat = pngChunk('IDAT', Buffer.alloc(300, 7)), ihdr = pngChunk('IHDR', Buffer.alloc(13)), iend = pngChunk('IEND', Buffer.alloc(0));
+  let n = 0;
+  for (const type of ['eXIf', 'tEXt', 'iTXt']) {
+    for (let delta = -70; delta <= 70; delta++) {
+      if (!delta) continue;
+      const meta = pngChunk(type, exifData); meta.writeUInt32BE(exifData.length + delta, 0);
+      for (const [label, png] of [['앞', [sig, ihdr, meta, idat, iend]], ['뒤', [sig, ihdr, idat, meta, iend]], ['뒤+그림', [sig, ihdr, idat, meta, idat, iend]]]) {
+        const out = stripMetadata(new Uint8Array(Buffer.concat(png)), 'png');
+        assert.ok(out === null || !Buffer.from(out).includes(secret), `${type} ${label} delta ${delta}`);
+        n++;
+      }
+    }
+  }
+  assert.ok(n > 800);
+  // 길이가 멀쩡하면 지운 결과를 받음
+  const ok = stripMetadata(new Uint8Array(Buffer.concat([sig, ihdr, pngChunk('eXIf', exifData), idat, iend])), 'png');
+  assert.equal(sha(ok), sha(Buffer.concat([sig, ihdr, idat, iend])));
+});
+
+test('PNG: 그림 청크의 길이가 망가져 뒤의 EXIF·끝 표시까지 삼켜도(끝 표시 없이 끝남) 위치 정보가 남지 않음', () => {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const exif = pngChunk('eXIf', Buffer.from('MM\0*GPS-SECRET-DATA-0123456789', 'latin1'));
+  const iend = pngChunk('IEND', Buffer.alloc(0));
+  const idat = pngChunk('IDAT', Buffer.alloc(100, 7)); idat.writeUInt32BE(100 + exif.length + iend.length, 0); // 파일 끝에 꼭 맞게
+  const out = stripMetadata(new Uint8Array(Buffer.concat([sig, pngChunk('IHDR', Buffer.alloc(13)), idat, exif, iend])), 'png');
+  assert.ok(out === null || !Buffer.from(out).includes(Buffer.from('GPS-SECRET')));
+});
+
+test('PNG: 확인값이 틀린 글·EXIF 청크는 거절, 작은 남길 청크의 확인값이 틀리면 뒤에 메타데이터가 없을 때만 받음', () => {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = pngChunk('IHDR', Buffer.alloc(13)), idat = pngChunk('IDAT', Buffer.alloc(50, 7)), iend = pngChunk('IEND', Buffer.alloc(0));
+  const text = pngChunk('tEXt', Buffer.from('Comment\0hello', 'latin1')); text[text.length - 1] ^= 1;
+  assert.equal(stripMetadata(new Uint8Array(Buffer.concat([sig, ihdr, text, idat, iend])), 'png'), null);
+  const phys = pngChunk('pHYs', Buffer.alloc(9, 1)); phys[phys.length - 1] ^= 1;
+  const plain = new Uint8Array(Buffer.concat([sig, ihdr, phys, idat, iend]));
+  assert.ok(stripMetadata(plain, 'png')); // 흔적이 없으면 받음
+  const withExif = Buffer.concat([sig, ihdr, phys, idat, pngChunk('eXIf', Buffer.from('MM\0*GPS', 'latin1')), iend]);
+  assert.equal(stripMetadata(new Uint8Array(withExif), 'png'), null);
+});
+
+test('JPEG: EXIF·XMP 가 아닌 APP1(이름이 살짝 다른 EXIF 등)도 지움', () => {
+  const jpg = Buffer.from(fixture('clean.jpg'));
+  const body = Buffer.from('EXIF\0\0MM\0*GPS-SECRET', 'latin1');
+  const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0, body.length + 2]), body]);
+  const out = stripMetadata(new Uint8Array(Buffer.concat([jpg.subarray(0, 2), app1, jpg.subarray(2)])), 'jpg');
+  assert.equal(sha(out), sha(jpg));
+});
+
+test('GIF: 끝이 잘린 파일의 주석 확장은 남기지 않고, 잘린 그림은 남김', () => {
+  const gif = Buffer.from('R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=', 'base64');
+  const head = gif.subarray(0, 13), img = gif.subarray(13, gif.length - 1);
+  const comment = Buffer.concat([Buffer.from([0x21, 0xfe, 20]), Buffer.from('my home is at 37.5N!', 'latin1'), Buffer.from([0])]);
+  // 주석 도중에 잘림 → 주석은 버리고 앞의 그림은 남김
+  const cut1 = Buffer.concat([head, img, comment.subarray(0, 15)]);
+  const out1 = stripMetadata(new Uint8Array(cut1), 'gif');
+  assert.ok(out1 && !Buffer.from(out1).includes(Buffer.from('home')) && Buffer.from(out1).includes(img));
+  // 주석 뒤 그림 도중에 잘림 → 주석은 버리고 잘린 그림은 남김
+  const cut2 = Buffer.concat([head, comment, img.subarray(0, img.length - 2)]);
+  const out2 = stripMetadata(new Uint8Array(cut2), 'gif');
+  assert.ok(out2 && !Buffer.from(out2).includes(Buffer.from('home')) && Buffer.from(out2).includes(img.subarray(0, img.length - 2)));
+  // 알 수 없는 바이트 뒤에 숨긴 주석도 버림
+  const junk = Buffer.concat([head, img, Buffer.from([0x99]), comment, Buffer.from([0x3b])]);
+  const out3 = stripMetadata(new Uint8Array(junk), 'gif');
+  assert.ok(out3 && !Buffer.from(out3).includes(Buffer.from('home')));
 });
 
 test('JPEG: 끝 표시가 없는 사진 뒤에 글로 된 위치 정보가 붙어 있으면 거절', () => {
@@ -786,11 +869,13 @@ test('서명 도구: 저장소의 실제 정적 파일 수가 update.json 을 �
   const pub = fileURLToPath(new URL('../site/public/', import.meta.url));
   const ai = assetIgnore(readFileSync(new URL('../site/public/.assetsignore', import.meta.url), 'utf8'));
   const n = listAssets(pub, ai.names).length;
-  // 폴더 안의 모든 파일에서 맨 위 설정 파일 둘(_headers·.assetsignore)만 뺀 수와 같아야 함
-  const { readdirSync, lstatSync } = await import('node:fs');
+  // 폴더 안의 모든 파일에서 .assetsignore 에 적힌 맨 위 파일(_headers·.assetsignore 등)만 뺀 수와 같아야 함
+  const { readdirSync, lstatSync, existsSync } = await import('node:fs');
   const { join } = await import('node:path');
   const all = (d) => readdirSync(d).reduce((sum, x) => sum + (lstatSync(join(d, x)).isDirectory() ? all(join(d, x)) : 1), 0);
-  assert.equal(n, all(pub) - 2);
+  const ignored = [...ai.names].filter((x) => existsSync(join(pub, x)) && !lstatSync(join(pub, x)).isDirectory()).length;
+  assert.ok(ignored >= 2); // (적어도 _headers·.assetsignore 둘)
+  assert.equal(n, all(pub) - ignored);
 });
 
 test('서명 도구: main 의 기록에 든 커밋인지 (GitHub compare/<커밋>...main 결과 읽기)', async () => {

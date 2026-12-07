@@ -34,7 +34,7 @@ jobs:
           DRAFT: ${{ github.event.release.draft }}
         run: |
           if [ "$DRAFT" = "true" ]; then echo "초안은 건너뜀 (공개할 때 붙임)"; exit 0; fi
-          echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "태그는 v1.0.5 처럼 입력하세요"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "태그는 v1.0.5 처럼 입력하세요"; exit 1; }
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
           # 잠깐의 오류에 대비해 몇 번 더 시도
           for i in 1 2 3; do

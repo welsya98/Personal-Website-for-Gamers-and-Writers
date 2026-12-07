@@ -538,6 +538,8 @@ const UPDATE_CSS = `
 .update-notes .notes-body code { font-family: inherit; font-size: 13px; background: rgba(127, 127, 127, .15); padding: 1px 4px; border-radius: 4px; }
 .update-notes .notes-body hr { border: 0; border-top: 1px solid var(--line, #ddd); margin: 10px 0; }
 .update-history { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.8; }
+.checklist li.ok::before { content: "✓ "; color: #1a8f4c; }
+.checklist li.ng::before { content: "✕ "; color: #b3261e; }
 .checklist .why { color: #b3261e; font-size: 13px; }`;
 
 /** GET /settings/update */
