@@ -235,7 +235,8 @@
         fd.append('file', blob, 'favicon.png');
         fd.append('width', SIZE); fd.append('height', SIZE);
         var res = await fetch('/upload', { method: 'POST', headers: { 'X-CSRF-Token': favCsrf }, body: fd });
-        var j = await res.json();
+        var j = {};
+        try { j = await res.json(); } catch (e2) { /* 서버 오류 화면(HTML) 등: 아래에서 '업로드 실패'로 안내 */ }
         if (!res.ok || !j.location) throw new Error(j.error || '업로드 실패');
         favShow(j.location);
         favStatus.textContent = '올렸습니다. 저장을 눌러야 적용됩니다.';
@@ -277,7 +278,8 @@
     // 이 화면을 열 때 있던 카테고리 (되살릴 때: 이 중에서 빠진 것만 "지운 것"으로 봄. 그 뒤 다른 곳에서 새로 만든 카테고리는 지우지 않게)
     var knownKeys = rows().map(function (r) { return r.dataset.key; }).filter(Boolean);
     window.siteUnsaved(form, 'settings', '/settings', function () {
-      return { f: window.siteUnsaved.fields(form, ['csrf', 'tab', 'categories_json']), cats: (packCats(), JSON.parse(jsonField.value || '[]')), known: knownKeys };
+      // (cats_base 는 빼고 남김: 되살린 화면은 지금 서버의 카테고리 목록을 기준으로 다시 맞추므로, 옛 값을 되살리면 저장할 때 괜히 "다른 창에서 바뀜"이 됨)
+      return { f: window.siteUnsaved.fields(form, ['csrf', 'tab', 'categories_json', 'cats_base']), cats: (packCats(), JSON.parse(jsonField.value || '[]')), known: knownKeys };
     }, function (d) {
       // 카테고리: 있던 줄은 그대로 쓰고(글 수 표시 유지), 새로 만든 줄은 새로, 지운 줄은 지움 → 남겨 둔 순서대로
       var byKey = {};

@@ -276,6 +276,34 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   check('이어서 읽기·읽던 곳 표시', await V.locator('[data-continue]:not([hidden])').count() === 1 && (await text(V, `.nv-toc a[data-ep="${ep1}"] .nv-m-last`)) === '읽던 곳');
   await A.goto(B + '/post?id=' + ep2); await A.goto(B + '/?cat=' + NOVEL + '&series=' + encodeURIComponent('은빛 도서관'));
   check('조회수: 관리자는 안 셈', (await text(A, `.nv-toc a[data-ep="${ep2}"] .nv-ep-meta > span:last-child`)) === 'Hit 0');
+  // 화수가 비어 있는(NULL) 회차도 이전/다음 화 이동에 이어짐 (0화로 봄 — 목차와 같은 순서)
+  d1(`UPDATE posts SET episode = NULL WHERE id = ${ep1}`);
+  await A.goto(B + '/post?id=' + ep2);
+  const prevHref = await A.getAttribute('a.nv-prev', 'href').catch(() => '');
+  await A.goto(B + '/post?id=' + ep1);
+  const nextHref = await A.getAttribute('a.nv-next', 'href').catch(() => '');
+  check('화수 없는 회차도 이전·다음 화로 이어짐', prevHref === '/post?id=' + ep1 && nextHref === '/post?id=' + ep2, `${prevHref} | ${nextHref}`);
+  d1(`UPDATE posts SET episode = 1 WHERE id = ${ep1}`);
+  // 동시 수정 확인: 글 고치기 화면을 연 뒤 다른 곳에서 먼저 고쳐졌으면 덮어쓰지 않고 안내 + 쓴 내용 그대로
+  {
+    await A.goto(B + '/write?id=' + ep2);
+    const base = await A.getAttribute('input[name=base_updated]', 'value');
+    const tk = await A.getAttribute('#write-form input[name=csrf]', 'value');
+    const form = { csrf: tk, category: NOVEL, title: '충돌 시험 제목', content: '<p>충돌 시험 본문</p>', series: '은빛 도서관', episode: '2', created_at: '' };
+    const imgs0 = JSON.parse(d1(`SELECT key FROM post_images WHERE post_id = ${ep2} ORDER BY key`))[0].results.map((x) => x.key).join(',');
+    const stale = await A.request.post(B + '/write?id=' + ep2, { form: { ...form, content: '<p>충돌 시험 본문</p><p><img src="/uploads/2026/12/07120000_conflict0.jpg"></p>', base_updated: '2000-01-01 00:00:00' }, maxRedirects: 0 });
+    const staleHtml = await stale.text();
+    const titleNow = JSON.parse(d1(`SELECT title FROM posts WHERE id = ${ep2}`))[0].results[0].title;
+    const imgs1 = JSON.parse(d1(`SELECT key FROM post_images WHERE post_id = ${ep2} ORDER BY key`))[0].results.map((x) => x.key).join(',');
+    check('동시 수정 확인: 다른 곳에서 먼저 고친 글은 덮어쓰지 않고 안내(쓴 내용은 화면에 남음)',
+      stale.status() === 200 && staleHtml.includes('먼저 수정되었습니다') && staleHtml.includes('충돌 시험 제목') && titleNow === '2화. 이름 없는 책' && !!base, `${stale.status()} ${titleNow}`);
+    check('동시 수정 확인: 저장을 거절하면 사진 기록도 지금 글 그대로 (거절된 본문의 사진이 섞이지 않음)', imgs0 === imgs1 && !imgs1.includes('conflict0'), `${imgs0} | ${imgs1}`);
+    const bad = await A.request.post(B + '/write?id=' + ep2, { form: { ...form, title: '', base_updated: '2000-01-01 00:00:00' }, maxRedirects: 0 });
+    const badHtml = await bad.text();
+    check('입력 오류로 다시 그린 화면도 처음 연 수정 시각(base_updated)을 그대로 유지', bad.status() === 200 && badHtml.includes('제목을 입력하세요') && badHtml.includes('name="base_updated" value="2000-01-01 00:00:00"'), String(bad.status()));
+    const fresh = await A.request.post(B + '/write?id=' + ep2, { form: { ...form, title: '2화. 이름 없는 책', content: '<p>이름 없는 책 한 권이 문을 두드렸다.</p>', base_updated: base }, maxRedirects: 0 });
+    check('동시 수정 확인: 화면을 연 뒤 바뀌지 않았으면 그대로 저장', fresh.status() === 302 || fresh.status() === 303, String(fresh.status()));
+  }
 
   // ---------- 6. 검색 ----------
   const search = async (p, q) => { await p.goto(B + '/list?q=' + encodeURIComponent(q)); return Number((await text(p, '.list-head .count')).replace(/,/g, '')); };
@@ -358,12 +386,14 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   // 사이트 전체 한도: 주소를 바꿔 가며 도배해도, 방문자 댓글이 10분에 60개를 넘으면 잠시 받지 않음 (관리자 답글은 상관없음)
   {
     const kst = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
-    d1(`INSERT INTO comments (post_id, name, pw_hash, content, ip_hash, created_at) SELECT ${ep1}, '도배봇', 'x', '도배', 'bot' || value, '${kst}' FROM json_each('[${Array.from({ length: 60 }, (_, i) => i).join(',')}]')`);
+    // (도배 제한은 작성 기록 comment_log 로 셈)
+    d1(`INSERT INTO comment_log (ip_hash, ip48, created_at) SELECT 'bot' || value, 'bot' || value, '${kst}' FROM json_each('[${Array.from({ length: 60 }, (_, i) => i).join(',')}]')`);
     const r1 = await V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name: '새손님', password: 'pass1234', content: '안녕하세요', website: '' }, headers: { 'CF-Connecting-IP': '198.51.100.77', Origin: B }, maxRedirects: 0 });
     check('댓글 사이트 전체 한도 (10분 60개) → 다른 곳에서 와도 잠시 받지 않음', /cerr=busy/.test(r1.headers()['location'] || ''), r1.headers()['location']);
-    d1("DELETE FROM comments WHERE name = '도배봇'");
+    d1("DELETE FROM comment_log WHERE ip_hash LIKE 'bot%'");
   }
   // 사람마다의 댓글 한도는 IPv6 /64 로: 같은 통신사(/48) 안의 다른 사람은 막히지 않음
+  const logMark = JSON.parse(d1('SELECT COALESCE(MAX(rowid), 0) AS n FROM comment_log'))[0].results[0].n; // 아래 시험들이 남긴 작성 기록은 끝에 지움
   {
     const post6 = (ip, i) => V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name: '육사' + i, password: 'pass1234', content: '안녕 ' + i, website: '' }, headers: { 'CF-Connecting-IP': ip, Origin: B }, maxRedirects: 0 });
     let last = '';
@@ -376,10 +406,84 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const first = await post6('2001:db8:bb:1::5', 50);
     const k48 = JSON.parse(d1("SELECT ip48 FROM comments WHERE name = '육사50'"))[0].results[0].ip48;
     const kstNow = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
-    d1(`INSERT INTO comments (post_id, name, pw_hash, content, ip_hash, ip48, created_at) SELECT ${ep1}, '육사채움', 'x', '채움', 'fill' || value, '${k48}', '${kstNow}' FROM json_each('[${Array.from({ length: 29 }, (_, i) => i).join(',')}]')`);
+    d1(`INSERT INTO comment_log (ip_hash, ip48, created_at) SELECT 'fill' || value, '${k48}', '${kstNow}' FROM json_each('[${Array.from({ length: 29 }, (_, i) => i).join(',')}]')`);
     const wide = (await post6('2001:db8:bb:2::5', 51)).headers()['location'] || '';
     check('댓글 한도: /64 를 바꿔 가며 써도 같은 /48 전체 한도(DB)에서 막힘', first.status() === 303 && /^[0-9a-f]{24}$/.test(k48) && /cerr=busy/.test(wide), `${first.status()} ${k48} ${wide}`);
     d1("DELETE FROM comments WHERE name LIKE '육사%'");
+    d1("DELETE FROM comment_log WHERE ip_hash LIKE 'fill%'");
+  }
+  // 자기 댓글을 지워도 도배 제한이 풀리지 않음 (댓글 표가 아니라 작성 기록으로 셈)
+  {
+    const ip = { 'CF-Connecting-IP': '198.51.100.91', Origin: B };
+    const mk = (i) => V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name: '지우개' + i, password: 'pass1234', content: '지울 댓글 ' + i, website: '' }, headers: ip, maxRedirects: 0 });
+    let gone = 0;
+    for (let i = 0; i < 5; i++) {
+      const id = ((await mk(i)).headers()['location'] || '').match(/#c(\d+)$/);
+      if (!id) continue;
+      const del = await V.request.post(B + '/comment', { form: { action: 'delete', post_id: String(ep1), id: id[1], password: 'pass1234' }, headers: ip, maxRedirects: 0 });
+      if (del.status() === 303) gone++;
+    }
+    const left = JSON.parse(d1("SELECT COUNT(*) AS n FROM comments WHERE name LIKE '지우개%'"))[0].results[0].n;
+    const sixth = (await mk(5)).headers()['location'] || '';
+    check('댓글 도배 제한: 자기 댓글을 지워 가며 써도 10분 5개에서 막힘', gone === 5 && left === 0 && /cerr=rate/.test(sixth), `${gone} ${left} ${sixth}`);
+    d1(`DELETE FROM comment_log WHERE rowid > ${logMark}`); // 육사·지우개 시험의 작성 기록 정리 (뒤 시험이 사이트 전체 한도에 걸리지 않게)
+  }
+  // 이름의 눈에 안 보이는 글자·띄어쓰기로 관리자 이름 검사를 피하지 못함
+  {
+    const nm = (name) => V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name, password: 'pass1234', content: '사칭', website: '' }, headers: { 'CF-Connecting-IP': '198.51.100.92', Origin: B }, maxRedirects: 0 });
+    const r1 = (await nm('관\u200b리자')).headers()['location'] || '';
+    const r2 = (await nm('관 리 자')).headers()['location'] || '';
+    const r3 = (await nm('\u3164')).headers()['location'] || '';
+    const r4 = (await nm('ａｄｍｉｎ')).headers()['location'] || ''; // 전각 글자
+    const r5 = (await nm('관리자'.normalize('NFD'))).headers()['location'] || ''; // 풀어쓴 한글(자모)
+    check('댓글 이름: 눈에 안 보이는 글자·띄어쓰기로 관리자 사칭 불가, 빈칸처럼 보이는 이름도 거절', /cerr=name/.test(r1) && /cerr=name/.test(r2) && /cerr=empty/.test(r3), `${r1} | ${r2} | ${r3}`);
+    check('댓글 이름: 전각 글자·풀어쓴 한글로도 관리자 사칭 불가 (NFKC)', /cerr=name/.test(r4) && /cerr=name/.test(r5), `${r4} | ${r5}`);
+  }
+  // 스크립트를 끈 브라우저: 수정·삭제 칸이 버튼 대신 그대로 보임 / 켠 브라우저: 버튼을 눌러야 펼침
+  {
+    const noJs = await b.newContext({ javaScriptEnabled: false });
+    const nj = await noJs.newPage();
+    await nj.goto(B + '/post?id=' + gameId);
+    const njShown = await nj.locator('#comments li.cmt:not(.cmt-admin) form[data-for=delete]').first().isVisible();
+    const njAdmin = await nj.locator('#comments li.cmt-admin form[data-for=delete]').count();
+    const njBtns = await nj.locator('#comments .cmt-btns').first().isVisible();
+    await noJs.close();
+    await V.goto(B + '/post?id=' + gameId);
+    const jsHidden = await V.locator('#comments li.cmt:not(.cmt-admin) form[data-for=delete]').first().isHidden();
+    check('스크립트를 끈 브라우저: 댓글 수정·삭제 칸이 그대로 보임(켜면 버튼으로 펼침), 방문자가 보는 관리자 댓글엔 삭제 칸 없음', njShown && !njBtns && jsHidden && njAdmin === 0, `${njShown} ${njBtns} ${jsHidden} ${njAdmin}`);
+  }
+  // 조회수 쿠키: 글마다 본 시각을 같이 적음 (24시간 지난 글은 다시 셈)
+  {
+    const vc = await b.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) seen-test' });
+    const vr = await vc.request.get(B + '/post?id=' + gameId, { headers: { 'CF-Connecting-IP': '198.51.100.93' } });
+    const sc = vr.headers()['set-cookie'] || '';
+    const old = Math.floor(Date.now() / 60000) - 25 * 60; // 25시간 전에 본 것으로 적힌 쿠키 → 다시 셈
+    const vr2 = await vc.request.get(B + '/post?id=' + gameId, { headers: { 'CF-Connecting-IP': '198.51.100.93', Cookie: `site_seen=${gameId}-${old.toString(36)}` } });
+    const sc2 = vr2.headers()['set-cookie'] || '';
+    await vc.close();
+    check('조회수 쿠키: 글마다 본 시각을 적고, 24시간 지난 글은 다시 셈', new RegExp(`site_seen=${gameId}-[0-9a-z]+`).test(sc) && /site_seen=/.test(sc2), `${sc.slice(0, 40)} | ${sc2.slice(0, 40)}`);
+  }
+  // 설정 저장 충돌: 설정 화면을 연 뒤 다른 창에서 카테고리가 바뀌었으면 저장하지 않고 지금 목록으로 다시 그림
+  {
+    await A.goto(B + '/settings');
+    const tk = await A.getAttribute('#settings-form input[name=csrf]', 'value');
+    const cj = await A.getAttribute('#categories-json', 'value');
+    const base = await A.getAttribute('#settings-form input[name=cats_base]', 'value');
+    const before = JSON.parse(d1("SELECT v FROM settings WHERE k = 'categories'"))[0].results[0].v;
+    const r = await A.request.post(B + '/settings', { form: { csrf: tk, site_title: '충돌 시험', categories_json: cj, cats_base: 'zzz', tab: 'category', move_to: '0' }, maxRedirects: 0 });
+    const html = await r.text();
+    const after = JSON.parse(d1("SELECT v FROM settings WHERE k = 'categories'"))[0].results[0].v;
+    const title = JSON.parse(d1("SELECT v FROM settings WHERE k = 'site_title'"))[0].results[0].v;
+    check('설정 저장 충돌: 다른 창에서 카테고리가 바뀌었으면 저장하지 않고 안내', r.status() === 200 && html.includes('다른 창에서 카테고리가 바뀌었습니다') && before === after && title === '시험 사이트' && !!base, `${r.status()} ${title}`);
+  }
+  // 사진 올리기: 한도를 훨씬 넘는 큰 요청은 읽기 전에 거절(413)
+  {
+    await A.goto(B + '/write');
+    const tk = await csrf();
+    // 서버가 다 받기 전에 413 으로 끊으면 보내던 쪽이 EPIPE·ECONNRESET 을 낼 수 있음 → 그것도 "읽기 전에 거절"로 인정
+    let st;
+    try { st = String((await A.request.post(B + '/upload', { headers: { 'X-CSRF-Token': tk }, multipart: { file: { name: 'big.png', mimeType: 'image/png', buffer: Buffer.alloc(28 * 1024 * 1024) } } })).status()); } catch (e) { st = /EPIPE|ECONNRESET|socket hang up/i.test(String(e)) ? 'cut' : String(e).slice(0, 80); }
+    check('사진 올리기: 한도를 훨씬 넘는 요청은 읽기 전에 거절(413)', st === '413' || st === 'cut', st);
   }
   // 양식이 아닌 요청은 "잘못된 요청"(400)으로 끝남 → 관리자 서버 오류 기록에 쌓이지 않음
   {
@@ -701,14 +805,23 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   check('카테고리 삭제 → 작품 정보도 함께 옮겨지고 고아로 남지 않음', /"n": 0/.test(orphanInfo) && /"n": 1/.test(movedInfo));
 
   // ---------- 12-3. DB 구조 변경: 예전 DB(검색용 본문 칸 없음)도 자동으로 따라옴 ----------
-  d1("ALTER TABLE posts DROP COLUMN body_text; ALTER TABLE posts DROP COLUMN no_copy; DELETE FROM settings WHERE k = 'schema_version'");
+  // 업데이트 직전 1시간 안의 방문자 댓글(bf-new)은 작성 기록으로 옮겨 도배 제한이 이어지게, 오래된 것(bf-old)·관리자 댓글(bf-adm)은 옮기지 않음
+  {
+    const kst = (m) => new Date(Date.now() + 9 * 3600e3 - m * 60e3).toISOString().slice(0, 19).replace('T', ' ');
+    d1(`INSERT INTO comments (post_id, name, content, is_admin, ip_hash, ip48, created_at) VALUES (${gameId}, '백필', 'x', 0, 'bf-new', 'bf48', '${kst(5)}'), (${gameId}, '백필', 'x', 0, 'bf-old', 'bf48', '${kst(120)}'), (${gameId}, '백필', 'x', 1, 'bf-adm', 'bf48', '${kst(5)}')`);
+  }
+  d1("ALTER TABLE posts DROP COLUMN body_text; ALTER TABLE posts DROP COLUMN no_copy; DROP TABLE comment_log; DELETE FROM settings WHERE k = 'schema_version'");
   const cols0 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'body_text'");
   r = await V.goto(B + '/list');
   const cols1 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'body_text'");
   const ver = d1("SELECT v FROM settings WHERE k = 'schema_version'");
   const nc1 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'no_copy'");
   const st1 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'submit_tok'");
-  check('DB 구조 변경: 빠진 칸 자동 추가·번호 기록', /"n": 0/.test(cols0) && /"n": 1/.test(cols1) && /"n": 1/.test(nc1) && /"n": 1/.test(st1) && /"v": "4"/.test(ver) && r.status() === 200, ver);
+  const cl1 = d1("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'comment_log'");
+  check('DB 구조 변경: 빠진 칸·표 자동 추가·번호 기록', /"n": 0/.test(cols0) && /"n": 1/.test(cols1) && /"n": 1/.test(nc1) && /"n": 1/.test(st1) && /"n": 1/.test(cl1) && /"v": "5"/.test(ver) && r.status() === 200, ver);
+  const bf = JSON.parse(d1("SELECT group_concat(ip_hash) AS k FROM comment_log WHERE ip_hash LIKE 'bf-%'"))[0].results[0].k;
+  check('DB 구조 변경(v5): 최근 1시간 방문자 댓글만 작성 기록으로 옮김 (오래된 것·관리자 댓글 제외)', bf === 'bf-new', String(bf));
+  d1("DELETE FROM comments WHERE name = '백필'; DELETE FROM comment_log WHERE ip_hash LIKE 'bf-%'");
   check('DB 구조 변경 뒤 검색 정상', await search(V, '등불') === 1);
 
   // ---------- 13. 비밀번호 변경·다른 기기 로그아웃 ----------

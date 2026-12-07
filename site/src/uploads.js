@@ -23,11 +23,15 @@ export async function uploadImage(c) {
   if (!(await csrfOk(c.session, c.request.headers.get('X-CSRF-Token')))) return fail('보안 토큰이 만료되었습니다. 페이지를 새로고침하세요.');
   if (!c.env.BUCKET) return fail('R2 저장소가 연결되지 않았습니다. BUCKET 바인딩을 확인하세요.', 500);
 
+  const maxMb = c.cfg.maxUploadMb;
+  // 양식 전체 크기를 먼저 확인: formData() 는 보낸 것을 통째로 메모리에 읽으므로, 아주 큰 파일은 읽기 전에 거절 (Workers 메모리 128MB)
+  //  한도 = 원본 최대 + 썸네일·중간 크기 사본 + 여유 (7MB). 크기 머리글이 없으면(드묾) 아래 file.size 검사로
+  const len = c.request.headers.get('Content-Length');
+  if (len !== null && !(Number(len) <= (maxMb + 7) * 1024 * 1024)) return fail(`이미지 1장은 최대 ${maxMb}MB까지 올릴 수 있습니다.`, 413);
   let form;
   try { form = await c.request.formData(); } catch { return fail('파일이 서버에 도착하지 않았습니다.'); }
   const file = form.get('file');
   if (!file || typeof file === 'string') return fail('파일이 없습니다.');
-  const maxMb = c.cfg.maxUploadMb;
   if (file.size > maxMb * 1024 * 1024) return fail(`이미지 1장은 최대 ${maxMb}MB까지 올릴 수 있습니다.`);
 
   const raw = new Uint8Array(await file.arrayBuffer());
@@ -143,7 +147,10 @@ export async function serveUpload(c, path) {
     const notModified = c.request.headers.has('If-None-Match') || c.request.headers.has('If-Modified-Since');
     return new Response(null, { status: notModified ? 304 : 412, headers });
   }
-  if (c.request.method === 'HEAD') return new Response(null, { headers });
+  if (c.request.method === 'HEAD') {
+    obj.body.cancel().catch(() => {}); // 머리글만 보내므로 R2 에서 열어 둔 본문은 닫음 (안 닫으면 다 읽힐 때까지 붙잡고 있음)
+    return new Response(null, { headers });
+  }
   if (vis === 'public' && useEdge) {
     // 한 번 읽은 내용을 둘로 나눠 하나는 방문자에게, 하나는 Cloudflare 서버 보관용으로 (응답을 기다리게 하지 않음)
     const [toVisitor, toEdge] = obj.body.tee();

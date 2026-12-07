@@ -576,6 +576,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .cmt-msg:empty { display: none; }
 .cmt-empty { color: var(--sub); font-size: 14px; margin: 0 0 20px; }
 .cmt-inline { margin-top: 10px; display: grid; gap: 8px; }
+/* 수정·삭제·답글 칸: 스크립트가 켜진 브라우저는 버튼을 눌러야 펼침, 끈 브라우저는 버튼 대신 칸을 그대로 보여 줌 (comments.js) */
+html.js .cmt-inline[data-js-hidden] { display: none; }
+html:not(.js) .cmt-btns { display: none; }
 .cmt-form { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; }
 .cmt-form textarea, .cmt-inline textarea { width: 100%; resize: vertical; min-height: 80px; line-height: 1.6; }
 .cmt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

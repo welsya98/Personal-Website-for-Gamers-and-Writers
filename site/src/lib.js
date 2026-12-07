@@ -363,7 +363,8 @@ export function ipGroup(ip, v6Bits = 64) {
   const b = ip.includes('::') && tail ? tail.split(':') : [];
   const full = ip.includes('::') ? [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b] : a;
   const n = v6Bits / 16; // 앞에서 몇 묶음(16비트씩)
-  return full.slice(0, n).map((x) => parseInt(x || '0', 16).toString(16)).join(':') + '::/' + v6Bits;
+  // (이상한 값이 와도 NaN 대신 0)
+  return full.slice(0, n).map((x) => (parseInt(x, 16) || 0).toString(16)).join(':') + '::/' + v6Bits;
 }
 
 // ---------- 암호 관련 ----------

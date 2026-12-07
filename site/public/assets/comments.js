@@ -3,6 +3,8 @@
   'use strict';
   var box = document.getElementById('comments');
   if (!box) return;
+  // 스크립트를 끈 브라우저용으로 열어 둔 칸(data-js-hidden)은 접어 두고 버튼으로 펼침
+  box.querySelectorAll('.cmt-inline[data-js-hidden]').forEach(function (f) { f.hidden = true; f.removeAttribute('data-js-hidden'); });
 
   function closeAll() {
     box.querySelectorAll('.cmt-inline').forEach(function (f) { f.hidden = true; });
@@ -89,9 +91,8 @@
       setTimeout(function () { b.disabled = false; }, 15000); // 보내기를 멈췄거나 연결이 끊겨 다음 화면이 뜨지 않아도 15초 뒤 다시 누를 수 있게
     }
   });
-  // 뒤로 가기로 돌아온 화면(브라우저가 보관해 둔 화면)에서는 막아 둔 등록 버튼을 다시 풀어 줌
-  window.addEventListener('pageshow', function (e) {
-    if (!e.persisted) return;
-    document.querySelectorAll('form button[type=submit]:disabled').forEach(function (b) { b.disabled = false; });
+  // 뒤로 가기로 이 화면에 돌아오면(브라우저가 꺼 둔 버튼 상태 그대로 되살림. 파이어폭스는 새로고침에도) 다시 누를 수 있게 켬
+  window.addEventListener('pageshow', function () {
+    box.querySelectorAll('button[type=submit]').forEach(function (x) { x.disabled = false; });
   });
 })();

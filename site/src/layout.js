@@ -146,7 +146,7 @@ ${banner(site)}
   </div>
   <!-- 검색창: 스크립트가 있으면 돋보기를 눌러 열고(closed 를 뗌), 스크립트가 없으면 늘 보임 (style.css 의 .js 규칙) -->
   <form class="search-bar${q ? '' : ' closed'}" action="/list" method="get">
-    <input type="search" name="q" value="${h(q)}" aria-label="검색어">
+    <input type="search" name="q" value="${h(q)}" maxlength="100" aria-label="검색어">
   </form>
   <div class="side-dim" hidden></div>
 </aside>

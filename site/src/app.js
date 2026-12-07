@@ -6,7 +6,7 @@ import { VERSION } from './version.js';
 import { recordError, errorNotice, errorsPage } from './errors.js';
 import {
   h, loadSite, findCat, categoryName, stars, mbSubstr, excerpt, plainText, firstImageSrc, renderContent,
-  nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, sessionSecret, readSessionSecret, csrfToken, getCookie, countsStaleStmt, tooOften,
+  nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, sessionSecret, readSessionSecret, csrfToken, getCookie, countsStaleStmt, tooOften, baseHeaders,
 } from './lib.js';
 import { HttpError, htmlResponse, redirect, isSecure, requireAdmin, requireCsrf, page, notFound, readForm } from './http.js';
 import { settingsForm, settingsSave, cleanImages } from './settings.js';
@@ -66,7 +66,7 @@ export async function handle(request, env, ctx) {
     return new Response(null, {
       status: 301,
       // 브라우저가 이 이동을 기억하는 시간은 1시간만: 잘못 설정했다가 고쳐도 하루 동안 엉뚱한 곳으로 가지 않게
-      headers: { Location: `https://${cfg.canonicalHost}${url.pathname}${url.search}`, 'Cache-Control': 'public, max-age=3600' },
+      headers: baseHeaders({ Location: `https://${cfg.canonicalHost}${url.pathname}${url.search}`, 'Cache-Control': 'public, max-age=3600' }), // 공통 보안 헤더도 같이
     });
   }
 
@@ -454,14 +454,20 @@ async function postPage(c) {
   // 실제로 화면을 받는 요청(GET)만 셈 — 헤더만 묻는 HEAD 요청(링크 검사기 등)은 세지 않음
   let views = parseInt(post.views, 10) || 0;
   let seenCookie = null;
-  const seen = (getCookie(c.request, 'site_seen') || '').split('.').filter((x) => /^\d+$/.test(x));
+  // 쿠키 site_seen = "글번호-본시각(분, 36진수)" 을 . 으로 이은 것. 글마다 본 시각을 따로 적어 24시간이 지난 글은 다시 셈
+  // (예전엔 글 번호만 적고 쿠키 전체 기한을 늘려서, 매일 들르는 사람은 며칠 전에 본 글도 계속 '본 글'로 남았음)
+  const nowMin = Math.floor(Date.now() / 60000);
+  const seen = (getCookie(c.request, 'site_seen') || '').split('.')
+    .map((x) => /^(\d+)-([0-9a-z]{1,8})$/.exec(x)).filter(Boolean)
+    .map((m) => [m[1], parseInt(m[2], 36)]).filter(([, t]) => nowMin - t < 24 * 60);
   const ua = c.request.headers.get('User-Agent') || '';
   // (같은 곳(IP)에서 1분에 30번 넘게 새로 세게 하는 요청은 세지 않음: 쿠키 없이 반복 요청해 조회수를 부풀리거나 D1 쓰기 한도를 쓰지 못하게)
-  if (c.request.method === 'GET' && !c.session.admin && !NOT_A_VISITOR.test(ua) && ua.length >= 10 && !seen.includes(String(post.id)) && !tooOften('view', c.request, 30)) {
+  if (c.request.method === 'GET' && !c.session.admin && !NOT_A_VISITOR.test(ua) && ua.length >= 10 && !seen.some(([id]) => id === String(post.id))
+    && !tooOften('view', c.request, 30)) {
     await countView(c.env, post.id);
     views += 1;
-    seen.push(String(post.id));
-    seenCookie = `site_seen=${seen.slice(-50).join('.')}; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax${isSecure(c.request) ? '; Secure' : ''}`;
+    seen.push([String(post.id), nowMin]);
+    seenCookie = `site_seen=${seen.slice(-50).map(([id, t]) => `${id}-${t.toString(36)}`).join('.')}; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax${isSecure(c.request) ? '; Secure' : ''}`;
   }
 
   const isGame = post.game_title || post.platform || post.playtime || post.rating;
@@ -659,6 +665,7 @@ async function writeForm(c, post = null, errors = []) {
   <input type="hidden" name="csrf" value="${h(c.csrf)}">
   ${id ? '' : `<input type="hidden" name="submit_id" value="${c.submitTok || randomHex(16)}">`}
   ${id ? '' : `<input type="hidden" name="created_at_shown" value="${h(dtLocal)}">`}
+  ${id ? `<input type="hidden" name="base_updated" value="${h(post.updated_at || '')}">` : ''}
   <input type="hidden" id="content-field" value="${h(post.content)}">
 
   ${errors.map((e) => `<p class="error">${h(e)}</p>`).join('')}
@@ -796,7 +803,12 @@ async function writeSave(c) {
   if (contentBytes > MAX_CONTENT_BYTES) errors.push(TOO_LONG_MSG);
   c.submitTok = tok; // 입력 오류로 다시 그린 화면도 같은 번호 → 고쳐서 다시 보내도 글이 하나만
   if (goneEarly && errors.length) errors.push('고치던 글은 이미 지워졌습니다. 다시 저장하면 새 글로 저장됩니다.' + catNote);
-  if (errors.length) return writeForm(c, { ...(old || emptyPost(c, category)), ...data }, errors);
+  // 고치는 글(글 고치기 화면): 이 화면을 열 때의 수정 시각(base_updated). 아래 저장은 지금 DB 의 수정 시각이 이것과 같을 때만 함
+  //  (새 글 화면에서 다시 보낸 저장은 확인하지 않음: 그 화면이 처음 만든 글이므로)
+  const base = urlId && f.has('base_updated') ? String(f.get('base_updated')) : null;
+  // 입력 오류로 다시 그린 화면에도 처음 받은 기준 시각을 그대로 넘김
+  //  → 고쳐서 다시 저장할 때도, 그사이 다른 곳에서 고친 내용을 확인 없이 덮어쓰지 않게
+  if (errors.length) return writeForm(c, { ...(old || emptyPost(c, category)), ...data, ...(base != null ? { updated_at: base } : {}) }, errors);
 
   // (화수를 비웠을 때: 같은 작품의 글을 고치는 중이면 원래 화수 그대로 — 같은 화면에서 다시 저장한 새 회차가 그사이 생긴 회차 뒤로 밀리지 않게)
   let autoEp = false;
@@ -819,9 +831,11 @@ async function writeSave(c) {
   const cols = Object.keys(data);
   const vals = Object.values(data);
   let newId = id;
+  // 고치는 글은 base(위)와 지금 DB 의 수정 시각이 같을 때만 저장 → 다른 창·기기에서 먼저 고친 내용을 모르고 덮어쓰지 않게 (다르면 아래에서 안내)
   // 글 저장과 "글 수 다시 세기" 표시를 한 묶음으로 (카테고리·비공개가 바뀌면 메뉴의 글 수도 바뀌므로)
   const save = id
-    ? c.env.DB.prepare(`UPDATE posts SET ${cols.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...vals, id)
+    ? c.env.DB.prepare(`UPDATE posts SET ${cols.map((k) => k + ' = ?').join(', ')} WHERE id = ?${base != null ? ' AND updated_at = ?' : ''}`)
+      .bind(...vals, id, ...(base != null ? [base] : []))
     : c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...vals);
   // 회차를 다른 작품·카테고리로 옮겼으면, 회차가 하나도 안 남은 원래 작품의 정보도 정리
   const leftSeries = old && old.series && (old.series !== data.series || old.category !== data.category);
@@ -858,7 +872,17 @@ async function writeSave(c) {
     if (!u.meta.changes) return goneWhileSaving(dup.id);
     return redirect(`/post?id=${dup.id}#saved`);
   }
-  if (id && !r.meta.changes) return goneWhileSaving(id);
+  if (id && !r.meta.changes) {
+    // 다른 곳에서 먼저 고쳐졌거나(수정 시각이 다름) 그 사이 지워진 글 → 저장하지 않고, 쓴 내용은 그대로 화면에 다시 보여 줌
+    // (이 화면은 #saved 로 가지 않으므로 편집기의 임시 저장본도 남음. 다시 저장하면 그때의 최신 글 위에 덮어씀)
+    const cur = await c.env.DB.prepare(`SELECT ${POST_COLS} FROM posts WHERE id = ?`).bind(id).first();
+    if (!cur) return goneWhileSaving(id);
+    // 같은 묶음에서 사진 기록(post_images)은 거절된 화면의 내용으로 바뀌었으므로, 지금 저장된 글 기준으로 되돌림
+    //  (안 하면 다른 곳에서 비공개로 바꾼 글의 사진이 '공개'로 남거나, 다른 곳에서 넣은 사진이 '안 쓰는 사진'이 되어 사진 정리에서 지워질 수 있음)
+    await c.env.DB.batch(postImagesStmts(c.env, id, cur.content, cur.thumb, cur.is_private));
+    const { updated_at: _u, submit_tok: _t, ...mine } = data; // (수정 시각·일회용 번호는 빼고 쓴 내용만: 다시 그린 화면의 기준 시각은 cur 의 것)
+    return writeForm(c, { ...cur, ...mine }, ['다른 창이나 기기에서 이 글이 먼저 수정되었습니다. 아래는 지금 쓰신 내용입니다. 이대로 저장하면 그쪽에서 고친 내용을 덮어씁니다.']);
+  }
   if (!id) newId = r.meta.last_row_id;
   return redirect(`/post?id=${newId}#saved`); // #saved: 저장이 끝났다는 표시 → 편집기의 임시 저장본을 지움 (site.js)
 }

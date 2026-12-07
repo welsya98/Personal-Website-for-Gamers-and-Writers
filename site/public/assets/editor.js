@@ -132,8 +132,9 @@
       var fd = new FormData();
       fd.append('file', file, file.name);
       if (prep.width) { fd.append('width', prep.width); fd.append('height', prep.height); }
-      if (prep.thumb) fd.append('thumb', prep.thumb, 'thumb.' + (prep.thumb.type === 'image/webp' ? 'webp' : 'jpg'));
-      if (prep.mid) { fd.append('mid', prep.mid, 'mid.' + (prep.mid.type === 'image/webp' ? 'webp' : 'jpg')); fd.append('mid_width', prep.midWidth); }
+      // (썸네일 2MB·중간 크기 4MB 이상은 서버가 어차피 쓰지 않으므로 보내지 않음 → 큰 원본과 합쳐 서버의 요청 크기 한도를 넘지 않게)
+      if (prep.thumb && prep.thumb.size < 2 * 1024 * 1024) fd.append('thumb', prep.thumb, 'thumb.' + (prep.thumb.type === 'image/webp' ? 'webp' : 'jpg'));
+      if (prep.mid && prep.mid.size < 4 * 1024 * 1024) { fd.append('mid', prep.mid, 'mid.' + (prep.mid.type === 'image/webp' ? 'webp' : 'jpg')); fd.append('mid_width', prep.midWidth); }
       var x = new XMLHttpRequest();
       x.open('POST', UPLOAD_URL);
       x.setRequestHeader('X-CSRF-Token', CSRF);
@@ -518,7 +519,8 @@
   // ---------- 저장하지 못한 글 되살리기 ----------
   // 저장을 눌렀는데 저장이 끝난 화면(#saved)에 가지 못했으면(로그인이 끊겨 로그인 화면으로 갔다 오는 등) 표시(draft-pending)가 남아 있음.
   // 같은 글쓰기 화면을 다시 열면 그때 남겨 둔 본문(임시 저장본)과 제목·카테고리·게임 정보·체크박스 등을 되살리고 알려 줌
-  var FIELD_NAMES = ['title', 'category', 'series', 'episode', 'game_title', 'platform', 'playtime', 'rating', 'created_at', 'is_private', 'no_copy'];
+  // (base_updated: 글 고치기 화면을 열 때의 수정 시각. 로그인이 끊겨 되살린 글도 그때 기준으로 "다른 곳에서 먼저 수정됨"을 확인하게)
+  var FIELD_NAMES = ['title', 'category', 'series', 'episode', 'game_title', 'platform', 'playtime', 'rating', 'created_at', 'is_private', 'no_copy', 'base_updated'];
   var fieldsKey = form.dataset.draftKey + '-fields';
   // 제목·카테고리 등 본문 밖의 칸을 고쳤는지 (로그아웃할 때 묻는 데 씀: site.js 의 siteChanged)
   var fieldsChanged = false;
@@ -543,18 +545,21 @@
     try {
       pend = JSON.parse(sessionStorage.getItem('draft-pending') || 'null');
       fields = JSON.parse(localStorage.getItem(fieldsKey) || 'null');
-    } catch (err) { return; }
-    if (!pend || pend.prefix !== form.dataset.draftKey + '-') return;
+    } catch (err) { return false; }
+    // (1시간 넘게 지난 표시는 쓰지 않음: 저장을 누른 뒤 한참 지나 같은 탭에서 연 글쓰기 화면에 엉뚱하게 되살리지 않게)
+    if (!pend || pend.prefix !== form.dataset.draftKey + '-' || !(Date.now() - pend.at < 3600000)) return false;
     sessionStorage.removeItem('draft-pending'); // 한 번만 (그만두고 나중에 다시 열 때마다 되살리지 않게. 다시 저장하면 새로 남김)
-    if (form.querySelector('.error')) return; // 서버가 입력 오류로 다시 그린 화면: 보낸 내용이 이미 화면에 있음
+    // 서버가 오류(제목 없음·다른 곳에서 먼저 수정됨 등)로 다시 그린 화면: 보낸 내용이 이미 화면에 들어 있으므로 되살리지 않음
+    if (document.querySelector('main .error')) return false;
     var restored = false;
     if (editor.plugins.autosave && editor.plugins.autosave.hasDraft()) { editor.plugins.autosave.restoreDraft(); editor.setDirty(true); restored = true; } // 되살린 글은 아직 저장 안 됨
     if (fields && fields.emptyBody && !restored) { editor.setContent(''); editor.setDirty(true); } // 본문을 비워 보냈던 것
     if (fields) {
       FIELD_NAMES.forEach(function (n) {
         var el = form.elements[n];
-        if (!el || !(n in fields)) return;
+        if (!el || !el.type || !(n in fields)) return; // (!el.type: 같은 이름의 칸이 여럿이면 묶음이 와서 값을 넣을 수 없음)
         if (el.type === 'checkbox') el.checked = !!fields[n]; else el.value = fields[n];
+        el.dispatchEvent(new Event('change', { bubbles: true })); // 카테고리에 따라 게임 정보·작품명 칸이 따라 바뀌게
       });
       restored = true;
     }

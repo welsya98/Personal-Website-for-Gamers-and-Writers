@@ -82,11 +82,13 @@
         ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
         ctx.drawImage(bmp, 0, 0, c.width, c.height);
         var blob = await new Promise(function (r) { c.toBlob(r, 'image/jpeg', 0.88); });
+        if (!blob) throw new Error('그림을 바꾸지 못했습니다.');
         var fd = new FormData();
         fd.append('file', blob, 'cover.jpg');
         fd.append('width', c.width); fd.append('height', c.height);
         var res = await fetch('/upload', { method: 'POST', headers: { 'X-CSRF-Token': form.dataset.csrf }, body: fd });
-        var j = await res.json();
+        var j = {};
+        try { j = await res.json(); } catch (e2) { /* 서버 오류 화면(HTML) 등: 아래에서 '업로드 실패'로 안내 */ }
         if (!res.ok || !j.location) throw new Error(j.error || '업로드 실패');
         hidden.value = j.location;
         showCover(j.location);

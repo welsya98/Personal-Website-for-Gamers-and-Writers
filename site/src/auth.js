@@ -174,7 +174,7 @@ export async function logout(c) {
     const site = c.request.headers.get('Sec-Fetch-Site');
     return (site ? site === 'same-origin' : !!c.request.headers.get('Origin')) ? loggedOut(c) : redirect('/');
   }
-  const f = await c.request.formData().catch(() => null);
+  const f = await readForm(c).catch(() => null); // (다른 양식과 같이 readForm 으로 읽음. 양식이 아니면 아래 안내)
   // 보안 토큰이 맞지 않음 = 다른 탭에서 비밀번호를 바꾸는 등으로 이 화면이 오래된 것 → 조용히 넘기지 않고 알려 줌
   if (!f || !(await csrfOk(c.session, f.get('csrf')))) throw new HttpError(400, '화면이 오래되어 로그아웃하지 못했습니다. 새로고침한 뒤 다시 눌러 주세요.');
   return loggedOut(c);

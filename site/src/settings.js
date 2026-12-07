@@ -32,6 +32,9 @@ const DESIGN_SUBS = [['sitename', '사이트 이름'], ['corner', '모서리 장
 // 설정 → 관리 탭의 소분류
 const MANAGE_SUBS = [['images', '사진 정리'], ['security', '보안'], ['update', '업데이트']];
 
+/** 카테고리 주소 목록을 한 줄로 (설정 화면을 연 뒤 다른 창에서 카테고리가 바뀌었는지 비교용) */
+const catsBase = (cats) => cats.map((x) => x.key).sort().join(',');
+
 export async function settingsForm(c, form = null, errors = [], saved = false) {
   requireAdmin(c);
   const counts = await shownCounts(c);
@@ -75,6 +78,8 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
     <input type="hidden" name="csrf" value="${h(c.csrf)}">
     <!-- 카테고리 목록: 스크립트가 저장 직전에 화면의 목록으로 채움. 스크립트가 없으면 지금 목록 그대로 보냄(카테고리는 바뀌지 않음) -->
     <input type="hidden" name="categories_json" id="categories-json" value="${h(JSON.stringify(s.categories.map((x) => ({ key: x.key, name: x.name, game: !!x.game, novel: !!x.novel }))))}">
+    <!-- 이 화면을 그릴 때 DB 에 있던 카테고리 주소들: 저장할 때 그 사이 다른 창에서 카테고리가 바뀌었는지 확인 (settingsSave 의 catsBase) -->
+    <input type="hidden" name="cats_base" value="${h(catsBase(c.site.categories))}">
     <input type="hidden" name="tab" value="${tab}" data-tab-input>
 
     <div class="set-site">
@@ -321,13 +326,21 @@ export async function settingsSave(c) {
   };
   if (String(f.get('accent_color') || '').trim() && !form.accentColor) errors.push('포인트 색상 코드는 #7044C4 처럼 # 뒤에 6자리(0~9, A~F)로 입력하세요.');
   if (!form.title) errors.push('사이트 제목을 입력하세요.');
+  // 오래 열어 둔 설정 창: 그 사이 다른 창에서 카테고리를 만들거나 지웠으면 이 창의 목록은 옛것
+  // → 그대로 저장하면 새로 만든 카테고리를 "지운 카테고리"로 보고 그 글을 옮겨 버림. 지금 목록으로 다시 그려 다시 고르게 함
+  //  (카테고리 말고 다른 칸은 이 창에서 고친 값 그대로 남김)
+  const catsStale = f.has('cats_base') && String(f.get('cats_base')) !== catsBase(c.site.categories);
+  if (catsStale) {
+    errors.unshift('다른 창에서 카테고리가 바뀌었습니다. 아래는 지금의 카테고리 목록입니다. 카테고리를 다시 확인한 뒤 저장하세요. (다른 설정은 이 창에서 고친 그대로입니다)');
+    form.categories = c.site.categories;
+  }
   if (errors.length) {
     // 다시 그린 화면에서도 "글이 있는 카테고리를 지움"과 고른 "옮길 곳"이 이어지게 (그러지 않으면 선택칸이 숨고 첫 카테고리로 옮겨짐)
     const counts = await postCounts(c.env);
     const shownKeys = new Set(form.categories.map((x) => x.key));
     form.removed = c.site.categories.filter((x) => !shownKeys.has(x.key)).reduce((a, x) => a + (counts[x.key] || 0), 0);
     const mv = parseInt(f.get('move_to'), 10);
-    form.moveTo = Number.isInteger(mv) ? mv : null;
+    form.moveTo = Number.isInteger(mv) && !catsStale ? mv : null;
     return settingsForm(c, form, errors);
   }
 
@@ -362,11 +375,13 @@ export async function settingsSave(c) {
     stmts.push(c.env.DB.prepare('UPDATE posts SET category = ?, submit_tok = NULL WHERE category = ?').bind(newKey, oldKey));
     stmts.push(c.env.DB.prepare('UPDATE series_info SET category = ? WHERE category = ?').bind(newKey, oldKey));
   }
-  if (orphanKeys.length) {
-    const inList = orphanKeys.map(() => '?').join(', ');
-    stmts.push(c.env.DB.prepare(`UPDATE posts SET category = ?, submit_tok = NULL WHERE category IN (${inList})`).bind(target, ...orphanKeys));
+  // D1 은 한 문장에 값을 100개까지만 받으므로 90개씩 나눔 (예전 카테고리 주소가 아주 많이 쌓인 경우 대비)
+  for (let i = 0; i < orphanKeys.length; i += 90) {
+    const part = orphanKeys.slice(i, i + 90);
+    const inList = part.map(() => '?').join(', ');
+    stmts.push(c.env.DB.prepare(`UPDATE posts SET category = ?, submit_tok = NULL WHERE category IN (${inList})`).bind(target, ...part));
     // 작품 정보(줄거리·표지)도 글과 함께 옮김. 옮길 카테고리에 같은 이름의 작품이 이미 있으면 그쪽 정보를 남김
-    stmts.push(c.env.DB.prepare(`UPDATE OR IGNORE series_info SET category = ? WHERE category IN (${inList})`).bind(target, ...orphanKeys));
+    stmts.push(c.env.DB.prepare(`UPDATE OR IGNORE series_info SET category = ? WHERE category IN (${inList})`).bind(target, ...part));
   }
   // 어느 카테고리에도 속하지 않는 작품 정보 정리 (남아 있으면 표지 사진이 '사용 중'으로 잡혀 사진 정리에서 지워지지 않음)
   const keepKeys = cats.map((x) => x.key);

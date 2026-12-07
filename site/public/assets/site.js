@@ -12,7 +12,7 @@
   document.addEventListener('submit', function (e) {
     if (thisDeviceLogout(e)) return;
     var sub0 = submitterOf(e);
-    var by = sub0 && sub0.dataset.confirm ? sub0 : e.target;
+    var by = sub0 && sub0.dataset && sub0.dataset.confirm ? sub0 : e.target;
     var msg = by.dataset && by.dataset.confirm;
     if (!msg) return;
     // 이 화면에 고친 것이 있으면 같은 확인창에서 함께 알림 (확인창 뒤에 "나가시겠습니까?"가 또 뜨지 않게)

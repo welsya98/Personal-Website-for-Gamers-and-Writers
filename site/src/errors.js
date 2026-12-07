@@ -58,6 +58,7 @@ export async function recordError(env, url, err) {
         await fetch(hook, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ content: text, allowed_mentions: { parse: [] }, text: slack }),
+          signal: AbortSignal.timeout(10000), // 웹후크가 응답하지 않으면 10초 만에 포기
         });
       }
     }

@@ -93,7 +93,7 @@ export async function seriesPage(c, cat, series) {
   const vis = c.session.admin ? '' : 'AND is_private = 0';
   const { results: eps } = await c.env.DB.prepare(
     `SELECT id, title, episode, char_count, created_at, is_private, views FROM posts
-     WHERE category = ? AND series = ? ${vis} ORDER BY episode ASC, created_at ASC, id ASC`).bind(cat, series).all();
+     WHERE category = ? AND series = ? ${vis} ORDER BY COALESCE(episode, 0) ASC, created_at ASC, id ASC`).bind(cat, series).all();
   if (!eps.length) {
     return page(c, { title: series, activeCat: cat }, `<p class="empty">작품을 찾을 수 없습니다. <a href="/?cat=${h(encodeURIComponent(cat))}">작품 목록</a></p>`, 404);
   }
@@ -147,13 +147,16 @@ export async function episodeParts(c, post) {
   let next = null;
   if (series) {
     const ep = post.episode ?? 0;
+    // 회차 번호가 없는(NULL) 화는 0화로 봄 → 목차(episode 순, 번호 없는 화가 맨 앞)와 같은 순서로 이어짐
+    //  (예전엔 episode < ? 비교에서 NULL 이 빠져 번호 없는 화가 이전/다음 화 이동에서 건너뛰어졌음)
+    const e = 'COALESCE(episode, 0)';
     prev = await c.env.DB.prepare(`SELECT id, title, episode FROM posts WHERE category = ? AND series = ? ${vis}
-        AND (episode < ? OR (episode = ? AND (created_at < ? OR (created_at = ? AND id < ?))))
-        ORDER BY episode DESC, created_at DESC, id DESC LIMIT 1`)
+        AND (${e} < ? OR (${e} = ? AND (created_at < ? OR (created_at = ? AND id < ?))))
+        ORDER BY ${e} DESC, created_at DESC, id DESC LIMIT 1`)
       .bind(post.category, series, ep, ep, post.created_at, post.created_at, post.id).first();
     next = await c.env.DB.prepare(`SELECT id, title, episode FROM posts WHERE category = ? AND series = ? ${vis}
-        AND (episode > ? OR (episode = ? AND (created_at > ? OR (created_at = ? AND id > ?))))
-        ORDER BY episode ASC, created_at ASC, id ASC LIMIT 1`)
+        AND (${e} > ? OR (${e} = ? AND (created_at > ? OR (created_at = ? AND id > ?))))
+        ORDER BY ${e} ASC, created_at ASC, id ASC LIMIT 1`)
       .bind(post.category, series, ep, ep, post.created_at, post.created_at, post.id).first();
   }
   // 글자 수는 글을 저장할 때 계산해 둠 (없으면 그 자리에서만 계산)
