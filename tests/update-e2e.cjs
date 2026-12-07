@@ -24,9 +24,25 @@ const NEW = '9.9.9';
 const CUR = /VERSION = '([^']+)'/.exec(fs.readFileSync(path.join(SITE, 'src', 'version.js'), 'utf8'))[1]; // 지금 버전
 const STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'site-update-e2e-'));
 const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'site-update-rel-'));
+// 시험이 어떻게 끝나든(실패·중단 포함) 임시 폴더를 지움
+process.on('exit', () => { for (const d of [STATE, OUT]) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 이미 없음 */ } } });
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); };
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+// SHOT_DIR 을 주면 업데이트 화면 예제 스크린샷을 남김 (PC·휴대폰, 바뀐 점 펼친 상태)
+const SHOT_DIR = process.env.SHOT_DIR || '';
+async function shots(page, name) {
+  if (!SHOT_DIR) return;
+  for (const [tag, vp] of [['PC', { width: 1280, height: 900 }], ['모바일', { width: 390, height: 844 }]]) {
+    const ctx = await page.context().browser().newContext({ viewport: vp, deviceScaleFactor: 2, storageState: await page.context().storageState() });
+    const P = await ctx.newPage();
+    await P.goto(B + '/settings/update');
+    await P.waitForSelector('[data-update-info] .update-notes');
+    await P.click('.update-notes summary');
+    await P.locator('#update-page').screenshot({ path: path.join(SHOT_DIR, `${name}_${tag}.png`) });
+    await ctx.close();
+  }
+}
 
 // ---------- 시험용 릴리스 만들기 (서명 열쇠·update.json·worker.js) ----------
 const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -239,6 +255,9 @@ async function startSite() {
     check('바뀐 점: 마크다운 목록·굵게는 보기 좋게, 직접 넣은 HTML 은 글자로만 (실행 안 함)',
       notes.includes('<li>새 기능 &lt;b&gt;굵게&lt;/b&gt;</li>') && notes.includes('<strong>강조</strong>') && !notes.includes('<b>'), notes);
     check('바뀐 점: GitHub API 가 한도에 걸려도 릴리스에 붙은 notes.md 로 보여 줌', notes.length > 0);
+    check('바뀐 점 보기·GitHub 링크는 포인트 색, 굵게',
+      await A.evaluate(() => { const a = getComputedStyle(document.querySelector('.update-notes > summary')); const acc = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(); const tmp = document.createElement('i'); tmp.style.color = acc; document.body.appendChild(tmp); const want = getComputedStyle(tmp).color; tmp.remove(); return a.color === want && Number(a.fontWeight) >= 700; }));
+    await shots(A, '업데이트_새버전');
     // notes.md 가 없는 예전 릴리스면 GitHub API 로 (API 가 될 때)
     mock.notesFile = null; mock.apiLimited = false;
     const viaApi = await api('check');
@@ -273,6 +292,12 @@ async function startSite() {
     await A.waitForSelector('[data-update-run]:not([hidden])');
     check('정적 파일이 깨져도 업데이트 화면 동작 + 다시 설치 버튼', (await A.locator('[data-update-run]').innerText()).includes('다시 설치'));
     await A.unroute('**/assets/**');
+    // 최신 버전이어도 바뀐 점을 볼 수 있음 (새 버전 알림과 같은 회색 상자 + 바뀐 점 보기), 복구 안내는 그 아래
+    await A.goto(B + '/settings/update');
+    await A.waitForSelector('[data-update-info] .update-reinstall');
+    check('최신 버전: 회색 안내 상자 + 바뀐 점 보기 + 복구 안내',
+      (await A.locator('[data-update-info] .notice').innerText()).includes('최신 버전을 쓰고 있습니다') && await A.locator('[data-update-info] .update-notes summary').count() === 1);
+    await shots(A, '업데이트_최신버전');
     x = await api('start', { reinstall: true });
     check('다시 설치: 같은 버전도 설치 시작', x.status === 200 && x.j.version === CUR, JSON.stringify(x.j));
     mock.release = null;
@@ -397,6 +422,19 @@ async function startSite() {
       check(`${label}에 새 코드로 들어온 요청은 "직접 배포" 기록을 남기지 않음`, (await A.locator('.update-history li', { hasText: '(직접 배포)' }).count()) === 1);
     }
     d1(`UPDATE settings SET v = '' WHERE k IN ('update_job', 'update_rollback')`);
+    // 배포는 됐는데 버튼 쪽 응답을 받기 전에 창을 닫은 경우: 새 코드로 처음 들어온 요청이 업데이트 기록을 마무리 (동시에 와도 한 줄)
+    {
+      const before = JSON.parse(JSON.parse(d1(`SELECT v FROM settings WHERE k = 'update_history'`))[0].results[0].v).length;
+      d1(`UPDATE settings SET v = '0.9.7' WHERE k = 'code_version'`);
+      d1(`INSERT INTO settings (k, v) VALUES ('update_job', '{"version":"${CUR}","chunks":[],"next":0,"from":"0.9.7","prev":"v-closed","deployingAt":${Date.now()}}') ON CONFLICT(k) DO UPDATE SET v = excluded.v`);
+      await Promise.all(Array.from({ length: 4 }, () => fetch(B + '/')));
+      const hist = JSON.parse(JSON.parse(d1(`SELECT v FROM settings WHERE k = 'update_history'`))[0].results[0].v);
+      const jobLeft = JSON.parse(d1(`SELECT v FROM settings WHERE k = 'update_job'`))[0].results[0].v;
+      check('창을 닫아 버튼 쪽 기록이 빠져도 새 코드가 업데이트 기록을 한 줄 남기고 작업 기록을 지움',
+        hist.length === Math.min(10, before + 1) && hist[0].from === '0.9.7' && hist[0].to === CUR && hist[0].prev === 'v-closed' && !hist[0].manual && jobLeft === '', JSON.stringify(hist[0]));
+      await A.goto(B + '/settings/update');
+      check('그 업데이트로 되돌리기 버튼이 나옴', (await A.locator('[data-update-rollback]').innerText()).includes('0.9.7'));
+    }
     // 배포가 퍼지는 동안 예전 코드가 요청을 받아도, 이미 적힌 더 새 버전을 덮어쓰거나 "직접 배포" 줄을 남기지 않음
     d1(`UPDATE settings SET v = '99.0.0' WHERE k = 'code_version'`);
     await Promise.all(Array.from({ length: 3 }, () => fetch(B + '/')));

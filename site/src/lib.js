@@ -325,6 +325,30 @@ export async function ipHash(request, secret, purpose) {
   return [...new Uint8Array(d)].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * 같은 곳(IP, IPv6 는 /64 묶음)에서 1분에 limit 번 넘게 오면 true (검색·조회수·비밀번호 시도 등을 DB 에 닿기 전에 거름).
+ * 이 서버(Cloudflare 의 한 처리 단위)의 메모리에만 잠깐 셈 (DB 에 쓰지 않음 → 비용 없음. 서버가 여럿이면 각자 셈)
+ * name 별로 따로 셈. 한도를 넘은 뒤의 요청은 기록하지 않음 → 한 곳이 몰아쳐도 기억하는 양이 limit 개를 넘지 않음
+ */
+const hitMaps = new Map();
+export function tooOften(name, request, limit) {
+  const ip = ipGroup(request.headers.get('CF-Connecting-IP') || '');
+  if (!ip) return false;
+  let hits = hitMaps.get(name);
+  if (!hits) hitMaps.set(name, (hits = new Map()));
+  const now = Date.now();
+  if (hits.size > 5000) {
+    // 메모리가 계속 늘지 않게: 1분 넘게 오지 않은 곳부터 지움 (모두 지우면 그 순간 모든 제한이 풀리므로)
+    for (const [k, ts] of hits) if (!(now - ts[ts.length - 1] < 60e3)) hits.delete(k);
+    for (const k of hits.keys()) { if (hits.size <= 4000) break; hits.delete(k); }
+  }
+  const recent = (hits.get(ip) || []).filter((t) => now - t < 60e3);
+  if (recent.length >= limit) { hits.set(ip, recent); return true; }
+  recent.push(now);
+  hits.set(ip, recent);
+  return false;
+}
+
 /** IPv4 는 그대로, IPv6 는 앞 4묶음(/64)만. '::' 줄임 표기도 풀어서 계산 */
 export function ipGroup(ip) {
   ip = String(ip).trim();
@@ -437,6 +461,27 @@ export async function makeSessionCookie(env, secure) {
   const nonce = randomHex(16);
   const sig = await hmacHex(secret, `${exp}.${nonce}`);
   return `${COOKIE}=${exp}.${nonce}.${sig}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${days * 86400}${secure ? '; Secure' : ''}`;
+}
+
+// ---------- 믿는 기기 표시 (로그인에 성공한 적 있는 브라우저) ----------
+// 사이트 전체 로그인 잠금(여러 IP 로 나눠 맞혀 보는 공격 대비)은 관리자 본인도 막음 → 공격자가 일부러 계속 틀려 관리자를 묶어 둘 수 있음.
+// 그래서 로그인에 성공한 브라우저에는 서명된 표시를 1년 남기고, 그 브라우저는 전체 잠금을 건너뜀 (그 사람(IP) 몫의 5번 제한은 그대로).
+// 로그인 서명 비밀값으로 서명 → "모든 기기에서 로그아웃"·비밀번호 변경으로 비밀값이 바뀌면 함께 무효
+const TRUST_COOKIE = 'site_t';
+const TRUST_DAYS = 365;
+export async function makeTrustCookie(env, secure) {
+  const secret = await getSetting(env, 'secret');
+  const exp = Date.now() + TRUST_DAYS * 86400e3;
+  const nonce = randomHex(16);
+  const sig = await hmacHex(secret, `trust:${exp}.${nonce}`);
+  return `${TRUST_COOKIE}=${exp}.${nonce}.${sig}; Path=/login; HttpOnly; SameSite=Lax; Max-Age=${TRUST_DAYS * 86400}${secure ? '; Secure' : ''}`;
+}
+export async function isTrustedDevice(request, secret) {
+  const raw = getCookie(request, TRUST_COOKIE);
+  if (!raw || !secret) return false;
+  const [exp, nonce, sig] = raw.split('.');
+  if (!exp || !nonce || !sig || !(Date.now() < parseInt(exp, 10))) return false;
+  return safeEqual(await hmacHex(secret, `trust:${exp}.${nonce}`), sig);
 }
 
 export function clearSessionCookie(secure) {

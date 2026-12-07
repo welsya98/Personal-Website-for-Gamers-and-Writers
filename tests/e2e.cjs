@@ -13,6 +13,7 @@ const B = `http://localhost:${PORT}`;
 const PW = 'e2e-admin-pass-1';
 const PW2 = 'e2e-admin-pass-2';
 const STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'site-e2e-'));
+process.on('exit', () => { try { fs.rmSync(STATE, { recursive: true, force: true }); } catch { /* 이미 없음 */ } }); // 실패·중단으로 끝나도 지움
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); };
 const pageErrors = [];
@@ -325,6 +326,14 @@ async function startServer() {
     limited = (await V.content()).includes('너무 자주');
   }
   check('댓글 도배 제한 (10분 5개)', limited);
+  // 사이트 전체 한도: 주소를 바꿔 가며 도배해도, 방문자 댓글이 10분에 60개를 넘으면 잠시 받지 않음 (관리자 답글은 상관없음)
+  {
+    const kst = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
+    d1(`INSERT INTO comments (post_id, name, pw_hash, content, ip_hash, created_at) SELECT ${ep1}, '도배봇', 'x', '도배', 'bot' || value, '${kst}' FROM json_each('[${Array.from({ length: 60 }, (_, i) => i).join(',')}]')`);
+    const r1 = await V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name: '새손님', password: 'pass1234', content: '안녕하세요', website: '' }, headers: { 'CF-Connecting-IP': '198.51.100.77', Origin: B }, maxRedirects: 0 });
+    check('댓글 사이트 전체 한도 (10분 60개) → 다른 곳에서 와도 잠시 받지 않음', /cerr=busy/.test(r1.headers()['location'] || ''), r1.headers()['location']);
+    d1("DELETE FROM comments WHERE name = '도배봇'");
+  }
   // 양식이 아닌 요청은 "잘못된 요청"(400)으로 끝남 → 관리자 서버 오류 기록에 쌓이지 않음
   {
     const bad = await Promise.all(['/comment', '/login'].map((u) => V.request.post(B + u, { data: 'x', headers: { 'Content-Type': 'text/plain', Origin: B }, maxRedirects: 0 })));
@@ -387,6 +396,19 @@ async function startServer() {
   await A.fill('[data-tag-input]', 'RPG'); await A.click('[data-tag-add]');
   await Promise.all([A.waitForNavigation(), A.click('#profile-form .actions button[type=submit]')]);
   check('프로필 저장 → 닉네임·키워드', (await text(A, '.pf-name')) === '시험관리자' && (await A.content()).includes('#RPG'));
+  // 같은 글쓰기 화면에서 저장을 두 번 보내도(느린 연결에서 다시 누름 등) 새 글은 하나만
+  {
+    await A.goto(B + '/write?cat=' + DIARY);
+    const ids = await A.evaluate(async () => {
+      const f = document.getElementById('write-form');
+      const fd = new FormData(f); fd.set('title', '두 번 저장한 글'); fd.set('content', '<p>한 번만</p>');
+      const go = () => fetch(f.action, { method: 'POST', body: fd }).then((r) => new URL(r.url).searchParams.get('id'));
+      return Promise.all([go(), go()]);
+    });
+    const n = JSON.parse(d1("SELECT COUNT(*) AS n FROM posts WHERE title = '두 번 저장한 글'"))[0].results[0].n;
+    check('같은 화면에서 두 번 보낸 저장 → 새 글은 하나, 둘 다 그 글로', n === 1 && ids[0] && ids[0] === ids[1], `${n} ${ids}`);
+    d1("DELETE FROM posts WHERE title = '두 번 저장한 글'");
+  }
   check('프로필 저장 뒤 되살리기용 입력은 지워짐', await A.evaluate(() => localStorage.getItem('unsaved-profile') === null && sessionStorage.getItem('draft-pending') === null));
   // 프로필·설정을 고치는 동안 로그인이 끊겨도, 다시 로그인하면 고치던 내용이 되살아남 (글쓰기와 같음)
   {
@@ -686,6 +708,34 @@ async function startServer() {
   const unlocked = await (await bruteCtx.request.post(B + '/login', { form: { password: 'wrong-y', next: '/' } })).text();
   check('잠금: 5번째로 틀린 때부터 10분이 지나면 풀림', /4번 더 틀리면/.test(unlocked));
   await bruteCtx.close();
+  // 사이트 전체 잠금(여러 IP 로 나눠 맞혀 보는 공격): 처음 쓰는 브라우저는 잠기지만, 전에 로그인에 성공한 브라우저(믿는 기기)는 로그인됨
+  {
+    d1('DELETE FROM login_fails');
+    // (다른 곳에서 온 것처럼: 앞의 시험들이 같은 곳에서 로그인을 많이 해 1분 횟수 제한에 걸리지 않게)
+    const tc = await b.newContext({ userAgent: UA, extraHTTPHeaders: { 'CF-Connecting-IP': '198.51.100.21' } }); const T = await tc.newPage();
+    await T.goto(B + '/login'); await T.fill('input[name=password]', PW2); await Promise.all([T.waitForNavigation(), T.click('button[type=submit]')]);
+    const trustCookie = (await tc.cookies()).find((x) => x.name === 'site_t');
+    check('로그인하면 믿는 기기 표시가 남음 (로그인 화면에만 보내는 쿠키)', !!trustCookie && trustCookie.path === '/login' && trustCookie.httpOnly,
+      `${T.url()} ${((await T.content()).match(/class="error">([^<]*)/) || [])[1] || ''} ${(await tc.cookies()).map((x) => x.name + ':' + x.path).join(',')}`);
+    await tc.clearCookies(); await tc.addCookies([trustCookie]); // 로그인만 끊김 (믿는 기기 표시는 남음)
+    const now = Math.floor(Date.now() / 1000);
+    d1(`INSERT INTO login_fails (ip_hash, t) SELECT 'attacker' || value, ${now} FROM json_each('[${Array.from({ length: 101 }, (_, i) => i).join(',')}]')`);
+    const freshCtx = await b.newContext({ userAgent: UA, extraHTTPHeaders: { 'CF-Connecting-IP': '198.51.100.22' } });
+    const fresh = await (await freshCtx.request.post(B + '/login', { form: { password: PW2, next: '/' }, maxRedirects: 0 })).text();
+    check('전체 잠금 중: 처음 쓰는 브라우저는 맞는 비밀번호도 잠김', fresh.includes('로그인 시도가 너무 많습니다'));
+    await freshCtx.close();
+    await T.goto(B + '/login'); await T.fill('input[name=password]', PW2); await Promise.all([T.waitForNavigation(), T.click('button[type=submit]')]);
+    check('전체 잠금 중: 믿는 기기는 로그인됨', new URL(T.url()).pathname !== '/login', `${T.url()} ${((await T.content()).match(/class="error">([^<]*)/) || [])[1] || ''} ${(await tc.cookies()).map((x) => x.name + ':' + x.path).join(',')}`);
+    // 이 기기에서 로그아웃하면 이 브라우저에 남긴 글 임시 저장본·되살리기용 입력도 지움 (공용 PC 대비)
+    await T.goto(B + '/');
+    await T.evaluate(() => { localStorage.setItem('site-draft-new-draft', '<p>비공개 초안</p>'); localStorage.setItem('unsaved-profile', '{}'); localStorage.setItem('theme', 'dark'); });
+    await T.click('#admin-gear');
+    await Promise.all([T.waitForNavigation(), T.click('#admin-drop button[type=submit]')]);
+    const left = await T.evaluate(() => [localStorage.getItem('site-draft-new-draft'), localStorage.getItem('unsaved-profile'), localStorage.getItem('theme')]);
+    check('로그아웃: 이 브라우저의 글 임시 저장본·되살리기용 입력을 지움 (화면 설정은 그대로)', left[0] === null && left[1] === null && left[2] === 'dark', JSON.stringify(left));
+    await tc.close();
+    d1('DELETE FROM login_fails');
+  }
   d1('DELETE FROM login_fails');
 
   // ---------- 21. 무료 한도 아끼기: 글 수 저장 · 공개 사진 서버 보관 · robots.txt ----------

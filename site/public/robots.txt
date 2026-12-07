@@ -10,7 +10,8 @@ Disallow: /settings
 Disallow: /home/edit
 Disallow: /about/edit
 Disallow: /series/edit
-Disallow: /upload
+Disallow: /upload$
+# (규칙은 앞부분이 같으면 걸리므로 $ 로 끝을 정함: 그러지 않으면 사진 주소 /uploads/… 까지 막혀 링크 미리보기 사진이 안 뜸)
 Disallow: /comment
 Disallow: /notifications
 # 검색 결과 (검색어마다 주소가 끝없이 생김)

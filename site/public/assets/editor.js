@@ -475,6 +475,7 @@
       fields = JSON.parse(localStorage.getItem(fieldsKey) || 'null');
     } catch (err) { return; }
     if (!pend || pend.prefix !== form.dataset.draftKey + '-') return;
+    sessionStorage.removeItem('draft-pending'); // 한 번만 (그만두고 나중에 다시 열 때마다 되살리지 않게. 다시 저장하면 새로 남김)
     var restored = false;
     if (editor.plugins.autosave && editor.plugins.autosave.hasDraft()) { editor.plugins.autosave.restoreDraft(); restored = true; }
     if (fields) {

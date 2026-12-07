@@ -101,17 +101,33 @@ async function ghGet(url, what) {
   return new Uint8Array(await res.arrayBuffer());
 }
 
-/** 최신 릴리스의 update.json 을 받아 서명·형식을 확인. 릴리스가 없으면 null */
+/**
+ * 최신 릴리스의 update.json 을 받아 서명·형식을 확인 → { m, text, sig }. 릴리스가 없으면 null
+ * (두 파일을 따로 받으므로, 그 사이에 새 릴리스가 공개되면 서로 다른 릴리스의 파일이 섞일 수 있음 → 서명이 안 맞으면 한 번 더 받아 봄)
+ */
 async function latestManifest(s) {
   const base = `${s.github}/${RELEASE_REPO}/releases/latest/download/`;
-  const [bytes, sig] = await Promise.all([ghGet(base + 'update.json', '새 버전 정보'), ghGet(base + 'update.json.sig', '서명 파일')]);
-  if (!bytes) return null;
-  if (!sig) throw new UpdateError('최신 릴리스에 서명 파일(update.json.sig)이 없습니다. 제작자가 서명을 올리기 전일 수 있습니다.');
-  if (!(await verifySignature(bytes, new TextDecoder().decode(sig), s.publicKey))) {
-    throw new UpdateError('새 버전의 서명이 맞지 않아 설치하지 않습니다. (제작자가 서명한 파일이 아니거나 파일이 바뀌었습니다)');
+  for (let attempt = 0; ; attempt++) {
+    const [bytes, sig] = await Promise.all([ghGet(base + 'update.json', '새 버전 정보'), ghGet(base + 'update.json.sig', '서명 파일')]);
+    if (!bytes) return null;
+    if (!sig) throw new UpdateError('최신 릴리스에 서명 파일(update.json.sig)이 없습니다. 제작자가 서명을 올리기 전일 수 있습니다.');
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes); // 서명은 받은 바이트 그대로에 대한 것 → 글자로 바꿨다 되돌려도 같게
+    const sigText = new TextDecoder().decode(sig);
+    try { return { m: await checkedManifest(s, text, sigText), text, sig: sigText }; } catch (e) {
+      if (attempt >= 1 || !(e instanceof UpdateError) || !e.badSignature) throw e;
+    }
+  }
+}
+
+/** 서명을 확인하고 읽은 새 버전 정보 (설치 시작 때 DB 에 적어 둔 것을 쓸 때도 다시 확인함) */
+async function checkedManifest(s, text, sigText) {
+  if (!(await verifySignature(new TextEncoder().encode(text), sigText, s.publicKey))) {
+    const e = new UpdateError('새 버전의 서명이 맞지 않아 설치하지 않습니다. (제작자가 서명한 파일이 아니거나 파일이 바뀌었습니다)');
+    e.badSignature = true;
+    throw e;
   }
   let m;
-  try { m = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new UpdateError('새 버전 정보를 읽지 못했습니다.'); }
+  try { m = JSON.parse(text); } catch { throw new UpdateError('새 버전 정보를 읽지 못했습니다.'); }
   const bad = checkManifest(m);
   if (bad) throw new UpdateError('새 버전 정보가 올바르지 않습니다: ' + bad);
   if (m.repo !== RELEASE_REPO) throw new UpdateError('다른 저장소의 릴리스입니다.');
@@ -195,6 +211,22 @@ async function history(env) {
   try { const v = JSON.parse((await getSetting(env, HISTORY_KEY)) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
 }
 
+/**
+ * 배포를 마친 업데이트를 기록하고 작업 기록을 지움 — 작업 기록이 jobRaw 그대로 남아 있을 때만(한 묶음 안에서 확인), 즉 한 번만.
+ * 업데이트 버튼의 요청(배포 직후)과, 새 코드로 처음 들어온 요청(noteVersionChange) 중 먼저 온 쪽이 남김
+ * → 배포는 됐는데 응답을 받기 전에 창을 닫아도 기록·되돌리기가 빠지지 않고, 둘 다 와도 기록이 두 줄 생기지 않음
+ */
+async function recordDeploy(env, jobRaw, job) {
+  const hist = await history(env);
+  hist.unshift({ from: job.from, to: job.version, at: Date.now(), prev: job.prev });
+  const still = `EXISTS (SELECT 1 FROM settings WHERE k = '${JOB_KEY}' AND v = ?)`;
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO settings (k, v) SELECT '${HISTORY_KEY}', ? WHERE ${still} ON CONFLICT(k) DO UPDATE SET v = excluded.v`).bind(JSON.stringify(hist.slice(0, 10)), jobRaw),
+    env.DB.prepare(`UPDATE settings SET v = '' WHERE k = '${MANIFEST_KEY}' AND ${still}`).bind(jobRaw),
+    env.DB.prepare(`UPDATE settings SET v = '' WHERE k = '${JOB_KEY}' AND v = ?`).bind(jobRaw),
+  ]);
+}
+
 // ---------- 요청 처리 ----------
 
 /** POST /settings/update/<action> (관리자 + 보안 토큰). 결과는 JSON */
@@ -229,19 +261,24 @@ async function doCheck(c, s) {
   const out = { current: VERSION, missing: s.missing };
   if (!s.publicKey) return out; // 공개 열쇠가 없으면 확인할 수 없음
   await setSetting(c.env, MANIFEST_KEY, ''); // 예전에 확인해 둔 정보는 지움 (이번 확인이 실패하면 설치 시작 때 새로 받아 확인)
-  const [m, notes] = await Promise.all([latestManifest(s), latestNotes(s)]);
+  const [got, notes] = await Promise.all([latestManifest(s), latestNotes(s)]);
+  const m = got && got.m;
   if (!m) return { ...out, latest: null };
   const newer = compareVersions(m.version, VERSION) > 0;
   // 서명까지 확인한 새 버전 정보를 적어 둠 → 설치 시작 때 다시 받아 확인하지 않음 (요청 하나의 CPU 를 줄임)
-  if (newer) await setSetting(c.env, MANIFEST_KEY, JSON.stringify(m));
+  // (받은 그대로의 글자와 서명을 적어 둠 → 설치 시작 때 서명을 다시 확인하므로, DB 의 이 값을 누가 고쳐도 다른 파일이 설치되지 않음)
+  if (newer) await setSetting(c.env, MANIFEST_KEY, JSON.stringify({ text: got.text, sig: got.sig }));
   return { ...out, latest: m.version, newer, notes };
 }
 
 async function doStart(c, s, body = {}) {
   let m = null;
-  try { m = JSON.parse((await getSetting(c.env, MANIFEST_KEY)) || 'null'); } catch { /* 없음 */ }
+  try {
+    const saved = JSON.parse((await getSetting(c.env, MANIFEST_KEY)) || 'null');
+    if (saved && typeof saved.text === 'string' && typeof saved.sig === 'string') m = await checkedManifest(s, saved.text, saved.sig);
+  } catch { m = null; /* 없거나 서명이 안 맞음 → 아래에서 새로 받아 확인 */ }
   const reinstall = body.reinstall === true;
-  if (!m || checkManifest(m) || reinstall) m = await latestManifest(s); // 확인 단계를 거치지 않았거나 다시 설치면 지금 받아 확인
+  if (!m || reinstall) m = (await latestManifest(s) || {}).m || null; // 확인 단계를 거치지 않았거나 다시 설치면 지금 받아 확인
   const cmp = m ? compareVersions(m.version, VERSION) : -1;
   // 새 버전이거나, "다시 설치"이고 최신 릴리스가 지금 버전과 같을 때만
   if (!(cmp > 0 || (reinstall && cmp === 0))) throw new UpdateError('설치할 새 버전이 없습니다.');
@@ -288,11 +325,16 @@ async function doUpload(c, s, body) {
   job.next = Math.max(job.next, i + 1);
   if (r && r.jwt) job.completion = r.jwt; // 모든 파일을 받으면 Cloudflare 가 완료 표시를 줌
   await saveJob(c.env, job);
-  return { next: job.next, total: job.chunks.length, files: job.chunks[i].length };
+  return { next: job.next };
 }
 
 async function doDeploy(c, s) {
   const job = await loadJob(c.env);
+  // 배포는 됐는데 응답을 못 받아 다시 보낸 요청: 그사이 새 코드가 기록을 마쳤으면(recordDeploy) 성공으로 알림
+  if (!job) {
+    const last = (await history(c.env))[0];
+    if (last && last.to === VERSION && last.from !== VERSION && Date.now() - last.at < 10 * 60e3) return { deployed: VERSION };
+  }
   if (!job || job.next < job.chunks.length) throw new UpdateError('파일을 다 올리지 않았습니다. 처음부터 다시 시도하세요.');
   if (!job.completion) throw new UpdateError('Cloudflare 가 파일 올리기 완료를 확인해 주지 않았습니다. 처음부터 다시 시도하세요.');
   const code = await ghGet(`${s.github}/${RELEASE_REPO}/releases/download/v${job.version}/worker.js`, '서버 코드');
@@ -328,12 +370,9 @@ async function doDeploy(c, s) {
     await saveJob(c.env, job);
     await cf(s, `/accounts/${s.accountId}/workers/scripts/${encodeURIComponent(s.script)}`, { method: 'PUT', body: form });
   }
-  // 배포가 끝난 뒤에 기록 (이 요청은 끝까지 예전 코드로 처리됨). 실패한 업데이트는 기록에 남지 않음
-  const hist = await history(c.env);
-  hist.unshift({ from: job.from, to: job.version, at: Date.now(), prev: job.prev });
-  await setSetting(c.env, HISTORY_KEY, JSON.stringify(hist.slice(0, 10)));
-  await saveJob(c.env, null);
-  await setSetting(c.env, MANIFEST_KEY, '');
+  // 배포가 끝난 뒤에 기록 (이 요청은 끝까지 예전 코드로 처리됨). 실패한 업데이트는 기록에 남지 않음.
+  // 새 코드로 먼저 들어온 요청이 이미 기록했으면 아무것도 하지 않음 (recordDeploy)
+  await recordDeploy(c.env, JSON.stringify(job), job);
   return { deployed: job.version };
 }
 
@@ -405,7 +444,12 @@ export async function noteVersionChange(env, prevVersion) {
   const job = await loadJob(env);
   const deploying = job && job.version === VERSION && job.deployingAt && Date.now() - job.deployingAt < 10 * 60e3;
   const byButton = deploying || rolling;
-  if (byButton) { await setSetting(env, NOTICE_KEY, ''); return; }
+  if (byButton) {
+    await setSetting(env, NOTICE_KEY, '');
+    // 버튼 업데이트의 배포가 끝나 새 코드가 돌기 시작함 → 버튼 쪽 응답이 끊겼을 수도 있으니 기록은 여기서도 마무리 (한 번만 남음)
+    if (deploying && job.from && job.from !== VERSION) await recordDeploy(env, JSON.stringify(job), job);
+    return;
+  }
   const hist = await history(env);
   const top = hist[0];
   const expected = top && (top.to === 'rollback' ? top.back : top.to);
@@ -473,6 +517,10 @@ const UPDATE_CSS = `
 .update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .update-progress { height: 8px; background: var(--line, #ddd); border-radius: 4px; overflow: hidden; }
 .update-progress > span { display: block; height: 100%; width: 0; background: var(--accent, #7044c4); transition: width .3s; }
+.update-notes { margin-top: 18px; }
+.update-notes > summary { color: var(--accent, #7044c4); font-size: 16px; font-weight: 700; cursor: pointer; width: fit-content; }
+.update-notes a { color: var(--accent, #7044c4); }
+.update-reinstall { margin-top: 20px; }
 .update-notes .notes-body { word-break: break-word; font-size: 14px; line-height: 1.7; background: var(--soft, #f4f4f4); padding: 12px 14px; border-radius: 6px; margin: 8px 0; }
 .update-notes .notes-body h3, .update-notes .notes-body h4 { font-size: 15px; margin: 12px 0 4px; }
 .update-notes .notes-body > :first-child { margin-top: 0; }

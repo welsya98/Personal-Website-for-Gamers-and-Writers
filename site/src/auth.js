@@ -1,6 +1,7 @@
 // 관리자 로그인·로그아웃·비밀번호 변경·모든 기기 로그아웃
 import {
   h, setSetting, upsertStmt, ipSaltOf, randomHex, hashPassword, verifyPassword, makeSessionCookie, clearSessionCookie, csrfOk, sameOrigin, ipHash,
+  makeTrustCookie, isTrustedDevice, sessionSecret, tooOften,
 } from './lib.js';
 import { HttpError, page, redirect, isSecure, safeNext, requireAdmin, requireCsrf, readForm } from './http.js';
 
@@ -18,10 +19,18 @@ export async function login(c) {
     const f = await readForm(c);
     next = safeNext(f.get('next'));
     if (!sameOrigin(c.request)) throw new HttpError(400, '잘못된 요청입니다.');
+    // 같은 곳에서 1분에 20번 넘게 보내면 DB 에 닿기 전에 거절 (잠긴 뒤에도 계속 보내 D1 쓰기 한도를 쓰지 못하게)
+    if (tooOften('login', c.request, 20)) throw new HttpError(429, '로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.');
     // 로그인 시도 제한: 같은 사람(IP)이 10분 안에 5번 틀리면 그 사람만 10분 잠금 (다른 사람이 몇 번 틀려도 관리자 본인은 잠기지 않음)
-    // 다만 사이트 전체에서 10분에 100번 넘게 틀리면(여러 IP로 나눠 맞혀 보는 공격) 잠시 모두 잠금 → 이때는 관리자도 10분 기다려야 함 (LOGIN_GLOBAL_MAX)
-    const r = await checkAdminPassword(c, f.get('password'), await ipHash(c.request, await ipSaltOf(c), 'login'));
-    if (r.ok) return redirect(next, { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) });
+    // 다만 사이트 전체에서 10분에 100번 넘게 틀리면(여러 IP로 나눠 맞혀 보는 공격) 잠시 모두 잠금 (LOGIN_GLOBAL_MAX).
+    // 전에 이 브라우저로 로그인에 성공한 적이 있으면(믿는 기기 표시) 전체 잠금은 건너뜀 → 공격자가 관리자를 계속 묶어 두지 못하게
+    const trusted = await isTrustedDevice(c.request, sessionSecret(c.site));
+    const r = await checkAdminPassword(c, f.get('password'), await ipHash(c.request, await ipSaltOf(c), 'login'), trusted);
+    if (r.ok) {
+      const res = redirect(next, { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) });
+      res.headers.append('Set-Cookie', await makeTrustCookie(c.env, isSecure(c.request)));
+      return res;
+    }
     err = r.wasLocked ? '로그인 시도가 너무 많습니다. 10분 후 다시 시도하세요.'
       : r.left <= 0 ? '비밀번호를 5번 틀렸습니다. 10분 후 다시 시도하세요.'
       : `비밀번호가 올바르지 않습니다. (${r.left}번 더 틀리면 10분간 잠깁니다)`;
@@ -43,7 +52,7 @@ export async function login(c) {
 const LOGIN_MAX_FAILS = 5;
 const LOGIN_LOCK_SEC = 600;
 // 사이트 전체 한도: 여러 IP(주소를 많이 가진 공격자)로 나눠 맞혀 보는 것을 막음. 모든 곳의 로그인 실패가 10분에 이만큼 넘으면 잠시 모두 잠금
-// (관리자 본인도 잠길 수 있으나, 이미 로그인해 둔 기기는 그대로이고 10분 뒤 풀림)
+// (전에 로그인에 성공한 브라우저(믿는 기기)는 이 잠금을 건너뜀. 처음 쓰는 브라우저라면 관리자도 10분 기다려야 함)
 const LOGIN_GLOBAL_MAX = 100;
 // 비밀번호 변경의 시도 횟수를 세는 칸 이름: IP 와 상관없이 이 이름 하나로 셈
 // (로그인된 기기를 잠깐 손에 넣은 사람이 IP 를 바꿔 가며 현재 비밀번호를 맞혀 보지 못하게)
@@ -60,7 +69,7 @@ const PW_CHANGE_BUCKET = 'pwchange';
  *   이미 잠겨 있으면 이번 기록은 지움 → 잠긴 동안 계속 시도해도 잠금이 늘어나지 않음
  * → { ok } / { ok: false, wasLocked(이미 잠겨 있었음), left(남은 기회) }
  */
-async function checkAdminPassword(c, password, bucket) {
+async function checkAdminPassword(c, password, bucket, trusted = false) {
   const db = c.env.DB;
   const now = Math.floor(Date.now() / 1000);
   const since = now - LOGIN_LOCK_SEC;
@@ -73,7 +82,7 @@ async function checkAdminPassword(c, password, bucket) {
     db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(lockKey, since),
   ]);
   const n = counted.results[0].n; // 이번 시도 포함
-  const global = bucket !== PW_CHANGE_BUCKET && all.results[0].n > LOGIN_GLOBAL_MAX;
+  const global = bucket !== PW_CHANGE_BUCKET && !trusted && all.results[0].n > LOGIN_GLOBAL_MAX;
   if (lock.results[0].n > 0 || n > LOGIN_MAX_FAILS || global) {
     await db.prepare('DELETE FROM login_fails WHERE rowid = ?').bind(mine.results[0].id).run();
     return { ok: false, wasLocked: true, left: 0 };

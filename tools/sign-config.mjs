@@ -7,7 +7,9 @@
 //   - 복사·설정 파일 쓰기는 모두 "이미 있으면 실패" 방식 → 무엇이 어떻게 들어 있어도 기존 파일을 덮어쓰지 않음
 //   - 커밋의 wrangler.toml 은 그대로 쓰지 않음: 시작 파일(main)·호환 날짜만 정해 둔 모양으로 읽어, 최소 설정 파일을 새로 만듦
 //     → 묶기 전에 명령을 실행하는 설정(build)이 어떤 모양(따옴표·점 이름 등)으로 들어 있어도 쓰이지 않음.
-//       커밋의 설정에 묶음 결과를 바꾸는 다른 값(compatibility_flags 등)이 있으면 지문이 달라져 서명하지 않으므로 안전한 쪽으로 멈춤
+//     주의: 커밋의 설정 중 묶음 결과를 바꾸는 값은 지문이 달라져 서명하지 않지만(안전한 쪽으로 멈춤), 묶음은 그대로이고
+//       실행 방식만 바꾸는 값(일부 compatibility_flags, [assets] 의 run_worker_first 등)은 알아채지 못함.
+//       업데이트 버튼은 그런 값을 보내지 않으므로, 그런 설정을 쓰게 되면 업데이트 기능(updater.js)과 이 도구를 함께 고쳐야 함
 import { constants, copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -66,7 +68,7 @@ export function prepareBuildDir(top, dest) {
 /** 화면에 찍기 전에 터미널 제어 문자·글자 방향을 바꾸는 보이지 않는 문자를 ? 로 바꿈 (줄바꿈은 keepNewline 일 때만 남김) */
 export function safeText(s, keepNewline = false) {
   const re = keepNewline
-    ? /[\x00-\x09\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g
-    : /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
+    ? /[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g
+    : /[\x00-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
   return String(s).replace(re, '?');
 }

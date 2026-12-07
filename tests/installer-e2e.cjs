@@ -23,6 +23,7 @@ const NEW = '9.9.9';
 const SCRIPT = 'mysite';
 const BUCKET = SCRIPT + '-images';
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'site-installer-e2e-'));
+process.on('exit', () => { try { fs.rmSync(WORK, { recursive: true, force: true }); } catch { /* 이미 없음 */ } }); // 실패·중단으로 끝나도 지움
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); };
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');

@@ -71,10 +71,11 @@ export function updateClient() {
       }
       if (!r.latest) { info.innerHTML = '<p class="hint">아직 공개된 새 버전이 없습니다.</p>'; return; }
       if (!r.newer) {
-        info.innerHTML = '<p>최신 버전을 쓰고 있습니다. (최신: ' + esc(r.latest) + ')</p>';
+        // 최신 버전이어도 지금 버전에서 바뀐 점을 볼 수 있게 (새 버전 알림과 같은 모양)
+        info.innerHTML = '<p class="notice">최신 버전을 쓰고 있습니다. (최신: <b>' + esc(r.latest) + '</b>)</p>' + notesHtml(r.notes);
         // 지금 버전과 같으면 "다시 설치"로 복구할 수 있음 (화면의 CSS·JS 가 깨졌을 때 등)
         if (r.latest === r.current && !(r.missing && r.missing.length)) {
-          info.insertAdjacentHTML('beforeend', '<p class="hint">화면이 깨지는 등 문제가 있으면 이 버전을 다시 설치해 복구할 수 있습니다. 글·사진·설정은 그대로입니다.</p>');
+          info.insertAdjacentHTML('beforeend', '<p class="hint update-reinstall">화면이 깨지는 등 문제가 있으면 이 버전을 다시 설치해 복구할 수 있습니다. 글·사진·설정은 그대로입니다.</p>');
           runBtn.dataset.version = r.latest;
           runBtn.dataset.reinstall = '1';
           runBtn.textContent = '이 버전 다시 설치 (복구)';

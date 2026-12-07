@@ -19,6 +19,8 @@ jobs:
       WRANGLER_SEND_METRICS: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4 (바뀌지 않게 커밋으로 고정)
+        with:
+          persist-credentials: false   # 토큰을 git 설정에 남기지 않음 (시험 중 설치되는 패키지가 읽지 못하게)
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4 (바뀌지 않게 커밋으로 고정)
         with:

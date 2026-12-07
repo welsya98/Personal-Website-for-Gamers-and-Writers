@@ -14,7 +14,7 @@ if (existsSync(out)) {
   process.exit(1);
 }
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-writeFileSync(out, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+writeFileSync(out, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600, flag: 'wx' }); // wx: 확인한 뒤 그사이 생긴 파일도 덮어쓰지 않음
 const raw = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32); // Ed25519 공개 열쇠 32바이트
 console.log(`비밀 열쇠를 저장했습니다: ${out}`);
 console.log('이 파일은 백업해 두고, 절대 GitHub 에 올리거나 남에게 주지 마세요.\n');

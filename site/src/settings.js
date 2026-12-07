@@ -290,7 +290,9 @@ export async function settingsSave(c) {
     let key = oldKey;
     if (!CODE_KEY.test(key) || used.has(key)) {
       do { key = 'c' + randomHex(4); } while (used.has(key));
-      if (/^[a-z0-9_-]{1,40}$/i.test(oldKey) && findCat(c.site, oldKey)) renames[oldKey] = key;
+      // 예전 주소(영문 이름)인 카테고리는 새 주소로 바꾸고 글도 옮김. 같은 주소가 두 줄에 있으면(조작된 요청) 두 번째 줄은 새 카테고리로 봄
+      // (그러지 않으면 첫 번째 줄 카테고리의 글이 전부 두 번째 줄로 옮겨짐)
+      if (!used.has(oldKey) && /^[a-z0-9_-]{1,40}$/i.test(oldKey) && findCat(c.site, oldKey)) renames[oldKey] = key;
     }
     used.add(key);
     // 소설 연재와 게임 정보는 함께 쓰지 않음 (소설 연재가 우선)

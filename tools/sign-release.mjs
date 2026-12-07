@@ -38,7 +38,12 @@ const args = process.argv.slice(2);
 const noRebuild = args.includes('--no-rebuild');
 const allowOld = args.includes('--allow-old-commit');
 const [manifestPath, keyArg] = args.filter((a) => !a.startsWith('--'));
-const fail = (msg) => { console.error('\n' + safeText(msg, true)); process.exit(1); };
+let workDir = null; // 확인용 임시 폴더 (서명하지 않고 멈출 때도 지움)
+const fail = (msg) => {
+  console.error('\n' + safeText(msg, true));
+  if (workDir) { try { rmSync(workDir, { recursive: true, force: true }); } catch { /* 지우지 못해도 결과는 같음 */ } }
+  process.exit(1);
+};
 const say = (msg) => console.log(safeText(msg, true));
 if (!manifestPath) fail('사용법: node tools/sign-release.mjs <update.json 경로> [비밀 열쇠 경로]');
 
@@ -89,15 +94,22 @@ if (!/^\d+\.\d+\.\d+$/.test(manifest.version || '')) fail('❌ 서명하지 않�
     if (!r.ok) fail(`GitHub 에서 커밋 정보를 받지 못했습니다 (응답 ${r.status}). 인터넷 연결을 확인하고 잠시 후 다시 시도하세요.`);
     return r.json();
   };
-  const [c, head] = [await gh(`commits/${manifest.commit}`), await gh('commits/main')];
+  const [c, head, cmp] = [await gh(`commits/${manifest.commit}`), await gh('commits/main'), await gh(`compare/${manifest.commit}...main`)];
   const isHead = head.sha === manifest.commit;
+  // main 의 기록에 들어 있는 커밋인지 (GitHub 은 이 저장소를 복사해 간 다른 저장소(포크)의 커밋도 같은 주소로 보여 줄 수 있음)
+  if (cmp.status !== 'identical' && cmp.status !== 'behind') {
+    fail(`❌ 서명하지 않았습니다: 이 릴리스의 커밋(${manifest.commit.slice(0, 7)})이 main 의 기록에 없습니다.`);
+  }
   if (!isHead && !allowOld) {
     fail(`❌ 서명하지 않았습니다: 이 릴리스의 커밋(${manifest.commit.slice(0, 7)})이 main 의 최신 커밋(${String(head.sha).slice(0, 7)})이 아닙니다.\n` +
       '릴리스를 만든 뒤 main 에 커밋이 더 올라갔다면 릴리스를 다시 만드세요. 일부러 예전 커밋으로 릴리스하는 경우에만 명령 끝에 --allow-old-commit 을 붙이세요.');
   }
   say(`\n이번 릴리스: 버전 ${manifest.version}`);
-  say(`  커밋   ${manifest.commit.slice(0, 7)}  (${safeText(String(c.commit?.author?.date || '').replace('T', ' ').slice(0, 16))})`);
-  say(`  메시지 ${safeText(String(c.commit?.message || '').split('\n')[0]).slice(0, 200)}`);
+  const who = (p) => safeText(`${p?.name || '?'} <${p?.email || '?'}>`).slice(0, 80);
+  say(`  커밋   ${manifest.commit.slice(0, 7)}  (${safeText(String(c.commit?.committer?.date || '').replace('T', ' ').slice(0, 16))})`);
+  say(`  작성자 ${who(c.commit?.author)} · 올린 사람 ${who(c.commit?.committer)}`);
+  // 메시지는 첫 줄만, 공백을 하나로 줄여서 (긴 공백으로 줄을 넘겨 가짜 ✓ 줄처럼 보이게 하지 못하게)
+  say(`  메시지 ${safeText(String(c.commit?.message || '').split('\n')[0]).replace(/\s+/g, ' ').slice(0, 100)}`);
   say(isHead ? '  ✓ main 의 최신 커밋입니다.' : `  ⚠️ main 의 최신 커밋이 아닙니다 (main 최신: ${String(head.sha).slice(0, 7)}). --allow-old-commit 으로 일부러 허용했습니다.`);
   say('  내가 올린(또는 올리라고 한) 커밋이 맞는지, 저장소의 커밋 기록에서 확인하세요.');
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -111,13 +123,14 @@ if (noRebuild) {
 } else {
   console.log(`버전 ${manifest.version} (커밋 ${String(manifest.commit).slice(0, 7)}) 의 파일을 이 PC 에서 직접 확인합니다. 1~3분 걸립니다.`);
   const work = mkdtempSync(join(tmpdir(), 'site-sign-'));
+  workDir = work;
   try {
     // 1. 그 커밋의 소스 받기
     console.log('  1/3 GitHub 에서 소스 받는 중…');
     const res = await fetch(`https://codeload.github.com/${manifest.repo}/tar.gz/${manifest.commit}`);
     if (!res.ok) fail(`소스를 받지 못했습니다 (응답 ${res.status}). 인터넷 연결을 확인하세요.`);
     writeFileSync(join(work, 'src.tar.gz'), Buffer.from(await res.arrayBuffer()));
-    run('tar -xzf src.tar.gz', work);
+    try { run('tar -xzf src.tar.gz', work); } catch (e) { fail(`❌ 서명하지 않았습니다: 받은 소스를 풀지 못했습니다.\n${String(e.stderr || e.message).slice(-800)}`); }
     const tops = readdirSync(work).filter((n) => n !== 'src.tar.gz' && lstatSync(join(work, n)).isDirectory());
     if (tops.length !== 1) fail('❌ 서명하지 않았습니다: 받은 소스의 모양이 예상과 다릅니다.');
     // 2. 서버 코드 다시 묶기 (필요한 파일만 새 폴더로 복사해, 이 tools 폴더에 고정해 둔 wrangler 로. 커밋의 도구는 쓰지 않음)
@@ -149,9 +162,9 @@ if (noRebuild) {
     for (const p of walk(pub)) {
       const b = readFileSync(p);
       const path = '/' + relative(pub, p).split(sep).join('/');
-      files.set(path, { sha: sha(b), cf: withCf ? (await blake3(b.toString('base64') + ((/\.([^./]+)$/.exec(path) || ['', ''])[1]))).slice(0, 32) : undefined });
+      files.set(path, { size: b.length, sha: sha(b), cf: withCf ? (await blake3(b.toString('base64') + ((/\.([^./]+)$/.exec(path) || ['', ''])[1]))).slice(0, 32) : undefined });
     }
-    const bad = manifest.assets.filter((a) => { const f = files.get(a.path); return !f || f.sha !== a.sha256 || (a.cf !== undefined && f.cf !== a.cf); }).map((a) => a.path);
+    const bad = manifest.assets.filter((a) => { const f = files.get(a.path); return !f || f.sha !== a.sha256 || f.size !== a.size || (a.cf !== undefined && f.cf !== a.cf); }).map((a) => a.path);
     // 경로 집합이 정확히 같은지도 확인 (같은 파일을 두 번 적고 다른 파일을 빼서 개수만 맞춘 목록을 거부)
     const listed = new Set(manifest.assets.map((a) => a.path));
     if (listed.size !== manifest.assets.length) fail('❌ 서명하지 않았습니다: 정적 파일 목록에 같은 파일이 두 번 들어 있습니다.');

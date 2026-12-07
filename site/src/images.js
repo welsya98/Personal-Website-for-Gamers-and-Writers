@@ -70,13 +70,20 @@ export async function imageVisibility(env, key) {
   return r.n ? 'private' : 'unused';
 }
 
-/** 글이 아니라 사이트 꾸미기(첫 페이지 내용·프로필 페이지·파비콘·소설 표지)에 쓰는 사진인지 */
+/**
+ * 글이 아니라 사이트 꾸미기(첫 페이지 내용·프로필 페이지·파비콘·소설 표지)에 쓰는 사진이고, 그 화면이 방문자에게 보이는지
+ *  - 프로필 사진: 프로필 페이지를 켜 둔 때만 (꺼 두면 그 페이지가 방문자에게 안 보이므로)
+ *  - 소설 표지: 그 작품에 공개 회차가 하나라도 있을 때만 (회차가 모두 비공개면 작품도 방문자에게 안 보이므로)
+ */
 async function isSiteImage(env, key) {
   const path = '/uploads/' + key;
   const s = await env.DB.prepare(`SELECT 1 AS x FROM settings
-      WHERE k IN ('home_html', 'profile_data', 'favicon') AND instr(v, ?) > 0 LIMIT 1`).bind(path).first();
+      WHERE (k IN ('home_html', 'favicon')
+        OR (k = 'profile_data' AND COALESCE((SELECT v FROM settings WHERE k = 'profile_enabled'), '1') = '1'))
+      AND instr(v, ?) > 0 LIMIT 1`).bind(path).first();
   if (s) return true;
-  return !!(await env.DB.prepare('SELECT 1 AS x FROM series_info WHERE cover = ? LIMIT 1').bind(path).first());
+  return !!(await env.DB.prepare(`SELECT 1 AS x FROM series_info si WHERE cover = ? AND EXISTS
+      (SELECT 1 FROM posts p WHERE p.category = si.category AND p.series = si.name AND p.is_private = 0) LIMIT 1`).bind(path).first());
 }
 
 /** 어느 글(+프로필·첫 페이지)에서도 쓰지 않고, 올린 지 CLEAN_MIN_AGE_DAYS일이 지난 사진 */

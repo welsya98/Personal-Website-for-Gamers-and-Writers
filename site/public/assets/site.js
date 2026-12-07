@@ -29,7 +29,9 @@
   // 서버가 저장을 마치고 보낸 화면(주소 끝 #saved)에 도착했을 때만 지움 → 로그인이 끊겨 저장되지 않았으면 그대로 남음
   // (설정 화면은 주소 끝이 고르던 탭이라, 저장이 끝났다는 표시가 ?saved=1)
   var justSaved = location.hash === '#saved' || (location.pathname === '/settings' && /[?&]saved=1/.test(location.search));
-  if (location.hash === '#saved') history.replaceState(null, '', location.pathname + location.search); // 주소 끝 표시는 감춤
+  // 표시는 주소에서 감춤 (?saved=1 을 남겨 두면 나중에 뒤로 가기로 이 주소를 다시 열 때 "방금 저장함"으로 착각해 되살릴 내용을 지움)
+  if (location.hash === '#saved') history.replaceState(null, '', location.pathname + location.search);
+  else if (justSaved) history.replaceState(null, '', location.pathname + location.search.replace(/([?&])saved=1(&|$)/, function (m, a, b) { return b ? a : ''; }) + location.hash);
   try {
     var pend = JSON.parse(sessionStorage.getItem('draft-pending') || 'null');
     if (pend && justSaved && location.pathname === pend.done) {
@@ -38,8 +40,29 @@
       localStorage.removeItem(pend.prefix + 'time');
       localStorage.removeItem(pend.prefix + 'fields'); // 제목·카테고리 등 (editor.js)
       sessionStorage.removeItem('draft-pending');
-    } else if (pend && !(Date.now() - pend.at < 3600000)) sessionStorage.removeItem('draft-pending');
+      pend = null;
+    } else if (pend && !(Date.now() - pend.at < 3600000)) { sessionStorage.removeItem('draft-pending'); pend = null; }
+    // 되살리기용으로 남긴 입력(프로필·설정·작품 정보, 글의 제목·카테고리 등)은 되살릴 표시가 살아 있는 것만 남기고 지움
+    // (저장에 실패한 채 창을 닫았거나 1시간이 지난 것이 공용 PC 에 계속 남지 않게. 본문 임시 저장본은 편집기가 따로 관리)
+    var live = pend ? pend.prefix : null;
+    for (var i = localStorage.length - 1; i >= 0; i--) {
+      var k = localStorage.key(i);
+      if (k && (/^unsaved-/.test(k) || /^site-draft-.*-fields$/.test(k)) && k !== live && k !== live + 'fields') localStorage.removeItem(k);
+    }
   } catch (e) { /* 저장 공간을 못 쓰는 브라우저 */ }
+
+  // ---------- 이 기기에서 로그아웃: 이 브라우저에 남긴 글 임시 저장본·되살리기용 입력도 지움 (PC방 같은 공용 PC 대비) ----------
+  document.addEventListener('submit', function (e) {
+    var f = e.target;
+    if (e.defaultPrevented || !f || f.getAttribute('action') !== '/logout') return;
+    try {
+      for (var i = localStorage.length - 1; i >= 0; i--) {
+        var k = localStorage.key(i);
+        if (k && (/^site-draft-/.test(k) || /^unsaved-/.test(k))) localStorage.removeItem(k);
+      }
+      sessionStorage.removeItem('draft-pending');
+    } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
+  });
 
   // ---------- 저장하지 못한 입력 되살리기 (프로필·설정·작품 정보 편집. 글쓰기는 editor.js) ----------
   // 저장을 누를 때 입력한 내용(collect)을 이 브라우저에 남겨 두고, 저장이 끝난 화면(done)에 도착하면 위에서 지움.
@@ -49,7 +72,10 @@
     try {
       var p = JSON.parse(sessionStorage.getItem('draft-pending') || 'null');
       var saved = JSON.parse(localStorage.getItem(store) || 'null');
-      if (p && p.prefix === store && Date.now() - p.at < 3600000 && saved) {
+      // 서버가 입력 오류로 다시 그린 화면이면 보낸 내용이 이미 화면에 있으므로 되살리지 않음
+      if (p && p.prefix === store && document.querySelector('main .error')) sessionStorage.removeItem('draft-pending');
+      else if (p && p.prefix === store && Date.now() - p.at < 3600000 && saved) {
+        sessionStorage.removeItem('draft-pending'); // 한 번만 (그만두고 나중에 다시 열 때마다 되살리지 않게. 다시 저장하면 새로 남김)
         apply(saved);
         var note = document.createElement('p');
         note.className = 'notice';

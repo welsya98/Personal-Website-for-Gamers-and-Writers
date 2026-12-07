@@ -1,6 +1,6 @@
 // 방문자 댓글: 이름 + 비밀번호로 작성·수정·삭제, 비밀 댓글은 비밀번호로 열람, 관리자만 답글
 import {
-  h, mbSubstr, nowKst, fmtDate, hashPassword, verifyPassword, csrfOk, sameOrigin, baseHeaders, ipHash, ipSaltOf,
+  h, mbSubstr, nowKst, fmtDate, hashPassword, verifyPassword, csrfOk, sameOrigin, baseHeaders, ipHash, ipSaltOf, tooOften,
   json,
 } from './lib.js';
 import { readForm } from './http.js';
@@ -10,6 +10,9 @@ const CONTENT_MAX = 2000;
 const PW_MIN = 6;          // 새 댓글의 비밀번호 최소 길이 (예전 4자 댓글도 원래 비밀번호로 수정·삭제 가능)
 const RATE_LIMIT = 5;          // 같은 사람(IP)이 10분에 댓글 최대 5개
 const RATE_WINDOW_MIN = 10;
+// 사이트 전체 한도: IP 를 바꿔 가며 도배하는 것 대비. 방문자 댓글이 10분에 이만큼 넘게 달리면 잠시 받지 않음 (관리자 답글은 상관없음)
+// (가장 최근 방문자 댓글 GLOBAL_LIMIT 개째의 시각만 봄 → 댓글이 많아도 읽는 양이 늘지 않음)
+const GLOBAL_LIMIT = 60;
 const FAIL_LIMIT = 10;         // 비밀번호를 10분에 10번 틀리면 잠시 막음
 const DELETED_TEXT = '삭제된 댓글입니다.'; // 답글이 달린 댓글을 지웠을 때만 표시
 
@@ -45,6 +48,7 @@ const ERRORS = {
   pwshort: `비밀번호는 ${PW_MIN}자 이상으로 정해 주세요.`,
   name: '그 이름은 쓸 수 없습니다.',
   rate: `댓글을 너무 자주 작성했습니다. ${RATE_WINDOW_MIN}분 뒤에 다시 시도해 주세요.`,
+  busy: '지금 댓글이 너무 많이 달리고 있어 잠시 받지 않습니다. 조금 뒤에 다시 시도해 주세요.',
   locked: `비밀번호를 여러 번 틀렸습니다. ${RATE_WINDOW_MIN}분 뒤에 다시 시도해 주세요.`,
   gone: '댓글을 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.',
   denied: '권한이 없습니다.',
@@ -238,11 +242,14 @@ export async function handleComment(c) {
     // 도배 제한: 먼저 가볍게 세어 이미 넘었으면 비밀번호 해시(CPU 를 씀)를 만들기 전에 거절
     const recent = await db.prepare('SELECT COUNT(*) AS n FROM comments WHERE ip_hash = ? AND created_at >= ?').bind(ip, minutesAgo(RATE_WINDOW_MIN)).first();
     if (recent.n >= RATE_LIMIT) return fail('rate');
+    const since = minutesAgo(RATE_WINDOW_MIN);
+    const globalOk = `COALESCE((SELECT created_at FROM comments WHERE is_admin = 0 ORDER BY id DESC LIMIT 1 OFFSET ${GLOBAL_LIMIT - 1}), '') < ?`;
+    if (!(await db.prepare(`SELECT ${globalOk} AS ok`).bind(since).first()).ok) return fail('busy');
     // 저장할 때 다시 한 번: 개수 세기와 저장을 한 문장으로 (따로 하면 동시에 보낸 댓글들이 모두 "아직 0개"를 보고 통과함)
     const r = await db.prepare(
       `INSERT INTO comments (post_id, name, pw_hash, content, is_secret, ip_hash, created_at)
-       SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM comments WHERE ip_hash = ? AND created_at >= ?) < ?`
-    ).bind(postId, name, await hashPassword(pw), content, f.get('secret') ? 1 : 0, ip, now, ip, minutesAgo(RATE_WINDOW_MIN), RATE_LIMIT).run();
+       SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM comments WHERE ip_hash = ? AND created_at >= ?) < ? AND ${globalOk}`
+    ).bind(postId, name, await hashPassword(pw), content, f.get('secret') ? 1 : 0, ip, now, ip, since, RATE_LIMIT, since).run();
     if (!r.meta.changes) return fail('rate');
     return go(back, '#c' + r.meta.last_row_id);
   }
@@ -256,6 +263,8 @@ export async function handleComment(c) {
   // 로그인과 같은 방식: 이번 시도를 먼저 기록하고 세어서, 동시에 여러 개를 보내도 제한을 넘지 못하게.
   // 맞았거나 이미 잠겨 있으면 이번 기록은 지움 (틀린 시도만 남음)
   const checkPw = async () => {
+    // 같은 곳에서 1분에 20번 넘게 시도하면 DB 에 닿기 전에 거절 (잠긴 뒤에도 계속 보내 D1 쓰기 한도를 쓰지 못하게)
+    if (tooOften('cmtpw', c.request, 20)) return 'locked';
     const [mine, , counted] = await db.batch([
       db.prepare('INSERT INTO comment_fails (ip_hash, created_at) VALUES (?, ?) RETURNING rowid AS id').bind(ip, now),
       db.prepare('DELETE FROM comment_fails WHERE created_at < ?').bind(minutesAgo(60)),

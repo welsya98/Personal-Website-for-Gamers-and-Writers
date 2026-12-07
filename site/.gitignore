@@ -4,4 +4,8 @@ node_modules/
 *.sql
 backups/
 .dev.vars
+.dev.vars.*
+# 환경 변수 파일 (wrangler 가 읽음. 비밀값이 들어 있을 수 있음)
+.env
+.env.*
 

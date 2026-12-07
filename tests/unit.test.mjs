@@ -458,6 +458,65 @@ test('일부러 잘게 쪼갠 파일은 처리 시간·메모리를 쓰지 않�
   for (const f of ['clean.jpg', 'progressive.jpg', 'clean.png', 'clean.webp']) { const b = fixture(f); assert.equal(stripMetadata(b, f.split('.')[1]), b, f); }
 });
 
+test('JPEG 재시작 표식이 블록마다 촘촘한 큰 사진도 그대로 (재시작 표식만 가득한 파일은 거절)', () => {
+  const N = 4e6;
+  const ok = new Uint8Array(N); ok.set([0xff, 0xd8, 0xff, 0xda, 0, 2]);
+  let i = 6; for (let k = 0; i + 3 <= N - 2; i += 3, k++) ok.set([0x11, 0xff, 0xd0 + (k % 8)], i); // 데이터 1바이트마다 재시작 표식
+  ok.set([0xff, 0xd9], N - 2);
+  assert.equal(stripMetadata(ok, 'jpg'), ok);
+  const flood = new Uint8Array(N); flood.set([0xff, 0xd8, 0xff, 0xda, 0, 2]);
+  for (let j = 6; j + 2 <= N; j += 2) flood.set([0xff, 0xd0 + ((j / 2) % 8)], j);
+  assert.equal(stripMetadata(flood, 'jpg'), null);
+});
+
+test('WebP: 전체 크기 뒤에 덧붙은 내용·C2PA 청크를 지움 / PNG: C2PA(caBX) 지움 / GIF: 색 프로필은 남김', () => {
+  const webp = fixture('clean.webp');
+  const out = stripMetadata(new Uint8Array(Buffer.concat([Buffer.from(webp), Buffer.from('EXIF덧붙은 내용')])), 'webp');
+  assert.equal(sha(out), sha(webp));
+  const riff = Buffer.from(webp).readUInt32LE(4);
+  const c2pa = Buffer.concat([Buffer.from('C2PA'), Buffer.from([4, 0, 0, 0]), Buffer.from('gps!')]);
+  const withC2pa = Buffer.concat([Buffer.from(webp), c2pa]); withC2pa.writeUInt32LE(riff + c2pa.length, 4);
+  assert.equal(sha(stripMetadata(new Uint8Array(withC2pa), 'webp')), sha(webp));
+  const png = Buffer.from(fixture('clean.png'));
+  const chunk = (type, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length, 0); b.write(type, 4, 'latin1'); data.copy(b, 8); return b; };
+  const withCabx = Buffer.concat([png.subarray(0, 33), chunk('caBX', Buffer.from('jumbf')), png.subarray(33)]);
+  assert.equal(sha(stripMetadata(new Uint8Array(withCabx), 'png')), sha(png));
+  const gifHead = Buffer.from('R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=', 'base64');
+  const icc = Buffer.concat([Buffer.from([0x21, 0xff, 11]), Buffer.from('ICCRGBG1012'), Buffer.from([3, 1, 2, 3, 0])]);
+  const gif = new Uint8Array(Buffer.concat([gifHead.subarray(0, 13), icc, gifHead.subarray(13)]));
+  assert.equal(stripMetadata(gif, 'gif'), gif);
+});
+
+test('방문자 요청 횟수 제한(tooOften): 1분에 한도까지, 넘은 뒤의 요청은 기억하지 않음', async () => {
+  const { tooOften } = await import('../site/src/lib.js');
+  const req = (ip) => new Request('https://a.example/', { headers: { 'CF-Connecting-IP': ip } });
+  const name = 'unit-' + Math.random();
+  for (let i = 0; i < 3; i++) assert.equal(tooOften(name, req('2001:db8::1'), 3), false);
+  for (let i = 0; i < 100; i++) assert.equal(tooOften(name, req('2001:db8::' + (i + 2)), 3), true); // 같은 /64 묶음
+  assert.equal(tooOften(name, req('203.0.113.5'), 3), false); // 다른 곳은 따로
+  assert.equal(tooOften('other-' + name, req('2001:db8::1'), 3), false); // 이름마다 따로
+});
+
+test('서명 도구: 버전·저장소·커밋 정보가 이상한 update.json 은 인터넷에 묻기 전에 거부', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'signtool-'));
+  writeFileSync(join(dir, 'k.pem'), 'not a key');
+  const runWith = (m) => {
+    writeFileSync(join(dir, 'u.json'), JSON.stringify(m));
+    return spawnSync(process.execPath, [new URL('../tools/sign-release.mjs', import.meta.url).pathname, join(dir, 'u.json'), join(dir, 'k.pem')], { encoding: 'utf8', input: '' });
+  };
+  const good = { repo: 'welsya98/Personal-Website-for-Gamers-and-Writers', commit: 'a'.repeat(40), version: '1.2.3' };
+  let r = runWith({ ...good, repo: 'evil/repo' });
+  assert.ok(r.status === 1 && /다른 저장소/.test(r.stderr), r.stderr);
+  r = runWith({ ...good, commit: 'main' });
+  assert.ok(r.status === 1 && /커밋 정보가 올바르지 않습니다/.test(r.stderr), r.stderr);
+  r = runWith({ ...good, version: '1.2.3\u001b[2K' });
+  assert.ok(r.status === 1 && /버전 정보가 올바르지 않습니다/.test(r.stderr) && !r.stderr.includes('\u001b'), r.stderr);
+});
+
 test('릴리스 설명: 번호 목록은 번호로, 점·번호가 섞여도 단계대로', async () => {
   const { notesToHtml } = await import('../site/src/release.js');
   assert.equal(notesToHtml('1. 첫째\n2. 둘째'), '<ol><li>첫째</li><li>둘째</li></ol>');

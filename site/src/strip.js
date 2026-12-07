@@ -1,9 +1,9 @@
 // 업로드 이미지에서 위치 정보(GPS) 등 개인정보 메타데이터 제거
 // - JPEG: EXIF 안의 GPS 정보만 지움(회전 정보 등은 유지), XMP·Photoshop(IPTC) 블록은 통째로 제거
-// - PNG : eXIf·텍스트 청크 제거
-// - WebP: EXIF·XMP 청크 제거
+// - PNG : eXIf·텍스트·C2PA(caBX) 청크 제거
+// - WebP: EXIF·XMP·C2PA 청크 제거, 전체 크기(RIFF) 뒤에 덧붙은 내용도 잘라 냄
 // - AVIF: 지울 수 없음 → EXIF·XMP 가 들어 있으면(파일 전체를 봄) null (업로드 거절. 편집기의 "WebP 변환"으로 올리면 다시 그려서 메타데이터가 없음)
-// - GIF : 덧붙은 정보 블록(XMP 등 응용 프로그램 확장·주석)을 지움. 움직이는 GIF 의 반복 설정(NETSCAPE2.0 등)은 남김
+// - GIF : 덧붙은 정보 블록(XMP 등 응용 프로그램 확장·주석)을 지움. 움직이는 GIF 의 반복 설정(NETSCAPE2.0 등)·색 프로필은 남김
 // - JPEG·PNG 의 그림이 끝난 뒤에 덧붙은 내용(휴대폰의 모션 포토 영상·두 번째 사진 등)은 잘라 냄 (거기에 위치 정보가 따로 있을 수 있음)
 // 파일 구조를 끝까지 읽지 못하면(구조가 이상하거나 잘린 파일): 파일 전체에서 메타데이터 표시(Exif·XMP 등)를 찾아,
 // 보이면 null → 업로드를 거절 (위치 정보가 남은 채 저장되지 않게), 없으면 원본 그대로
@@ -117,7 +117,7 @@ function stripJpeg(b) {
   out.keep(0, 2);
   let changed = false;
   let i = 2;
-  const scan = { steps: 0 };
+  const scan = { steps: 0, rst: 0 };
   while (i + 2 <= b.length) {
     if (out.tooMany()) return null; // 표식이 비정상적으로 많음 (일부러 만든 파일)
     if (b[i] !== 0xff) return unsafe(b); // 구조가 이상함
@@ -163,7 +163,7 @@ function stripJpeg(b) {
 }
 
 /**
- * 화상 데이터(SOS 머리 바로 뒤 j 부터)가 끝나는 곳 = 다음 표식의 위치. 못 찾으면 -1, FF 가 비정상적으로 많으면 -2
+ * 화상 데이터(SOS 머리 바로 뒤 j 부터)가 끝나는 곳 = 다음 표식의 위치. 못 찾으면 -1, 채움·재시작 표식이 비정상적으로 많으면 -2
  * 화상 데이터 안의 FF 는 뒤에 00(채움)이나 D0~D7(재시작 표식)만 오므로, 그 밖의 것이 오면 표식의 시작.
  * (FF 는 브라우저 내장 indexOf 로 빠르게 찾음. 보통 사진은 256바이트에 하나꼴)
  */
@@ -171,9 +171,15 @@ function scanEnd(b, j, scan) {
   for (;;) {
     j = b.indexOf(0xff, j);
     if (j < 0 || j + 1 >= b.length) return -1;
-    if (++scan.steps > b.length / 64 + 50000) return -2;
     const m = b[j + 1];
-    if (m === 0x00 || (m >= 0xd0 && m <= 0xd7)) { j += 2; continue; }
+    if (m === 0x00) { // 채움: 보통 사진은 256바이트에 하나꼴 → 64바이트에 하나보다 많으면 일부러 만든 파일
+      if (++scan.steps > b.length / 64 + 50000) return -2;
+      j += 2; continue;
+    }
+    if (m >= 0xd0 && m <= 0xd7) { // 재시작 표식: 블록마다 넣은 사진도 있어(단색에 가까운 큰 사진은 7바이트에 하나꼴) 따로 넉넉히 셈
+      if (++scan.rst > b.length / 3 + 50000) return -2;
+      j += 2; continue;
+    }
     return j; // FF FF(채움)·다른 표식 → 표식 읽기로 돌아감
   }
 }
@@ -216,7 +222,7 @@ function removeExifGps(t) {
 }
 
 // ---------- PNG ----------
-const PNG_DROP = new Set(['eXIf', 'exIf', 'zxIf', 'tEXt', 'zTXt', 'iTXt']);
+const PNG_DROP = new Set(['eXIf', 'exIf', 'zxIf', 'tEXt', 'zTXt', 'iTXt', 'caBX']); // caBX: C2PA(콘텐츠 인증 정보, 촬영 위치 등이 들어 있을 수 있음)
 function stripPng(b) {
   if (ascii(b, 1, 4) !== 'PNG') return b;
   const out = collector(b);
@@ -229,7 +235,7 @@ function stripPng(b) {
     const end = i + 12 + len;
     if (end > b.length) return unsafe(b);
     const type = b[i + 4] === 0x49 && b[i + 5] === 0x44 ? (b[i + 6] === 0x41 ? 'IDAT' : 'ID??') : ascii(b, i + 4, i + 8); // 가장 흔한 IDAT 는 글자로 바꾸지 않고 바로
-    // eXIf: EXIF, exIf·zxIf: 예전 프로그램(ImageMagick 등)이 쓰던 EXIF, tEXt·zTXt·iTXt: 글(XMP 포함)
+    // eXIf: EXIF, exIf·zxIf: 예전 프로그램(ImageMagick 등)이 쓰던 EXIF, tEXt·zTXt·iTXt: 글(XMP 포함), caBX: C2PA
     if (!PNG_DROP.has(type)) out.keep(i, end);
     else changed = true;
     i = end;
@@ -247,15 +253,19 @@ function stripWebp(b) {
   let i = 12;
   let vp8x = null;
   let changed = false;
-  while (i + 8 <= b.length) {
+  // 파일 머리에 적힌 전체 크기(RIFF)까지만 청크로 읽음. 그 뒤에 덧붙은 내용은 버림 (JPEG·PNG 처럼)
+  const riffSize = (b[4] | (b[5] << 8) | (b[6] << 16) | (b[7] << 24)) >>> 0;
+  const limit = Math.min(b.length, 8 + riffSize);
+  if (limit < b.length) changed = true;
+  while (i + 8 <= limit) {
     if (out.tooMany()) return null; // 청크가 비정상적으로 많음
     const fourcc = ascii(b, i, i + 4);
     const size = (b[i + 4] | (b[i + 5] << 8) | (b[i + 6] << 16) | (b[i + 7] << 24)) >>> 0;
     const end = i + 8 + size + (size & 1);
-    if (i + 8 + size > b.length) return unsafe(b);
-    if (fourcc !== 'EXIF' && fourcc !== 'XMP ') {
+    if (i + 8 + size > limit) return unsafe(b);
+    if (fourcc !== 'EXIF' && fourcc !== 'XMP ' && fourcc !== 'C2PA') { // C2PA: 콘텐츠 인증 정보 (촬영 위치 등이 들어 있을 수 있음)
       // VP8X(플래그를 고쳐야 함)만 복사, 나머지는 원본 조각을 그대로 씀
-      if (fourcc === 'VP8X') { vp8x = b.slice(i, Math.min(end, b.length)); out.put(vp8x); } else out.keep(i, Math.min(end, b.length));
+      if (fourcc === 'VP8X') { vp8x = b.slice(i, Math.min(end, limit)); out.put(vp8x); } else out.keep(i, Math.min(end, limit));
     } else {
       changed = true;
     }
@@ -312,7 +322,8 @@ function stripGif(b) {
       if (end === -2) return null;
       if (end < 0) return unsafe(b);
       const app = label === 0xff ? ascii(b, i + 3, i + 3 + Math.min(11, b[i + 2] || 0)) : '';
-      const keep = label === 0xf9 || label === 0x01 || (label === 0xff && (app === 'NETSCAPE2.0' || app === 'ANIMEXTS1.0'));
+      // 남기는 것: 그래픽 제어(움직임)·글자 그림, 반복 설정(NETSCAPE2.0·ANIMEXTS1.0), 색 정보(ICC 색 프로필)
+      const keep = label === 0xf9 || label === 0x01 || (label === 0xff && (app === 'NETSCAPE2.0' || app === 'ANIMEXTS1.0' || app === 'ICCRGBG1012'));
       if (keep) out.keep(i, end); else changed = true;
       i = end;
     } else {

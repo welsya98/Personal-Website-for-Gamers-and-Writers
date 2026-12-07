@@ -6,7 +6,7 @@ import { VERSION } from './version.js';
 import { recordError, errorNotice, errorsPage } from './errors.js';
 import {
   h, loadSite, findCat, categoryName, stars, mbSubstr, excerpt, plainText, firstImageSrc, renderContent,
-  nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, sessionSecret, readSessionSecret, csrfToken, getCookie, countsStaleStmt, ipGroup,
+  nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, sessionSecret, readSessionSecret, csrfToken, getCookie, countsStaleStmt, tooOften,
 } from './lib.js';
 import { HttpError, htmlResponse, redirect, isSecure, requireAdmin, requireCsrf, page, notFound, readForm } from './http.js';
 import { settingsForm, settingsSave, cleanImages } from './settings.js';
@@ -41,10 +41,6 @@ function validLocalDateTime(v) {
   const [y, mo, d, hh, mi] = m.slice(1).map(Number);
   const t = new Date(Date.UTC(y, mo - 1, d, hh, mi));
   return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d && t.getUTCHours() === hh && t.getUTCMinutes() === mi;
-}
-
-function tooLong(html) {
-  return byteLen(html) > MAX_CONTENT_BYTES;
 }
 
 // D1 은 한 줄(글 하나)이 2MB 를 넘으면 저장하지 못함 → 본문 + 검색용 본문이 이 안에 들어가게
@@ -242,7 +238,7 @@ async function homeSave(c) {
   const f = await readForm(c);
   await requireCsrf(c, f.get('csrf'));
   const content = String(f.get('content') ?? '');
-  if (tooLong(content)) return homeForm(c, content, [TOO_LONG_MSG]);
+  if (byteLen(content) > MAX_CONTENT_BYTES) return homeForm(c, content, [TOO_LONG_MSG]);
   await setSetting(c.env, HOME_KEY, content);
   return redirect('/#saved'); // #saved: 저장이 끝났다는 표시 → 편집기의 임시 저장본을 지움 (site.js)
 }
@@ -286,26 +282,10 @@ function markQuery(text, q) {
   return out + h(t.slice(i));
 }
 
-// 방문자 검색 횟수 제한: 검색은 글 전체를 훑어 D1 읽기 사용량이 많으므로, 같은 곳(IP)에서 1분에 30번까지.
-// 이 서버(Cloudflare 의 한 처리 단위)의 메모리에만 잠깐 셈 (DB 에 쓰지 않음 → 비용 없음. 서버가 여럿이면 각자 셈)
+// 방문자 검색 횟수 제한: 검색과 아주 깊은 쪽은 글을 많이 훑어 D1 읽기 사용량이 많으므로, 같은 곳(IP)에서 1분에 30번까지 (lib.js 의 tooOften)
 const SEARCH_LIMIT = 30;
 const DEEP_ROWS = 300; // 목록에서 앞의 글을 이만큼 이상 건너뛰는 쪽(깊은 쪽)도 검색처럼 횟수를 셈
-const searchHits = new Map();
-function searchTooOften(request) {
-  // 로그인·댓글 제한처럼 IPv6 는 같은 회선 묶음(/64)으로 셈 (주소를 바꿔 가며 피하지 못하게)
-  const ip = ipGroup(request.headers.get('CF-Connecting-IP') || '');
-  if (!ip) return false;
-  const now = Date.now();
-  if (searchHits.size > 5000) {
-    // 메모리가 계속 늘지 않게: 1분 넘게 검색하지 않은 곳부터 지움 (모두 지우면 그 순간 모든 제한이 풀리므로)
-    for (const [k, ts] of searchHits) if (!(now - ts[ts.length - 1] < 60e3)) searchHits.delete(k);
-    for (const k of searchHits.keys()) { if (searchHits.size <= 4000) break; searchHits.delete(k); }
-  }
-  const recent = (searchHits.get(ip) || []).filter((t) => now - t < 60e3);
-  recent.push(now);
-  searchHits.set(ip, recent);
-  return recent.length > SEARCH_LIMIT;
-}
+const searchTooOften = (request) => tooOften('search', request, SEARCH_LIMIT);
 
 async function listPage(c) {
   const p = c.url.searchParams;
@@ -476,7 +456,8 @@ async function postPage(c) {
   let seenCookie = null;
   const seen = (getCookie(c.request, 'site_seen') || '').split('.').filter((x) => /^\d+$/.test(x));
   const ua = c.request.headers.get('User-Agent') || '';
-  if (c.request.method === 'GET' && !c.session.admin && !NOT_A_VISITOR.test(ua) && ua.length >= 10 && !seen.includes(String(post.id))) {
+  // (같은 곳(IP)에서 1분에 30번 넘게 새로 세게 하는 요청은 세지 않음: 쿠키 없이 반복 요청해 조회수를 부풀리거나 D1 쓰기 한도를 쓰지 못하게)
+  if (c.request.method === 'GET' && !c.session.admin && !NOT_A_VISITOR.test(ua) && ua.length >= 10 && !seen.includes(String(post.id)) && !tooOften('view', c.request, 30)) {
     await countView(c.env, post.id);
     views += 1;
     seen.push(String(post.id));
@@ -676,6 +657,7 @@ async function writeForm(c, post = null, errors = []) {
       data-game-cats="${h(JSON.stringify(gameCats))}"
       data-novel-cats="${h(JSON.stringify(novelCats))}">
   <input type="hidden" name="csrf" value="${h(c.csrf)}">
+  ${id ? '' : `<input type="hidden" name="submit_id" value="${randomHex(16)}">`}
   <input type="hidden" id="content-field" value="${h(post.content)}">
 
   ${errors.map((e) => `<p class="error">${h(e)}</p>`).join('')}
@@ -797,15 +779,25 @@ async function writeSave(c) {
   const vals = Object.values(data);
   let newId = id;
   // 글 저장과 "글 수 다시 세기" 표시를 한 묶음으로 (카테고리·비공개가 바뀌면 메뉴의 글 수도 바뀌므로)
+  // 새 글: 글쓰기 화면마다 붙은 일회용 번호(submit_id)로, 같은 화면에서 두 번 보낸 저장(느린 연결에서 저장 버튼을 다시 누름 등)은
+  // 새 글을 또 만들지 않음 → 한 묶음 안에서 "이 번호로 이미 저장했는지" 확인하고 넣음 (동시에 와도 하나만)
+  const tok = /^[0-9a-f]{32}$/.test(String(f.get('submit_id') || '')) ? String(f.get('submit_id')) : '';
   const save = id
     ? c.env.DB.prepare(`UPDATE posts SET ${cols.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...vals, id)
-    : c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...vals);
+    : tok
+      ? c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) SELECT ${cols.map(() => '?').join(', ')}
+          WHERE NOT EXISTS (SELECT 1 FROM settings WHERE k = 'submit_tok' AND v = ?)`).bind(...vals, tok)
+      : c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...vals);
+  const tokStmts = !id && tok ? [
+    c.env.DB.prepare("INSERT INTO settings (k, v) VALUES ('submit_tok', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(tok),
+    c.env.DB.prepare("INSERT INTO settings (k, v) VALUES ('submit_post', (SELECT CAST(MAX(id) AS TEXT) FROM posts)) ON CONFLICT(k) DO UPDATE SET v = excluded.v"),
+  ] : [];
   // 회차를 다른 작품·카테고리로 옮겼으면, 회차가 하나도 안 남은 원래 작품의 정보도 정리
   const leftSeries = old && old.series && (old.series !== data.series || old.category !== data.category);
   // 이 글이 쓰는 이미지 기록 (비공개 글 사진 보호·안 쓰는 사진 정리용): 글 저장과 같은 묶음으로
   const imgs = postImagesStmts(c.env, id || null, data.content, data.thumb, data.is_private);
-  const [r] = await c.env.DB.batch([save, ...imgs, countsStaleStmt(c.env), ...(leftSeries ? [seriesInfoCleanupStmt(c.env)] : [])]);
-  if (!id) newId = r.meta.last_row_id;
+  const [r] = await c.env.DB.batch([save, ...imgs, countsStaleStmt(c.env), ...(leftSeries ? [seriesInfoCleanupStmt(c.env)] : []), ...tokStmts]);
+  if (!id) newId = r.meta.changes ? r.meta.last_row_id : parseInt(await getSetting(c.env, 'submit_post'), 10); // 두 번째로 온 같은 저장 → 처음 저장된 글로
   return redirect(`/post?id=${newId}#saved`); // #saved: 저장이 끝났다는 표시 → 편집기의 임시 저장본을 지움 (site.js)
 }
 

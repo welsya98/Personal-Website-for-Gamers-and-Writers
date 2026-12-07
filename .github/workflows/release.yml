@@ -17,6 +17,8 @@ permissions:
 jobs:
   test:
     uses: ./.github/workflows/test.yml
+    permissions:
+      contents: read   # 시험(설치 스크립트·브라우저 실행)에는 쓰기 권한을 주지 않음
 
   build:
     needs: test

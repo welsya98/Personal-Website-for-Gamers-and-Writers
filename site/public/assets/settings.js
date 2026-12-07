@@ -282,10 +282,11 @@
         r.querySelector('.cat-novel').checked = !!x.novel;
         return r;
       });
-      if (!order.length) return; // 남겨 둔 내용이 이상함 → 카테고리는 그대로
-      Object.keys(byKey).forEach(function (k) { removedWithPosts += parseInt(byKey[k].dataset.count, 10) || 0; byKey[k].remove(); });
-      order.forEach(function (r) { list.appendChild(r); });
-      refreshMove();
+      if (order.length) { // 비어 있으면 남겨 둔 내용이 이상함 → 카테고리는 그대로 두고 나머지 칸만
+        Object.keys(byKey).forEach(function (k) { removedWithPosts += parseInt(byKey[k].dataset.count, 10) || 0; byKey[k].remove(); });
+        order.forEach(function (r) { list.appendChild(r); });
+        refreshMove();
+      }
       window.siteUnsaved.fill(form, d.f || {});
       if (favInput) favShow(favInput.value);
     });

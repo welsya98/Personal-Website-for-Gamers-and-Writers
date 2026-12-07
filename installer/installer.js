@@ -111,11 +111,14 @@ async function ghGet(url, what) {
 /** 릴리스의 update.json 을 받아 서명·형식 확인. version 이 없으면 최신 릴리스 */
 async function signedManifest(s, version) {
   const base = version ? `${s.github}/${REPO}/releases/download/v${version}/` : `${s.github}/${REPO}/releases/latest/download/`;
-  const [bytes, sig] = await Promise.all([ghGet(base + 'update.json', '설치 파일 정보'), ghGet(base + 'update.json.sig', '서명 파일')]);
-  if (!bytes) throw new InstallError('공개된 릴리스를 찾지 못했습니다. 잠시 후 다시 시도하세요.');
-  if (!sig) throw new InstallError('릴리스에 서명 파일(update.json.sig)이 없습니다. 제작자가 서명을 올리기 전일 수 있습니다.');
-  if (!(await verifySignature(bytes, new TextDecoder().decode(sig), s.publicKey))) {
-    throw new InstallError('설치 파일의 서명이 맞지 않아 설치하지 않습니다. (제작자가 서명한 파일이 아니거나 파일이 바뀌었습니다)');
+  let bytes, sig;
+  // 두 파일을 따로 받으므로, 최신 릴리스를 받는 사이에 새 릴리스가 공개되면 서로 다른 릴리스의 파일이 섞일 수 있음 → 서명이 안 맞으면 한 번 더
+  for (let attempt = 0; ; attempt++) {
+    [bytes, sig] = await Promise.all([ghGet(base + 'update.json', '설치 파일 정보'), ghGet(base + 'update.json.sig', '서명 파일')]);
+    if (!bytes) throw new InstallError('공개된 릴리스를 찾지 못했습니다. 잠시 후 다시 시도하세요.');
+    if (!sig) throw new InstallError('릴리스에 서명 파일(update.json.sig)이 없습니다. 제작자가 서명을 올리기 전일 수 있습니다.');
+    if (await verifySignature(bytes, new TextDecoder().decode(sig), s.publicKey)) break;
+    if (attempt >= 1 || version) throw new InstallError('설치 파일의 서명이 맞지 않아 설치하지 않습니다. (제작자가 서명한 파일이 아니거나 파일이 바뀌었습니다)');
   }
   let m;
   try { m = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new InstallError('설치 파일 정보를 읽지 못했습니다.'); }

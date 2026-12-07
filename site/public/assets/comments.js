@@ -85,4 +85,9 @@
     var b = form.querySelector('button[type=submit]');
     if (b) { if (b.disabled) { e.preventDefault(); return; } setTimeout(function () { b.disabled = true; }, 0); }
   });
+  // 뒤로 가기로 돌아온 화면(브라우저가 보관해 둔 화면)에서는 막아 둔 등록 버튼을 다시 풀어 줌
+  window.addEventListener('pageshow', function (e) {
+    if (!e.persisted) return;
+    document.querySelectorAll('form button[type=submit]:disabled').forEach(function (b) { b.disabled = false; });
+  });
 })();
