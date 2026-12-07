@@ -65,10 +65,19 @@ export function prepareBuildDir(top, dest) {
   return { config: BUILD_CONFIG, compat };
 }
 
-/** 화면에 찍기 전에 터미널 제어 문자·글자 방향을 바꾸는 보이지 않는 문자를 ? 로 바꿈 (줄바꿈은 keepNewline 일 때만 남김) */
+/** 화면에 찍기 전에 터미널 제어 문자·글자 방향을 바꾸는 문자·자리만 차지하는 보이지 않는 문자(한글 채움 문자 등)를 ? 로 바꿈 (줄바꿈은 keepNewline 일 때만 남김) */
 export function safeText(s, keepNewline = false) {
   const re = keepNewline
-    ? /[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g
-    : /[\x00-\x1f\x7f-\x9f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+    ? /[\x00-\x09\x0b-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]/g
+    : /[\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]/g;
   return String(s).replace(re, '?');
+}
+
+/**
+ * GitHub compare/<커밋>...main 의 결과로 그 커밋이 main 의 기록에 들어 있는지.
+ * status 는 "main 이 그 커밋보다 어떤가": identical(같음)·ahead(main 이 그 커밋을 포함하고 더 나아감)만 통과.
+ * behind(그 커밋이 main 에 없는 더 새 커밋)·diverged(갈라짐)는 거부
+ */
+export function commitInMain(cmp) {
+  return !!cmp && (cmp.status === 'identical' || cmp.status === 'ahead') && cmp.behind_by === 0;
 }

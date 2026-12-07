@@ -204,6 +204,7 @@ test('서명 도구: 필요한 일반 파일만 새 폴더로 복사하고 최�
   // 화면에 찍는 글자: 터미널 제어 문자·글자 방향 문자를 지움
   assert.equal(safeText('a\x1b[2K\r✓ b‮c\n'), 'a?[2K?✓ b?c?');
   assert.equal(safeText('a\nb\x1b', true), 'a\nb?');
+  assert.equal(safeText('a\u3164\u3164\u2800b\uffa0'), 'a???b?'); // 자리만 차지하는 보이지 않는 글자(한글 채움 등)
 });
 
 test('파일 목록: 같은 파일이 두 번 있으면 거부', async () => {
@@ -487,6 +488,29 @@ test('WebP: 전체 크기 뒤에 덧붙은 내용·C2PA 청크를 지움 / PNG: 
   assert.equal(stripMetadata(gif, 'gif'), gif);
 });
 
+test('IP 묶음: IPv6 는 기본 /64, 댓글은 /48 로', async () => {
+  const { ipGroup } = await import('../site/src/lib.js');
+  assert.equal(ipGroup('2001:db8:1:2:3:4:5:6'), '2001:db8:1:2::/64');
+  assert.equal(ipGroup('2001:db8:1:2:3:4:5:6', 48), '2001:db8:1::/48');
+  assert.equal(ipGroup('2001:db8:1:ffff::9', 48), ipGroup('2001:db8:1:2::1', 48));
+  assert.equal(ipGroup('203.0.113.5', 48), '203.0.113.5');
+});
+
+test('사진: WebP 끝 채움 바이트를 뺀 크기·옛 META 청크, JPEG "Exif\\0\\xFF" EXIF 도 처리', () => {
+  const webp = Buffer.from(fixture('clean.webp'));
+  // 마지막 청크 길이가 홀수(3)라 채움 1바이트가 붙는데, 전체 크기에는 그 바이트를 빼고 적은 파일: 고치지 않고 그대로 둠
+  const chunk = Buffer.concat([Buffer.from('ZZZZ'), Buffer.from([3, 0, 0, 0]), Buffer.from('abc'), Buffer.from([0])]);
+  const f = Buffer.concat([webp, chunk]); f.writeUInt32LE(webp.length - 8 + 8 + 3, 4); // 채움 바이트는 크기에 넣지 않음
+  assert.equal(stripMetadata(new Uint8Array(f), 'webp').length, f.length);
+  const meta = Buffer.concat([Buffer.from('META'), Buffer.from([4, 0, 0, 0]), Buffer.from('gps!')]);
+  const withMeta = Buffer.concat([webp, meta]); withMeta.writeUInt32LE(withMeta.length - 8, 4);
+  assert.equal(sha(stripMetadata(new Uint8Array(withMeta), 'webp')), sha(webp));
+  const gps = Buffer.from(fixture('gps.jpg'));
+  const i = gps.indexOf(Buffer.from('Exif\0\0', 'latin1')); const ff = Buffer.from(gps); ff[i + 5] = 0xff;
+  const out = Buffer.from(stripMetadata(new Uint8Array(ff), 'jpg'));
+  assert.ok(out.length && sha(out) !== sha(ff)); // GPS 를 지운 사본
+});
+
 test('방문자 요청 횟수 제한(tooOften): 1분에 한도까지, 넘은 뒤의 요청은 기억하지 않음', async () => {
   const { tooOften } = await import('../site/src/lib.js');
   const req = (ip) => new Request('https://a.example/', { headers: { 'CF-Connecting-IP': ip } });
@@ -495,6 +519,15 @@ test('방문자 요청 횟수 제한(tooOften): 1분에 한도까지, 넘은 뒤
   for (let i = 0; i < 100; i++) assert.equal(tooOften(name, req('2001:db8::' + (i + 2)), 3), true); // 같은 /64 묶음
   assert.equal(tooOften(name, req('203.0.113.5'), 3), false); // 다른 곳은 따로
   assert.equal(tooOften('other-' + name, req('2001:db8::1'), 3), false); // 이름마다 따로
+});
+
+test('서명 도구: main 의 기록에 든 커밋인지 (GitHub compare/<커밋>...main 결과 읽기)', async () => {
+  const { commitInMain } = await import('../tools/sign-config.mjs');
+  assert.equal(commitInMain({ status: 'identical', ahead_by: 0, behind_by: 0 }), true);  // main 의 최신 커밋
+  assert.equal(commitInMain({ status: 'ahead', ahead_by: 5, behind_by: 0 }), true);      // main 에 든 예전 커밋 (실제 응답)
+  assert.equal(commitInMain({ status: 'behind', ahead_by: 0, behind_by: 2 }), false);    // main 위에 얹었지만 main 에 없는 커밋 (다른 브랜치·포크)
+  assert.equal(commitInMain({ status: 'diverged', ahead_by: 3, behind_by: 1 }), false);
+  assert.equal(commitInMain(null), false);
 });
 
 test('서명 도구: 버전·저장소·커밋 정보가 이상한 update.json 은 인터넷에 묻기 전에 거부', async () => {

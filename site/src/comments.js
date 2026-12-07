@@ -222,7 +222,9 @@ export async function handleComment(c) {
 
   const db = c.env.DB;
   const now = nowKst();
-  const ip = await ipHash(c.request, await ipSaltOf(c), 'comment');
+  // 댓글은 IPv6 를 더 크게(/48) 묶어서 셈: 서버 하나로도 /64 묶음을 수없이 받을 수 있어, /64 로 세면 주소를 바꿔 가며 사이트 전체 한도를 채울 수 있음
+  // (집·휴대폰 회선은 보통 /56~/64 를 받으므로 /48 안에 다른 사람이 함께 있을 일은 드묾)
+  const ip = await ipHash(c.request, await ipSaltOf(c), 'comment', 48);
 
   if (action === 'create') {
     if (f.get('website')) return go(back); // 스팸 로봇용 숨은 칸에 값이 있으면 조용히 무시
@@ -239,18 +241,25 @@ export async function handleComment(c) {
     if (Array.from(pw).length < PW_MIN) return fail('pwshort');
     if ([adminName(c), '관리자', '운영자', 'admin'].some((x) => x.toLowerCase() === name.toLowerCase())) return fail('name');
 
+    // 같은 곳에서 1분에 10번 넘게 쓰면 DB 에 닿기 전에 거절 (자기 댓글을 지워 가며 아래 10분 한도를 되풀이해 D1 쓰기 한도를 쓰지 못하게)
+    if (tooOften('cmtnew', c.request, 10)) return fail('rate');
     // 도배 제한: 먼저 가볍게 세어 이미 넘었으면 비밀번호 해시(CPU 를 씀)를 만들기 전에 거절
     const recent = await db.prepare('SELECT COUNT(*) AS n FROM comments WHERE ip_hash = ? AND created_at >= ?').bind(ip, minutesAgo(RATE_WINDOW_MIN)).first();
     if (recent.n >= RATE_LIMIT) return fail('rate');
     const since = minutesAgo(RATE_WINDOW_MIN);
-    const globalOk = `COALESCE((SELECT created_at FROM comments WHERE is_admin = 0 ORDER BY id DESC LIMIT 1 OFFSET ${GLOBAL_LIMIT - 1}), '') < ?`;
-    if (!(await db.prepare(`SELECT ${globalOk} AS ok`).bind(since).first()).ok) return fail('busy');
+    // 사이트 전체 한도가 차도, 이 한도 기간 전부터 댓글을 달아 온 곳(단골)은 씀 → 새 주소로 한도를 채워 진짜 방문자를 막는 것을 줄임
+    const globalOk = `(COALESCE((SELECT created_at FROM comments WHERE is_admin = 0 ORDER BY id DESC LIMIT 1 OFFSET ${GLOBAL_LIMIT - 1}), '') < ?
+      OR EXISTS (SELECT 1 FROM comments WHERE ip_hash = ? AND created_at < ?))`;
+    if (!(await db.prepare(`SELECT ${globalOk} AS ok`).bind(since, ip, since).first()).ok) return fail('busy');
     // 저장할 때 다시 한 번: 개수 세기와 저장을 한 문장으로 (따로 하면 동시에 보낸 댓글들이 모두 "아직 0개"를 보고 통과함)
     const r = await db.prepare(
       `INSERT INTO comments (post_id, name, pw_hash, content, is_secret, ip_hash, created_at)
        SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM comments WHERE ip_hash = ? AND created_at >= ?) < ? AND ${globalOk}`
-    ).bind(postId, name, await hashPassword(pw), content, f.get('secret') ? 1 : 0, ip, now, ip, since, RATE_LIMIT, since).run();
-    if (!r.meta.changes) return fail('rate');
+    ).bind(postId, name, await hashPassword(pw), content, f.get('secret') ? 1 : 0, ip, now, ip, since, RATE_LIMIT, since, ip, since).run();
+    if (!r.meta.changes) { // 동시에 온 댓글로 한도가 찬 경우: 어느 한도인지 다시 보고 알맞은 안내를
+      const again = await db.prepare(`SELECT ${globalOk} AS ok`).bind(since, ip, since).first();
+      return fail(again.ok ? 'rate' : 'busy');
+    }
     return go(back, '#c' + r.meta.last_row_id);
   }
 

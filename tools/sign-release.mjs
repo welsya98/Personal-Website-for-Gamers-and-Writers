@@ -32,7 +32,7 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { prepareBuildDir, safeText } from './sign-config.mjs';
+import { prepareBuildDir, safeText, commitInMain } from './sign-config.mjs';
 
 const args = process.argv.slice(2);
 const noRebuild = args.includes('--no-rebuild');
@@ -97,7 +97,9 @@ if (!/^\d+\.\d+\.\d+$/.test(manifest.version || '')) fail('❌ 서명하지 않�
   const [c, head, cmp] = [await gh(`commits/${manifest.commit}`), await gh('commits/main'), await gh(`compare/${manifest.commit}...main`)];
   const isHead = head.sha === manifest.commit;
   // main 의 기록에 들어 있는 커밋인지 (GitHub 은 이 저장소를 복사해 간 다른 저장소(포크)의 커밋도 같은 주소로 보여 줄 수 있음)
-  if (cmp.status !== 'identical' && cmp.status !== 'behind') {
+  // compare/<커밋>...main 의 status 는 "main 이 그 커밋보다 어떤가": 같으면 identical, main 이 그 커밋을 포함하고 더 나아갔으면 ahead.
+  // behind(그 커밋이 main 보다 앞섬 = main 에 없음)·diverged(갈라짐)는 거부
+  if (!commitInMain(cmp)) {
     fail(`❌ 서명하지 않았습니다: 이 릴리스의 커밋(${manifest.commit.slice(0, 7)})이 main 의 기록에 없습니다.`);
   }
   if (!isHead && !allowOld) {
@@ -107,7 +109,7 @@ if (!/^\d+\.\d+\.\d+$/.test(manifest.version || '')) fail('❌ 서명하지 않�
   say(`\n이번 릴리스: 버전 ${manifest.version}`);
   const who = (p) => safeText(`${p?.name || '?'} <${p?.email || '?'}>`).slice(0, 80);
   say(`  커밋   ${manifest.commit.slice(0, 7)}  (${safeText(String(c.commit?.committer?.date || '').replace('T', ' ').slice(0, 16))})`);
-  say(`  작성자 ${who(c.commit?.author)} · 올린 사람 ${who(c.commit?.committer)}`);
+  say(`  작성자 ${who(c.commit?.author)} · 올린 사람 ${who(c.commit?.committer)}  (커밋에 적힌 이름이라 누구나 꾸밀 수 있음: 참고만)`);
   // 메시지는 첫 줄만, 공백을 하나로 줄여서 (긴 공백으로 줄을 넘겨 가짜 ✓ 줄처럼 보이게 하지 못하게)
   say(`  메시지 ${safeText(String(c.commit?.message || '').split('\n')[0]).replace(/\s+/g, ' ').slice(0, 100)}`);
   say(isHead ? '  ✓ main 의 최신 커밋입니다.' : `  ⚠️ main 의 최신 커밋이 아닙니다 (main 최신: ${String(head.sha).slice(0, 7)}). --allow-old-commit 으로 일부러 허용했습니다.`);

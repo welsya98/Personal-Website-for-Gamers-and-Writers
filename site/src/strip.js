@@ -141,7 +141,7 @@ function stripJpeg(b) {
       i = next;
       continue;
     }
-    if (marker === 0xe1 && ascii(payload, 0, 6) === 'Exif\0\0') {
+    if (marker === 0xe1 && ascii(payload, 0, 5) === 'Exif\0') { // 보통 'Exif\0\0' (둘째 0 대신 FF 를 쓰는 드문 프로그램도 있음)
       const clean = b.slice(i, end); // 복사본에서 GPS만 지움 (EXIF 블록은 최대 64KB 라 복사해도 가벼움)
       const r = removeExifGps(clean.subarray(4 + 6));
       if (r !== 0) changed = true;
@@ -255,7 +255,7 @@ function stripWebp(b) {
   let changed = false;
   // 파일 머리에 적힌 전체 크기(RIFF)까지만 청크로 읽음. 그 뒤에 덧붙은 내용은 버림 (JPEG·PNG 처럼)
   const riffSize = (b[4] | (b[5] << 8) | (b[6] << 16) | (b[7] << 24)) >>> 0;
-  const limit = Math.min(b.length, 8 + riffSize);
+  const limit = Math.min(b.length, 8 + riffSize + (riffSize & 1)); // 크기가 홀수면 끝의 채움 1바이트까지 (그 바이트를 빼고 적는 프로그램도 있음)
   if (limit < b.length) changed = true;
   while (i + 8 <= limit) {
     if (out.tooMany()) return null; // 청크가 비정상적으로 많음
@@ -263,7 +263,7 @@ function stripWebp(b) {
     const size = (b[i + 4] | (b[i + 5] << 8) | (b[i + 6] << 16) | (b[i + 7] << 24)) >>> 0;
     const end = i + 8 + size + (size & 1);
     if (i + 8 + size > limit) return unsafe(b);
-    if (fourcc !== 'EXIF' && fourcc !== 'XMP ' && fourcc !== 'C2PA') { // C2PA: 콘텐츠 인증 정보 (촬영 위치 등이 들어 있을 수 있음)
+    if (fourcc !== 'EXIF' && fourcc !== 'XMP ' && fourcc !== 'C2PA' && fourcc !== 'META') { // C2PA: 콘텐츠 인증 정보, META: 아주 옛날 형식의 EXIF (촬영 위치 등이 들어 있을 수 있음)
       // VP8X(플래그를 고쳐야 함)만 복사, 나머지는 원본 조각을 그대로 씀
       if (fourcc === 'VP8X') { vp8x = b.slice(i, Math.min(end, limit)); out.put(vp8x); } else out.keep(i, Math.min(end, limit));
     } else {

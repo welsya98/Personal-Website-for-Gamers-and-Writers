@@ -424,16 +424,20 @@ async function startSite() {
     d1(`UPDATE settings SET v = '' WHERE k IN ('update_job', 'update_rollback')`);
     // 배포는 됐는데 버튼 쪽 응답을 받기 전에 창을 닫은 경우: 새 코드로 처음 들어온 요청이 업데이트 기록을 마무리 (동시에 와도 한 줄)
     {
-      const before = JSON.parse(JSON.parse(d1(`SELECT v FROM settings WHERE k = 'update_history'`))[0].results[0].v).length;
       d1(`UPDATE settings SET v = '0.9.7' WHERE k = 'code_version'`);
       d1(`INSERT INTO settings (k, v) VALUES ('update_job', '{"version":"${CUR}","chunks":[],"next":0,"from":"0.9.7","prev":"v-closed","deployingAt":${Date.now()}}') ON CONFLICT(k) DO UPDATE SET v = excluded.v`);
       await Promise.all(Array.from({ length: 4 }, () => fetch(B + '/')));
       const hist = JSON.parse(JSON.parse(d1(`SELECT v FROM settings WHERE k = 'update_history'`))[0].results[0].v);
       const jobLeft = JSON.parse(d1(`SELECT v FROM settings WHERE k = 'update_job'`))[0].results[0].v;
       check('창을 닫아 버튼 쪽 기록이 빠져도 새 코드가 업데이트 기록을 한 줄 남기고 작업 기록을 지움',
-        hist.length === Math.min(10, before + 1) && hist[0].from === '0.9.7' && hist[0].to === CUR && hist[0].prev === 'v-closed' && !hist[0].manual && jobLeft === '', JSON.stringify(hist[0]));
+        hist.filter((x) => x.prev === 'v-closed').length === 1 && hist[0].from === '0.9.7' && hist[0].to === CUR && hist[0].prev === 'v-closed' && !hist[0].manual && jobLeft === '', JSON.stringify(hist[0]));
       await A.goto(B + '/settings/update');
       check('그 업데이트로 되돌리기 버튼이 나옴', (await A.locator('[data-update-rollback]').innerText()).includes('0.9.7'));
+      // 1.2.6 이하의 예전 업데이트 기능이 같은 기록을 한 번 더 남겨도(두 줄) 화면·되돌리기는 한 줄로 봄
+      const dup = JSON.stringify(hist[0]);
+      d1(`UPDATE settings SET v = '[${dup},' || substr(v, 2) WHERE k = 'update_history'`);
+      await A.goto(B + '/settings/update');
+      check('바로 이어진 같은 업데이트 기록은 한 줄로', (await A.locator('.update-history li', { hasText: `0.9.7 → ${CUR}` }).count()) === 1);
     }
     // 배포가 퍼지는 동안 예전 코드가 요청을 받아도, 이미 적힌 더 새 버전을 덮어쓰거나 "직접 배포" 줄을 남기지 않음
     d1(`UPDATE settings SET v = '99.0.0' WHERE k = 'code_version'`);

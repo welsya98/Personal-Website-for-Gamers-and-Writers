@@ -83,7 +83,11 @@
     }
     // 같은 버튼 두 번 누름 방지
     var b = form.querySelector('button[type=submit]');
-    if (b) { if (b.disabled) { e.preventDefault(); return; } setTimeout(function () { b.disabled = true; }, 0); }
+    if (b) {
+      if (b.disabled) { e.preventDefault(); return; }
+      setTimeout(function () { b.disabled = true; }, 0);
+      setTimeout(function () { b.disabled = false; }, 15000); // 보내기를 멈췄거나 연결이 끊겨 다음 화면이 뜨지 않아도 15초 뒤 다시 누를 수 있게
+    }
   });
   // 뒤로 가기로 돌아온 화면(브라우저가 보관해 둔 화면)에서는 막아 둔 등록 버튼을 다시 풀어 줌
   window.addEventListener('pageshow', function (e) {

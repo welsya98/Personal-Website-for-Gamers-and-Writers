@@ -208,7 +208,12 @@ async function loadJob(env) {
 const saveJob = (env, job) => setSetting(env, JOB_KEY, job ? JSON.stringify(job) : '');
 
 async function history(env) {
-  try { const v = JSON.parse((await getSetting(env, HISTORY_KEY)) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+  let v;
+  try { v = JSON.parse((await getSetting(env, HISTORY_KEY)) || '[]'); } catch { return []; }
+  if (!Array.isArray(v)) return [];
+  // 바로 이어진 같은 업데이트 기록(업데이트 전·후 버전과 되돌릴 곳이 같음)은 하나로:
+  // 1.2.6 이하의 업데이트 기능은 기록을 조건 없이 남겨서, 새 코드가 먼저 남긴 기록(recordDeploy)과 두 줄이 될 수 있음
+  return v.filter((x, i) => !(i > 0 && x && v[i - 1] && x.from === v[i - 1].from && x.to === v[i - 1].to && x.prev === v[i - 1].prev && !x.manual && x.to !== 'rollback'));
 }
 
 /**
@@ -268,7 +273,7 @@ async function doCheck(c, s) {
   // 서명까지 확인한 새 버전 정보를 적어 둠 → 설치 시작 때 다시 받아 확인하지 않음 (요청 하나의 CPU 를 줄임)
   // (받은 그대로의 글자와 서명을 적어 둠 → 설치 시작 때 서명을 다시 확인하므로, DB 의 이 값을 누가 고쳐도 다른 파일이 설치되지 않음)
   if (newer) await setSetting(c.env, MANIFEST_KEY, JSON.stringify({ text: got.text, sig: got.sig }));
-  return { ...out, latest: m.version, newer, notes };
+  return { ...out, latest: m.version, newer, older: compareVersions(m.version, VERSION) < 0, notes };
 }
 
 async function doStart(c, s, body = {}) {
@@ -525,7 +530,7 @@ const UPDATE_CSS = `
 .update-notes .notes-body h3, .update-notes .notes-body h4 { font-size: 15px; margin: 12px 0 4px; }
 .update-notes .notes-body > :first-child { margin-top: 0; }
 .update-notes .notes-body p { margin: 6px 0; }
-.update-notes .notes-body ul { margin: 4px 0; padding-left: 20px; }
+.update-notes .notes-body ul, .update-notes .notes-body ol { margin: 4px 0; padding-left: 20px; }
 .update-notes .notes-body code { font-family: inherit; font-size: 13px; background: rgba(127, 127, 127, .15); padding: 1px 4px; border-radius: 4px; }
 .update-notes .notes-body hr { border: 0; border-top: 1px solid var(--line, #ddd); margin: 10px 0; }
 .update-history { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.8; }

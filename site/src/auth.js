@@ -26,11 +26,7 @@ export async function login(c) {
     // 전에 이 브라우저로 로그인에 성공한 적이 있으면(믿는 기기 표시) 전체 잠금은 건너뜀 → 공격자가 관리자를 계속 묶어 두지 못하게
     const trusted = await isTrustedDevice(c.request, sessionSecret(c.site));
     const r = await checkAdminPassword(c, f.get('password'), await ipHash(c.request, await ipSaltOf(c), 'login'), trusted);
-    if (r.ok) {
-      const res = redirect(next, { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) });
-      res.headers.append('Set-Cookie', await makeTrustCookie(c.env, isSecure(c.request)));
-      return res;
-    }
+    if (r.ok) return withTrust(c, redirect(next, { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) }));
     err = r.wasLocked ? '로그인 시도가 너무 많습니다. 10분 후 다시 시도하세요.'
       : r.left <= 0 ? '비밀번호를 5번 틀렸습니다. 10분 후 다시 시도하세요.'
       : `비밀번호가 올바르지 않습니다. (${r.left}번 더 틀리면 10분간 잠깁니다)`;
@@ -131,7 +127,13 @@ export async function changePassword(c) {
   if (!r.ok) return back(r.left <= 0 ? 'locked' : 'wrong');
   // 새 비밀번호와 새 로그인 비밀값을 한 묶음으로 (비밀번호만 바뀌고 다른 기기 로그인이 남는 일이 없게)
   await c.env.DB.batch([upsertStmt(c.env, 'admin_hash', await hashPassword(pw)), upsertStmt(c.env, 'secret', randomHex(32))]);
-  return redirect('/settings?pwchanged=1#manage', { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) });
+  return withTrust(c, redirect('/settings?pwchanged=1#manage', { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) }));
+}
+
+/** 비밀값을 바꾼 뒤에도 로그인을 유지하는 이 브라우저에는 믿는 기기 표시도 새 비밀값으로 다시 줌 (옛 표시는 무효가 되므로) */
+async function withTrust(c, res) {
+  res.headers.append('Set-Cookie', await makeTrustCookie(c.env, isSecure(c.request)));
+  return res;
 }
 
 /**
@@ -145,8 +147,8 @@ export async function logoutAllDevices(c) {
   await requireCsrf(c, f.get('csrf'));
   await setSetting(c.env, 'secret', randomHex(32));
   const keepThis = f.get('keep_this') === '1';
-  return redirect(keepThis ? '/settings?loggedout=1#manage' : '/',
-    { 'Set-Cookie': keepThis ? await makeSessionCookie(c.env, isSecure(c.request)) : clearSessionCookie(isSecure(c.request)) });
+  if (!keepThis) return redirect('/', { 'Set-Cookie': clearSessionCookie(isSecure(c.request)) });
+  return withTrust(c, redirect('/settings?loggedout=1#manage', { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) }));
 }
 
 /**

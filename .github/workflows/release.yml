@@ -11,8 +11,10 @@ on:
         description: '버전 (예: 1.0.0) — site/src/version.js 의 VERSION 과 같아야 합니다'
         required: true
 
+# 기본은 읽기만. 릴리스를 올리는 마지막 작업(publish)에만 쓰기 권한을 줌
+# (서버 코드를 묶는 작업은 외부 도구(wrangler·esbuild)를 돌리므로, 그 작업에는 쓰기 권한이 있는 토큰이 없게)
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:
@@ -23,6 +25,8 @@ jobs:
   build:
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       CI: true
       WRANGLER_SEND_METRICS: false
@@ -30,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4 (바뀌지 않게 커밋으로 고정)
         with:
-          persist-credentials: false   # 쓰기 권한이 있는 토큰을 git 설정에 남기지 않음 (릴리스 올리기 단계에만 따로 줌)
+          persist-credentials: false   # 토큰을 git 설정에 남기지 않음
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4 (바뀌지 않게 커밋으로 고정)
         with:
@@ -54,9 +58,33 @@ jobs:
       - name: 업데이트 파일 목록 만들기
         run: node tools/build-manifest.mjs --version "$VERSION" --commit "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --worker dist/bundle/worker.js --out dist/release
 
+      - name: 만든 파일 넘기기 (다음 작업에서 릴리스로 올림)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2 (바뀌지 않게 커밋으로 고정)
+        with:
+          name: release-files
+          path: |
+            dist/release/update.json
+            dist/release/worker.js
+          if-no-files-found: error
+          retention-days: 1
+
+  # 초안 릴리스 올리기: 이 작업만 쓰기 권한. 외부 도구는 돌리지 않고, 앞 작업이 만든 파일을 받아 올리기만 함
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0 (바뀌지 않게 커밋으로 고정)
+        with:
+          name: release-files
+          path: dist/release
+
       - name: 초안 릴리스 올리기
         run: |
-          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "v$VERSION" \
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "v$VERSION" \
             --notes "서명 전 초안입니다. tools/RELEASE.md 의 순서대로 update.json 에 서명하고 update.json.sig 를 올린 뒤 공개하세요." \
             dist/release/update.json dist/release/worker.js
         env:

@@ -460,7 +460,7 @@
   var FIELD_NAMES = ['title', 'category', 'series', 'episode', 'game_title', 'platform', 'playtime', 'rating', 'created_at', 'is_private', 'no_copy'];
   var fieldsKey = form.dataset.draftKey + '-fields';
   function saveFields() {
-    var v = {};
+    var v = { at: Date.now() }; // at: 1시간 지나면 site.js 가 지움
     FIELD_NAMES.forEach(function (n) {
       var el = form.elements[n];
       if (el) v[n] = el.type === 'checkbox' ? el.checked : el.value;
@@ -476,6 +476,7 @@
     } catch (err) { return; }
     if (!pend || pend.prefix !== form.dataset.draftKey + '-') return;
     sessionStorage.removeItem('draft-pending'); // 한 번만 (그만두고 나중에 다시 열 때마다 되살리지 않게. 다시 저장하면 새로 남김)
+    if (form.querySelector('.error')) return; // 서버가 입력 오류로 다시 그린 화면: 보낸 내용이 이미 화면에 있음
     var restored = false;
     if (editor.plugins.autosave && editor.plugins.autosave.hasDraft()) { editor.plugins.autosave.restoreDraft(); restored = true; }
     if (fields) {

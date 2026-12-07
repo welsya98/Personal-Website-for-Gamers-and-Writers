@@ -30,11 +30,16 @@ export function updateClient() {
   function call(action, body, tries, attempt) {
     tries = tries || 3;
     attempt = attempt || 0;
+    // 응답이 90초 넘게 오지 않으면(연결이 멈춤) 끊고 다시 시도 → 진행 표시가 멈춘 채 영영 기다리지 않게
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, 90000) : 0;
     return fetch('/settings/update/' + action, {
       method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
       body: JSON.stringify(body || {}),
+      signal: ctl ? ctl.signal : undefined,
     }).then(function (res) {
+      clearTimeout(timer);
       return res.json().catch(function () { return {}; }).then(function (j) {
         if (res.ok) return j;
         var err = new Error(j.error || ('서버 응답 ' + res.status));
@@ -42,6 +47,7 @@ export function updateClient() {
         throw err;
       });
     }, function () {
+      clearTimeout(timer);
       var err = new Error('사이트에 연결하지 못했습니다.');
       err.retry = true;
       throw err;
@@ -70,6 +76,10 @@ export function updateClient() {
         return;
       }
       if (!r.latest) { info.innerHTML = '<p class="hint">아직 공개된 새 버전이 없습니다.</p>'; return; }
+      if (r.older) { // 지금 버전이 공개된 최신 릴리스보다 새것 (공개 전 버전을 직접 배포한 경우 등)
+        info.innerHTML = '<p class="notice">지금 버전(' + esc(r.current) + ')이 공개된 최신 릴리스(' + esc(r.latest) + ')보다 새 버전입니다.</p>';
+        return;
+      }
       if (!r.newer) {
         // 최신 버전이어도 지금 버전에서 바뀐 점을 볼 수 있게 (새 버전 알림과 같은 모양)
         info.innerHTML = '<p class="notice">최신 버전을 쓰고 있습니다. (최신: <b>' + esc(r.latest) + '</b>)</p>' + notesHtml(r.notes);
@@ -141,6 +151,8 @@ export function updateClient() {
     }).then(function () {
       say('배포하는 중…');
       return call('deploy', {}, 3).catch(function (e) {
+        // 다시 설치는 처음부터 같은 버전이 돌고 있으므로 "그 버전이 돌고 있음"으로는 성공을 알 수 없음 → 실패로 알림
+        if (again) throw e;
         return doneAnyway(e, target).then(function () { return { deployed: target }; });
       });
     }).then(function (r) {

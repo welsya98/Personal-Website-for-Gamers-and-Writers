@@ -65,7 +65,9 @@
   var fileIn = form.querySelector('[data-photo-file]');
   function showPhoto(url) {
     photoIn.value = url || '';
-    prev.innerHTML = url ? '<img src="' + url + '" alt="">' : '<em>사진 없음</em>';
+    // 주소를 HTML 글자로 넣지 않고 그림 요소에 직접 (되살린 값 등 어떤 글자가 와도 태그가 되지 않게)
+    prev.textContent = '';
+    if (url) { var im = document.createElement('img'); im.src = url; im.alt = ''; prev.appendChild(im); } else { var em = document.createElement('em'); em.textContent = '사진 없음'; prev.appendChild(em); }
   }
   form.querySelector('[data-photo-clear]').addEventListener('click', function () { showPhoto(''); status.textContent = '저장을 눌러야 적용됩니다.'; });
   fileIn.addEventListener('change', async function () {

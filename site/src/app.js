@@ -780,7 +780,7 @@ async function writeSave(c) {
   let newId = id;
   // 글 저장과 "글 수 다시 세기" 표시를 한 묶음으로 (카테고리·비공개가 바뀌면 메뉴의 글 수도 바뀌므로)
   // 새 글: 글쓰기 화면마다 붙은 일회용 번호(submit_id)로, 같은 화면에서 두 번 보낸 저장(느린 연결에서 저장 버튼을 다시 누름 등)은
-  // 새 글을 또 만들지 않음 → 한 묶음 안에서 "이 번호로 이미 저장했는지" 확인하고 넣음 (동시에 와도 하나만)
+  // 새 글을 또 만들지 않음 → 한 묶음 안에서 "이 번호로 이미 저장했는지" 확인하고 넣음 (동시에 와도 하나만. 두 번째는 아래에서 그 글을 고침)
   const tok = /^[0-9a-f]{32}$/.test(String(f.get('submit_id') || '')) ? String(f.get('submit_id')) : '';
   const save = id
     ? c.env.DB.prepare(`UPDATE posts SET ${cols.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...vals, id)
@@ -795,9 +795,26 @@ async function writeSave(c) {
   // 회차를 다른 작품·카테고리로 옮겼으면, 회차가 하나도 안 남은 원래 작품의 정보도 정리
   const leftSeries = old && old.series && (old.series !== data.series || old.category !== data.category);
   // 이 글이 쓰는 이미지 기록 (비공개 글 사진 보호·안 쓰는 사진 정리용): 글 저장과 같은 묶음으로
-  const imgs = postImagesStmts(c.env, id || null, data.content, data.thumb, data.is_private);
+  const imgs = postImagesStmts(c.env, id || null, data.content, data.thumb, data.is_private, id ? '' : tok);
   const [r] = await c.env.DB.batch([save, ...imgs, countsStaleStmt(c.env), ...(leftSeries ? [seriesInfoCleanupStmt(c.env)] : []), ...tokStmts]);
-  if (!id) newId = r.meta.changes ? r.meta.last_row_id : parseInt(await getSetting(c.env, 'submit_post'), 10); // 두 번째로 온 같은 저장 → 처음 저장된 글로
+  if (!id) newId = r.meta.last_row_id;
+  if (!id && !r.meta.changes) {
+    // 같은 글쓰기 화면에서 두 번째로 온 저장 (느린 연결에서 다시 누름, 저장 뒤 뒤로 가기로 돌아와 고쳐서 다시 저장 등):
+    // 새 글을 또 만들지 않고, 처음 저장된 글을 이번 내용으로 고침 (고친 내용·비공개 여부가 버려지지 않게. 사진 기록도 이번 내용대로)
+    const dupId = parseInt(await getSetting(c.env, 'submit_post'), 10) || 0;
+    const [u] = await c.env.DB.batch([
+      c.env.DB.prepare(`UPDATE posts SET ${cols.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...vals, dupId),
+      ...postImagesStmts(c.env, dupId, data.content, data.thumb, data.is_private), countsStaleStmt(c.env),
+    ]);
+    if (u.meta.changes) newId = dupId;
+    else { // 그사이 그 글을 지웠으면 새 글로
+      const [n] = await c.env.DB.batch([
+        c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...vals),
+        ...postImagesStmts(c.env, null, data.content, data.thumb, data.is_private), countsStaleStmt(c.env),
+      ]);
+      newId = n.meta.last_row_id;
+    }
+  }
   return redirect(`/post?id=${newId}#saved`); // #saved: 저장이 끝났다는 표시 → 편집기의 임시 저장본을 지움 (site.js)
 }
 

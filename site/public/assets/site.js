@@ -35,26 +35,39 @@
   try {
     var pend = JSON.parse(sessionStorage.getItem('draft-pending') || 'null');
     if (pend && justSaved && location.pathname === pend.done) {
-      localStorage.removeItem(pend.prefix); // 프로필·설정·작품 정보 편집 (아래 siteUnsaved)
+      if (!/-$/.test(pend.prefix)) localStorage.removeItem(pend.prefix); // 프로필·설정·작품 정보 편집 (아래 siteUnsaved)
       localStorage.removeItem(pend.prefix + 'draft');
       localStorage.removeItem(pend.prefix + 'time');
       localStorage.removeItem(pend.prefix + 'fields'); // 제목·카테고리 등 (editor.js)
       sessionStorage.removeItem('draft-pending');
       pend = null;
     } else if (pend && !(Date.now() - pend.at < 3600000)) { sessionStorage.removeItem('draft-pending'); pend = null; }
-    // 되살리기용으로 남긴 입력(프로필·설정·작품 정보, 글의 제목·카테고리 등)은 되살릴 표시가 살아 있는 것만 남기고 지움
-    // (저장에 실패한 채 창을 닫았거나 1시간이 지난 것이 공용 PC 에 계속 남지 않게. 본문 임시 저장본은 편집기가 따로 관리)
-    var live = pend ? pend.prefix : null;
+    // 되살리기용으로 남긴 입력(프로필·설정·작품 정보, 글의 제목·카테고리 등)은 남긴 지 1시간이 지나면 지움
+    // (저장에 실패한 채 창을 닫은 것이 공용 PC 에 계속 남지 않게. 되살리기 표시는 탭마다 따로라, 다른 탭의 것도 시각으로만 판단.
+    //  본문 임시 저장본은 편집기가 따로 관리)
     for (var i = localStorage.length - 1; i >= 0; i--) {
       var k = localStorage.key(i);
-      if (k && (/^unsaved-/.test(k) || /^site-draft-.*-fields$/.test(k)) && k !== live && k !== live + 'fields') localStorage.removeItem(k);
+      if (!k || !(/^unsaved-/.test(k) || /^site-draft-.*-fields$/.test(k))) continue;
+      var at = 0;
+      try { at = (JSON.parse(localStorage.getItem(k)) || {}).at || 0; } catch (err) { /* 깨진 값 → 지움 */ }
+      if (!(Date.now() - at < 3600000)) localStorage.removeItem(k);
     }
   } catch (e) { /* 저장 공간을 못 쓰는 브라우저 */ }
 
   // ---------- 이 기기에서 로그아웃: 이 브라우저에 남긴 글 임시 저장본·되살리기용 입력도 지움 (PC방 같은 공용 PC 대비) ----------
+  // (문 아이콘, 설정의 "이 기기 포함 모두 로그아웃". "다른 모든 기기에서 로그아웃"은 이 기기 로그인이 남으므로 지우지 않음)
   document.addEventListener('submit', function (e) {
     var f = e.target;
-    if (e.defaultPrevented || !f || f.getAttribute('action') !== '/logout') return;
+    if (e.defaultPrevented || !f) return;
+    var act = f.getAttribute('action');
+    var thisDevice = act === '/logout' || (act === '/settings/logout-all' && e.submitter && e.submitter.name === 'keep_this' && e.submitter.value === '0');
+    if (!thisDevice) return;
+    // 글쓰기 화면이면: 편집기가 페이지를 떠날 때 임시 저장본을 다시 써 넣거나 "나가시겠습니까?"를 묻지 않게 먼저 멈춤
+    if (window.tinymce) {
+      tinymce.get().forEach(function (ed) {
+        try { if (ed.plugins.autosave) ed.plugins.autosave.removeDraft(false); ed.setDirty(false); } catch (err) { /* 편집기가 이미 닫힘 */ }
+      });
+    }
     try {
       for (var i = localStorage.length - 1; i >= 0; i--) {
         var k = localStorage.key(i);
@@ -72,6 +85,7 @@
     try {
       var p = JSON.parse(sessionStorage.getItem('draft-pending') || 'null');
       var saved = JSON.parse(localStorage.getItem(store) || 'null');
+      saved = saved && saved.data;
       // 서버가 입력 오류로 다시 그린 화면이면 보낸 내용이 이미 화면에 있으므로 되살리지 않음
       if (p && p.prefix === store && document.querySelector('main .error')) sessionStorage.removeItem('draft-pending');
       else if (p && p.prefix === store && Date.now() - p.at < 3600000 && saved) {
@@ -86,7 +100,7 @@
     form.addEventListener('submit', function (e) {
       if (e.defaultPrevented) return;
       try {
-        localStorage.setItem(store, JSON.stringify(collect()));
+        localStorage.setItem(store, JSON.stringify({ at: Date.now(), data: collect() })); // at: 1시간 지나면 위에서 지움
         sessionStorage.setItem('draft-pending', JSON.stringify({ prefix: store, done: done, at: Date.now() }));
       } catch (err) { /* 저장 공간을 못 쓰면 되살리기만 안 됨 */ }
     });

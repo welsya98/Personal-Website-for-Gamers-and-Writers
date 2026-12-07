@@ -282,6 +282,7 @@ export async function settingsSave(c) {
   //  (새 주소를 화면에 넣으면, 고쳐서 다시 저장할 때 원래 주소의 글을 "삭제된 카테고리"의 글로 보고 엉뚱한 카테고리로 옮겨 버림)
   if (input.length > MAX_CATEGORIES) errors.push(`카테고리는 ${MAX_CATEGORIES}개까지 만들 수 있습니다.`);
   const catAt = []; // 화면의 줄 번호 → 그 줄의 카테고리 ("옮길 곳"은 줄 번호로 오므로, 이름이 빈 줄을 건너뛰어도 번호가 밀리지 않게)
+  const seenOld = new Set(); // 요청에 적힌 원래 주소 (같은 주소가 두 번 오면 두 번째는 새 카테고리)
   for (const x of input.slice(0, MAX_CATEGORIES)) {
     const name = mbSubstr(String(x && x.name || '').trim().replace(/\s+/g, ' '), 30);
     catAt.push(null);
@@ -292,12 +293,13 @@ export async function settingsSave(c) {
       do { key = 'c' + randomHex(4); } while (used.has(key));
       // 예전 주소(영문 이름)인 카테고리는 새 주소로 바꾸고 글도 옮김. 같은 주소가 두 줄에 있으면(조작된 요청) 두 번째 줄은 새 카테고리로 봄
       // (그러지 않으면 첫 번째 줄 카테고리의 글이 전부 두 번째 줄로 옮겨짐)
-      if (!used.has(oldKey) && /^[a-z0-9_-]{1,40}$/i.test(oldKey) && findCat(c.site, oldKey)) renames[oldKey] = key;
+      if (!seenOld.has(oldKey) && /^[a-z0-9_-]{1,40}$/i.test(oldKey) && findCat(c.site, oldKey)) renames[oldKey] = key;
     }
+    seenOld.add(oldKey);
     used.add(key);
     // 소설 연재와 게임 정보는 함께 쓰지 않음 (소설 연재가 우선)
     cats.push({ key, name, game: !!x.game && !x.novel, novel: !!x.novel });
-    shown.push({ ...cats[cats.length - 1], key: renames[oldKey] ? oldKey : key });
+    shown.push({ ...cats[cats.length - 1], key: renames[oldKey] === key ? oldKey : key });
     catAt[catAt.length - 1] = cats[cats.length - 1];
   }
   if (!cats.length) errors.push('카테고리는 하나 이상 있어야 합니다.');

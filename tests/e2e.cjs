@@ -408,6 +408,22 @@ async function startServer() {
     const n = JSON.parse(d1("SELECT COUNT(*) AS n FROM posts WHERE title = '두 번 저장한 글'"))[0].results[0].n;
     check('같은 화면에서 두 번 보낸 저장 → 새 글은 하나, 둘 다 그 글로', n === 1 && ids[0] && ids[0] === ids[1], `${n} ${ids}`);
     d1("DELETE FROM posts WHERE title = '두 번 저장한 글'");
+    // 비공개 글을 저장한 뒤 뒤로 가기로 돌아와(같은 화면) 고쳐서 다시 저장: 처음 글을 고침 (사진은 계속 비공개 글의 것)
+    const up3 = await upload(FX('clean.png'), 'image/png');
+    await A.goto(B + '/write?cat=' + DIARY);
+    const [d1Id, d2Id] = await A.evaluate(async (img) => {
+      const f = document.getElementById('write-form');
+      const fd = new FormData(f); fd.set('title', '비공개 다시 저장'); fd.set('content', `<p>처음</p><p><img src="${img}"></p>`); fd.set('is_private', '1');
+      const first = new URL((await fetch(f.action, { method: 'POST', body: fd })).url).searchParams.get('id');
+      fd.set('title', '비공개 다시 저장 (고침)'); fd.set('content', `<p>고친 내용</p><p><img src="${img}"></p>`);
+      const second = new URL((await fetch(f.action, { method: 'POST', body: fd })).url).searchParams.get('id');
+      return [first, second];
+    }, up3.j.location);
+    const rows = JSON.parse(d1("SELECT id, title, is_private FROM posts WHERE title LIKE '비공개 다시 저장%'"))[0].results;
+    const vimg = await V.request.get(B + up3.j.location);
+    check('뒤로 가기로 돌아와 고쳐서 다시 저장 → 처음 글이 고쳐지고(하나), 비공개 사진은 계속 방문자에게 안 보임',
+      rows.length === 1 && rows[0].title.includes('고침') && rows[0].is_private === 1 && d1Id === d2Id && vimg.status() === 404, `${JSON.stringify(rows)} ${vimg.status()}`);
+    d1("DELETE FROM posts WHERE title LIKE '비공개 다시 저장%'");
   }
   check('프로필 저장 뒤 되살리기용 입력은 지워짐', await A.evaluate(() => localStorage.getItem('unsaved-profile') === null && sessionStorage.getItem('draft-pending') === null));
   // 프로필·설정을 고치는 동안 로그인이 끊겨도, 다시 로그인하면 고치던 내용이 되살아남 (글쓰기와 같음)
@@ -537,8 +553,11 @@ async function startServer() {
   await Promise.all([A.waitForNavigation(), A.click('#password button[type=submit]')]);
   check('비밀번호 변경: 현재 비밀번호 틀림', (await A.content()).includes('현재 비밀번호가 올바르지 않습니다'));
   await A.click('#sub-security').catch(() => {});
+  const trustBefore = ((await A.context().cookies()).find((x) => x.name === 'site_t') || {}).value;
   await A.fill('#password input[name=current]', PW); await A.fill('#password input[name=password]', PW2); await A.fill('#password input[name=password2]', PW2);
   await Promise.all([A.waitForNavigation(), A.click('#password button[type=submit]')]);
+  const trustAfter = ((await A.context().cookies()).find((x) => x.name === 'site_t') || {}).value;
+  check('비밀번호를 바꾼 이 기기에는 믿는 기기 표시를 새 비밀값으로 다시 줌', !!trustAfter && trustAfter !== trustBefore);
   check('비밀번호 변경 성공 (이 기기 유지)', (await A.content()).includes('비밀번호를 바꿨습니다') && await A.locator('a[aria-label="설정"]').count() === 1);
   await other.goto(B + '/list');
   check('다른 기기 로그인 끊김', await other.locator('a[aria-label="설정"]').count() === 0);
@@ -727,6 +746,29 @@ async function startServer() {
     await freshCtx.close();
     await T.goto(B + '/login'); await T.fill('input[name=password]', PW2); await Promise.all([T.waitForNavigation(), T.click('button[type=submit]')]);
     check('전체 잠금 중: 믿는 기기는 로그인됨', new URL(T.url()).pathname !== '/login', `${T.url()} ${((await T.content()).match(/class="error">([^<]*)/) || [])[1] || ''} ${(await tc.cookies()).map((x) => x.name + ':' + x.path).join(',')}`);
+    // 글쓰기 화면에서 바로 로그아웃: "나가시겠습니까?"를 묻지 않고, 편집기가 떠나면서 초안을 다시 써 넣지도 않음
+    {
+      let asked = 0; T.on('dialog', (d) => { asked++; d.accept(); });
+      await T.goto(B + '/write');
+      await T.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+      await T.fill('input[name=title]', '공용 PC 비밀 글');
+      await T.evaluate(() => { const ed = tinymce.get('editor-area'); ed.setContent('<p>공용 PC 비밀 본문</p>'); ed.setDirty(true); ed.plugins.autosave.storeDraft(); });
+      await T.click('#admin-gear');
+      await Promise.all([T.waitForNavigation(), T.click('#admin-drop button[type=submit]')]);
+      const drafts = await T.evaluate(() => Object.keys(localStorage).filter((k) => /^site-draft-/.test(k)));
+      check('글쓰기 화면에서 로그아웃 → 묻지 않고, 초안이 다시 저장되지 않음', asked === 0 && drafts.length === 0, `${asked} ${drafts}`);
+      T.removeAllListeners('dialog');
+      await T.goto(B + '/login'); await T.fill('input[name=password]', PW2); await Promise.all([T.waitForNavigation(), T.click('button[type=submit]')]);
+    }
+    // 다른 탭이 페이지를 열어도, 1시간 안에 남긴 되살리기용 입력(다른 탭의 저장 실패분)은 지우지 않음. 1시간 지난 것만 지움
+    await T.evaluate(() => {
+      localStorage.setItem('site-draft-new-fields', JSON.stringify({ at: Date.now(), title: '다른 탭에서 쓰던 글' }));
+      localStorage.setItem('unsaved-profile', JSON.stringify({ at: Date.now() - 2 * 3600e3, data: {} }));
+      localStorage.setItem('unsaved-settings', '깨진 값');
+    });
+    await T.goto(B + '/list');
+    const swept = await T.evaluate(() => [!!localStorage.getItem('site-draft-new-fields'), localStorage.getItem('unsaved-profile'), localStorage.getItem('unsaved-settings')]);
+    check('되살리기용 입력: 1시간 안의 것은 남기고(다른 탭 것 포함) 지난 것·깨진 것만 지움', swept[0] === true && swept[1] === null && swept[2] === null, JSON.stringify(swept));
     // 이 기기에서 로그아웃하면 이 브라우저에 남긴 글 임시 저장본·되살리기용 입력도 지움 (공용 PC 대비)
     await T.goto(B + '/');
     await T.evaluate(() => { localStorage.setItem('site-draft-new-draft', '<p>비공개 초안</p>'); localStorage.setItem('unsaved-profile', '{}'); localStorage.setItem('theme', 'dark'); });
@@ -734,6 +776,16 @@ async function startServer() {
     await Promise.all([T.waitForNavigation(), T.click('#admin-drop button[type=submit]')]);
     const left = await T.evaluate(() => [localStorage.getItem('site-draft-new-draft'), localStorage.getItem('unsaved-profile'), localStorage.getItem('theme')]);
     check('로그아웃: 이 브라우저의 글 임시 저장본·되살리기용 입력을 지움 (화면 설정은 그대로)', left[0] === null && left[1] === null && left[2] === 'dark', JSON.stringify(left));
+    // 설정의 "이 기기 포함 모두 로그아웃"도 같음
+    await T.goto(B + '/login'); await T.fill('input[name=password]', PW2); await Promise.all([T.waitForNavigation(), T.click('button[type=submit]')]);
+    await T.evaluate(() => { localStorage.setItem('site-draft-new-draft', '<p>또 다른 초안</p>'); });
+    await T.goto(B + '/settings#manage'); await T.click('#sub-security');
+    // (실제로 보내면 다른 시험의 로그인까지 모두 끊기므로, 요청은 서버에 보내지 않고 브라우저 쪽 정리만 확인)
+    await T.route('**/settings/logout-all', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>ok</p>' }));
+    T.once('dialog', (d) => d.accept());
+    await Promise.all([T.waitForNavigation(), T.click('button[name=keep_this][value="0"]')]);
+    await T.unroute('**/settings/logout-all');
+    check('"이 기기 포함 모두 로그아웃"도 이 브라우저의 임시 저장본을 지움', (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) === null);
     await tc.close();
     d1('DELETE FROM login_fails');
   }

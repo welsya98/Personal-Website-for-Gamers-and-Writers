@@ -320,8 +320,8 @@ export async function ipSaltOf(c) {
  * @param {string} secret  섞는 값 (ipSaltOf)
  * @param {string} purpose 'login' / 'comment' 처럼 용도별로 다른 값이 나오게 하는 구분자
  */
-export async function ipHash(request, secret, purpose) {
-  const d = await crypto.subtle.digest('SHA-256', enc.encode(`${purpose}|${secret || ''}|${ipGroup(request.headers.get('CF-Connecting-IP') || '')}`));
+export async function ipHash(request, secret, purpose, v6Bits = 64) {
+  const d = await crypto.subtle.digest('SHA-256', enc.encode(`${purpose}|${secret || ''}|${ipGroup(request.headers.get('CF-Connecting-IP') || '', v6Bits)}`));
   return [...new Uint8Array(d)].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -343,14 +343,15 @@ export function tooOften(name, request, limit) {
     for (const k of hits.keys()) { if (hits.size <= 4000) break; hits.delete(k); }
   }
   const recent = (hits.get(ip) || []).filter((t) => now - t < 60e3);
+  hits.delete(ip); // 다시 넣어 맨 뒤로 → 정리할 때 오래 조용했던 곳부터 지워지고, 지금 몰아치는 곳의 제한은 남음
   if (recent.length >= limit) { hits.set(ip, recent); return true; }
   recent.push(now);
   hits.set(ip, recent);
   return false;
 }
 
-/** IPv4 는 그대로, IPv6 는 앞 4묶음(/64)만. '::' 줄임 표기도 풀어서 계산 */
-export function ipGroup(ip) {
+/** IPv4 는 그대로, IPv6 는 앞 4묶음(/64, v6Bits 로 바꿀 수 있음: 48 이면 앞 3묶음)만. '::' 줄임 표기도 풀어서 계산 */
+export function ipGroup(ip, v6Bits = 64) {
   ip = String(ip).trim();
   // '::ffff:203.0.113.9' 처럼 IPv6 모양에 IPv4 가 들어 있으면 IPv4 부분만 씀
   // (그대로 /64 로 묶으면 이런 주소를 쓰는 모든 사람이 한 칸을 같이 써서, 한 사람이 틀리면 모두가 잠김)
@@ -361,7 +362,8 @@ export function ipGroup(ip) {
   const a = head ? head.split(':') : [];
   const b = ip.includes('::') && tail ? tail.split(':') : [];
   const full = ip.includes('::') ? [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b] : a;
-  return full.slice(0, 4).map((x) => parseInt(x || '0', 16).toString(16)).join(':') + '::/64';
+  const n = v6Bits / 16; // 앞에서 몇 묶음(16비트씩)
+  return full.slice(0, n).map((x) => parseInt(x || '0', 16).toString(16)).join(':') + '::/' + v6Bits;
 }
 
 // ---------- 암호 관련 ----------

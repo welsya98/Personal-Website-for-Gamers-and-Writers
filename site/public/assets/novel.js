@@ -57,7 +57,13 @@
     var hidden = form.querySelector('input[name="cover"]');
     var preview = form.querySelector('.nv-cover-preview');
     var status = form.querySelector('[data-cover-status]');
-    var showCover = function (url) { preview.innerHTML = url ? '<img src="' + url + '" alt="">' : '<em>없음</em>'; };
+    // 주소를 HTML 글자로 넣지 않고 그림 요소에 직접 (되살린 값 등 어떤 글자가 와도 태그가 되지 않게)
+    var showCover = function (url) {
+      preview.textContent = '';
+      var el = document.createElement(url ? 'img' : 'em');
+      if (url) { el.src = url; el.alt = ''; } else el.textContent = '없음';
+      preview.appendChild(el);
+    };
 
     form.querySelector('[data-cover-clear]').addEventListener('click', function () { hidden.value = ''; showCover(''); });
     fileIn.addEventListener('change', async function () {
