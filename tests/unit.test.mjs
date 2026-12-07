@@ -12,6 +12,11 @@ import { plainText, excerpt, h, normColor } from '../site/src/lib.js';
 
 const fixture = (name) => new Uint8Array(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
 const sha = (b) => createHash('sha256').update(b).digest('hex');
+// 시험 중 만든 임시 폴더는 끝나면 지움
+import { mkdtempSync as mkdtempRaw, rmSync } from 'node:fs';
+const madeDirs = [];
+const tempDir = (prefix) => { const d = mkdtempRaw(prefix); madeDirs.push(d); return d; };
+process.on('exit', () => { for (const d of madeDirs) try { rmSync(d, { recursive: true, force: true }); } catch {} });
 
 test('지울 정보가 없는 사진은 사본 없이 원본을 그대로 돌려줌', () => {
   for (const [f, ext] of [['clean.jpg', 'jpg'], ['exif_nogps.jpg', 'jpg'], ['clean.png', 'png'], ['clean.webp', 'webp']]) {
@@ -151,7 +156,7 @@ test('서명 도구: 필요한 일반 파일만 새 폴더로 복사하고 최�
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const make = (toml, extra = {}) => {
-    const top = mkdtempSync(join(tmpdir(), 'sign-')); const site = join(top, 'site');
+    const top = tempDir(join(tmpdir(), 'sign-')); const site = join(top, 'site');
     mkdirSync(join(site, 'src', 'sub'), { recursive: true }); mkdirSync(join(site, 'public', 'assets'), { recursive: true });
     writeFileSync(join(site, 'wrangler.toml'), toml);
     writeFileSync(join(site, 'src', 'worker.js'), 'export default {}'); writeFileSync(join(site, 'src', 'sub', 'a.js'), '1');
@@ -179,7 +184,7 @@ test('서명 도구: 필요한 일반 파일만 새 폴더로 복사하고 최�
     assert.throws(() => prepareBuildDir(top, dest), /시작 파일/, bad);
   }
   // 바로가기: 어디에 있든(파일·폴더·wrangler.toml·src 자체) 거부하고, 가리키는 곳은 건드리지 않음
-  const outside = mkdtempSync(join(tmpdir(), 'victim-')); writeFileSync(join(outside, 'key.pem'), 'SECRET');
+  const outside = tempDir(join(tmpdir(), 'victim-')); writeFileSync(join(outside, 'key.pem'), 'SECRET');
   const links = [
     [(s) => symlinkSync(join(outside, 'key.pem'), join(s, 'public', 'assets', 'k.pem')), /바로가기/],
     [(s) => symlinkSync(outside, join(s, 'src', 'dir')), /바로가기/],
@@ -206,6 +211,7 @@ test('서명 도구: 필요한 일반 파일만 새 폴더로 복사하고 최�
   assert.equal(safeText('a\nb\x1b', true), 'a\nb?');
   assert.equal(safeText('a\u3164\u3164\u2800b\uffa0'), 'a???b?'); // 자리만 차지하는 보이지 않는 글자(한글 채움 등)
   assert.equal(safeText('a\u0336b\u{e0041}c ⚠️'), 'a?b?c ⚠️'); // 글자 꾸밈 표시·태그 문자 (그림 문자 ⚠️ 는 그대로)
+  assert.equal(safeText('a\u20d0b\u1ab0c\u{1d173}d'), 'a?b?c?d'); // 결합 기호·음악 서식 문자 등 모두
 });
 
 test('파일 목록: 같은 파일이 두 번 있으면 거부', async () => {
@@ -280,7 +286,7 @@ test('버전 비교', () => {
 });
 
 test('업데이트 파일 목록: 만들기 → 형식 확인 → 지문 일치', async () => {
-  const out = mkdtempSync(join(tmpdir(), 'manifest-'));
+  const out = tempDir(join(tmpdir(), 'manifest-'));
   const worker = join(out, 'bundle.js'); wf(worker, 'export default { fetch() { return new Response("ok"); } };');
   execFileSync(process.execPath, [new URL('../tools/build-manifest.mjs', import.meta.url).pathname, '--version', '2.0.0',
     '--commit', 'a'.repeat(40), '--repo', 'o/r', '--worker', worker, '--out', out], { stdio: 'ignore' });
@@ -512,6 +518,23 @@ test('사진: WebP 끝 채움 바이트를 뺀 크기·옛 META 청크, JPEG "Ex
   assert.ok(out.length && sha(out) !== sha(ff)); // GPS 를 지운 사본
 });
 
+test('JPEG: EXIF 미리보기 사진(IFD1)도 지움 (잘라 내기 전 원본 모습이 남지 않게)', () => {
+  // TIFF(작은 끝): IFD0(항목 0개) → IFD1(미리보기 위치·길이) → 미리보기 데이터 'THUMB-ORIGINAL'
+  const thumb = Buffer.from('THUMB-ORIGINAL', 'latin1');
+  const t = Buffer.alloc(8 + 6 + 2 + 24 + 4 + thumb.length);
+  t.write('II', 0, 'latin1'); t.writeUInt16LE(42, 2); t.writeUInt32LE(8, 4);
+  t.writeUInt16LE(0, 8); t.writeUInt32LE(14, 10);                  // IFD0: 항목 0, 다음 IFD = 14
+  t.writeUInt16LE(2, 14);                                           // IFD1: 항목 2
+  t.writeUInt16LE(0x0201, 16); t.writeUInt16LE(4, 18); t.writeUInt32LE(1, 20); t.writeUInt32LE(44, 24);
+  t.writeUInt16LE(0x0202, 28); t.writeUInt16LE(4, 30); t.writeUInt32LE(1, 32); t.writeUInt32LE(thumb.length, 36);
+  t.writeUInt32LE(0, 40); thumb.copy(t, 44);
+  const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0, 0]), Buffer.from('Exif\0\0', 'latin1'), t]); app1.writeUInt16BE(app1.length - 2, 2);
+  const jpg = Buffer.from(fixture('clean.jpg'));
+  const withThumb = Buffer.concat([jpg.subarray(0, 2), app1, jpg.subarray(2)]);
+  const out = Buffer.from(stripMetadata(new Uint8Array(withThumb), 'jpg'));
+  assert.ok(withThumb.includes(thumb) && !out.includes(thumb) && out.length === withThumb.length);
+});
+
 test('방문자 요청 횟수 제한(tooOften): 1분에 한도까지, 넘은 뒤의 요청은 기억하지 않음', async () => {
   const { tooOften } = await import('../site/src/lib.js');
   const req = (ip) => new Request('https://a.example/', { headers: { 'CF-Connecting-IP': ip } });
@@ -536,7 +559,7 @@ test('서명 도구: 버전·저장소·커밋 정보가 이상한 update.json �
   const { mkdtempSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const dir = mkdtempSync(join(tmpdir(), 'signtool-'));
+  const dir = tempDir(join(tmpdir(), 'signtool-'));
   writeFileSync(join(dir, 'k.pem'), 'not a key');
   const runWith = (m) => {
     writeFileSync(join(dir, 'u.json'), JSON.stringify(m));

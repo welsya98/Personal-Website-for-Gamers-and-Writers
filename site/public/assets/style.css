@@ -342,6 +342,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .btn.primary { background: var(--text-strong); border-color: var(--text-strong); color: var(--bg); }
 .error { background: #fdecea; color: #b3261e; padding: 10px 14px; border-radius: 6px; font-size: 14px; }
 .notice { background: var(--soft); padding: 14px 16px; border-radius: 6px; line-height: 1.7; }
+/* 다른 탭에서 로그아웃했다는 안내: 긴 글 아래쪽을 보고 있어도 보이게 화면 위에 붙여 둠 */
+.notice.logout-note { position: sticky; top: 0; z-index: 60; border: 1px solid var(--accent); }
 .checklist { padding: 0; list-style: none; display: grid; gap: 6px; font-size: 14px; margin: 0 0 24px; }
 .checklist li::before { content: "• "; color: var(--sub); }
 .checklist li.ok::before { content: "✓ "; color: #1a8f4c; }

@@ -1,6 +1,6 @@
 // 사진 올리기(편집기 → R2)와 사진 내보내기(R2 → 브라우저, 비공개 글 사진은 관리자에게만)
 import {
-  loadSite, readSession, sessionSecret, nowKst, randomHex, csrfOk, baseHeaders, json,
+  loadSite, readSession, sessionSecret, nowKst, randomHex, csrfOk, baseHeaders, json, getCookie,
 } from './lib.js';
 import { stripMetadata } from './strip.js';
 import { imageVisibility } from './images.js';
@@ -114,6 +114,8 @@ export async function serveUpload(c, path) {
   //      비공개 글을 지웠거나 그 글에서 뺀 사진일 수 있음)
   const vis = await imageVisibility(c.env, key);
   if (vis !== 'public') {
+    // 로그인 쿠키가 아예 없으면 관리자일 리 없음 → 사이트 설정을 읽지 않고 바로 거절 (주소를 지어내 반복 요청해도 DB 를 덜 읽게)
+    if (!getCookie(c.request, 'site_s')) return new Response('Not found', { status: 404, headers: baseHeaders({ 'Cache-Control': 'no-store' }) });
     const site = await loadSite(c.env);
     const session = await readSession(c.request, sessionSecret(site));
     if (!session.admin) return new Response('Not found', { status: 404, headers: baseHeaders({ 'Cache-Control': 'no-store' }) });
@@ -132,8 +134,8 @@ export async function serveUpload(c, path) {
   if (vis === 'public') {
     headers.set('Cache-Control', PUBLIC_BROWSER);
   } else {
-    // no-cache: 매번 서버에 확인(바뀌지 않았으면 304 로 가볍게) → 로그아웃한 뒤 같은 브라우저에서 비공개 사진이 보관본으로 보이지 않게
-    headers.set('Cache-Control', 'private, no-cache');
+    // no-store: 브라우저에 보관하지 않음 → 로그아웃한 뒤 같은 브라우저(공용 PC 등)에 비공개 사진 파일이 남지 않게
+    headers.set('Cache-Control', 'private, no-store');
   }
   headers.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
   if (!('body' in obj) || !obj.body) {

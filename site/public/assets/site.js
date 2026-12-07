@@ -56,27 +56,33 @@
 
   // ---------- 이 기기에서 로그아웃: 이 브라우저에 남긴 글 임시 저장본·되살리기용 입력도 지움 (PC방 같은 공용 PC 대비) ----------
   // (문 아이콘, 설정의 "이 기기 포함 모두 로그아웃". "다른 모든 기기에서 로그아웃"은 이 기기 로그인이 남으므로 지우지 않음)
-  //  1. 누를 때: 저장하지 않은 글이 있으면 먼저 묻고, 이 탭의 편집기 자동 저장을 멈춤 (떠나면서 초안을 다시 써 넣거나 "나가시겠습니까?"를 또 묻지 않게)
-  //  2. 로그아웃이 끝난 화면(주소 끝 #loggedout)에서: 임시 저장본 등을 지우고 같은 브라우저의 다른 탭에도 알림
-  //     → 로그아웃이 실패하면(화면이 오래되어 거절 등) 아무것도 지우지 않음
+  //  1. 누를 때: 저장하지 않은 내용이 있으면 먼저 묻고, 이 탭의 임시 저장을 끔 (지우지는 않음 — 로그아웃이 실패할 수도 있으므로)
+  //  2. 서버가 로그아웃을 마치면 표시 쿠키(site_bye)를 줌 → 다음 화면에서 임시 저장본 등을 지우고 같은 브라우저의 다른 탭에도 알림
+  //     (쿠키는 서버 응답으로만 생기므로 링크만으로는 일어나지 않고, 로그아웃이 실패하면 아무것도 지우지 않음)
+  var formChanged = false; // 프로필·설정·작품 정보 편집 화면에서 고친 것이 있는지 (siteUnsaved 가 표시)
   document.addEventListener('submit', function (e) {
     var f = e.target;
     if (e.defaultPrevented || !f) return;
     var act = f.getAttribute('action');
     var thisDevice = act === '/logout' || (act === '/settings/logout-all' && e.submitter && e.submitter.name === 'keep_this' && e.submitter.value === '0');
     if (!thisDevice) return;
-    var dirty = window.tinymce && tinymce.get().some(function (ed) { try { return ed.isDirty(); } catch (err) { return false; } });
-    if (dirty && !window.confirm('저장하지 않은 글이 있습니다. 로그아웃하면 이 글은 사라집니다. 로그아웃할까요?')) { e.preventDefault(); return; }
-    stopAutosave(false);
+    var dirty = formChanged || (window.tinymce && tinymce.get().some(function (ed) { try { return ed.isDirty(); } catch (err) { return false; } }));
+    if (dirty && !window.confirm('저장하지 않은 내용이 있습니다. 로그아웃하면 이 내용은 사라집니다. 로그아웃할까요?')) { e.preventDefault(); return; }
+    draftsOff(false);
   });
-  /** 이 탭의 편집기 자동 저장을 멈춤. keepDirty: 화면의 글은 저장 안 된 채로 두어 창을 닫을 때 경고는 남김 */
-  function stopAutosave(keepDirty) {
+  /**
+   * 이 탭의 임시 저장을 모두 끔: 편집기 자동 저장(20초마다·떠날 때)·HTML 탭·제목 등·프로필/설정 되살리기용 입력
+   * keepDirty: 화면의 글은 "저장 안 됨" 상태로 두어 창을 닫을 때 경고는 남김 (다른 탭에서 로그아웃한 경우)
+   */
+  function draftsOff(keepDirty) {
+    window.siteDraftsOff = true; // editor.js·siteUnsaved 가 직접 쓰는 곳도 이 표시를 보고 쓰지 않음
     if (window.siteEditorStop) window.siteEditorStop(); // HTML 탭에서 편집기로 옮겨 넣기 대기 중이면 취소 (editor.js)
     if (!window.tinymce) return;
     tinymce.get().forEach(function (ed) {
       try {
-        if (ed.plugins.autosave) { ed.plugins.autosave.removeDraft(false); ed.plugins.autosave.storeDraft = function () {}; } // 이제 임시 저장하지 않음
-        if (!keepDirty) ed.setDirty(false);
+        // 편집기 자동 저장은 저장한 직후 StoreDraft 를 알림 → 바로 지움 (자동 저장 타이머는 밖에서 끌 수 없으므로)
+        if (ed.plugins.autosave && !ed.siteDraftsOff) { ed.siteDraftsOff = true; ed.on('StoreDraft', function () { ed.plugins.autosave.removeDraft(false); }); }
+        if (!keepDirty) ed.setDirty(false); // 이 탭은 곧 떠나므로 "나가시겠습니까?"를 또 묻지 않게
       } catch (err) { /* 편집기가 이미 닫힘 */ }
     });
   }
@@ -90,22 +96,23 @@
       sessionStorage.removeItem('draft-pending');
     } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
   }
-  if (location.hash === '#loggedout') {
-    history.replaceState(null, '', location.pathname + location.search);
+  if (/(?:^|;\s*)site_bye=1(?:;|$)/.test(document.cookie)) {
+    document.cookie = 'site_bye=; Path=/; Max-Age=0; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
     clearDrafts();
     try { localStorage.setItem('site-logout', String(Date.now())); } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ } // 다른 탭에 알림 (아래)
   }
-  // 다른 탭에서 로그아웃함 → 이 탭도 임시 저장을 멈추고 남은 임시 저장본을 지움.
+  // 다른 탭에서 로그아웃함 → 이 탭도 임시 저장을 끄고 남은 임시 저장본을 지움.
   // 이 탭의 글은 화면에 그대로 두고 "저장되지 않음" 상태도 남김 → 창을 닫으려 하면 경고가 뜨고, 필요하면 내용을 복사해 둘 수 있음
   window.addEventListener('storage', function (e) {
     if (e.key !== 'site-logout' || !e.newValue) return;
-    var hadEditor = !!(window.tinymce && tinymce.get().length);
-    stopAutosave(true);
+    var hadEditor = !!(window.tinymce && tinymce.get().length) || !!document.querySelector('#profile-form, #settings-form, #series-form');
+    draftsOff(true);
     clearDrafts();
-    if (hadEditor) {
+    if (hadEditor && !document.querySelector('.logout-note')) {
       var note = document.createElement('p');
-      note.className = 'notice';
-      note.textContent = '다른 탭에서 로그아웃해서 이 글은 저장되지 않습니다(임시 저장도 멈춤). 필요하면 내용을 복사해 두세요.';
+      note.className = 'notice logout-note';
+      note.setAttribute('role', 'alert');
+      note.textContent = '다른 탭에서 로그아웃해서 이 화면의 내용은 저장되지 않습니다(임시 저장도 멈춤). 필요하면 내용을 복사해 두세요.';
       var main = document.querySelector('main');
       if (main) main.insertBefore(note, main.firstChild);
     }
@@ -134,8 +141,12 @@
         form.insertBefore(note, form.firstChild);
       }
     } catch (e) { /* 저장 공간을 못 쓰거나 남겨 둔 내용이 깨짐 → 되살리지 않음 */ }
+    form.addEventListener('input', function () { formChanged = true; });
+    form.addEventListener('change', function () { formChanged = true; });
     form.addEventListener('submit', function (e) {
       if (e.defaultPrevented) return;
+      formChanged = false;
+      if (window.siteDraftsOff) return; // 로그아웃한 뒤에는 이 브라우저에 남기지 않음
       try {
         localStorage.setItem(store, JSON.stringify({ at: Date.now(), data: collect() })); // at: 1시간 지나면 위에서 지움
         sessionStorage.setItem('draft-pending', JSON.stringify({ prefix: store, done: done, at: Date.now() }));

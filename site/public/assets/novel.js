@@ -66,12 +66,12 @@
     };
 
     form.querySelector('[data-cover-clear]').addEventListener('click', function () { hidden.value = ''; showCover(''); });
-    var uploading = false; // 표지를 올리는 중이면 저장하지 않음 (올리기 전 표지가 저장되지 않게)
+    var uploading = 0; // (올리는 중인 개수: 연달아 골라도 다 끝나야 풀림) 표지를 올리는 중이면 저장하지 않음 (올리기 전 표지가 저장되지 않게)
     form.addEventListener('submit', function (e) { if (uploading) { e.preventDefault(); alert('사진을 올리는 중입니다. 끝난 뒤 저장해 주세요.'); } });
     fileIn.addEventListener('change', async function () {
       var f = fileIn.files && fileIn.files[0];
       if (!f) return;
-      uploading = true;
+      uploading++;
       status.textContent = '올리는 중…';
       try {
         var bmp = await createImageBitmap(f);
@@ -95,7 +95,7 @@
         status.textContent = e.message || '올리지 못했습니다.';
       } finally {
         fileIn.value = '';
-        uploading = false;
+        uploading--;
       }
     });
     // 저장하지 못한 내용 되살리기 (로그인이 끊겨 저장되지 않았을 때. site.js 의 siteUnsaved). 작품마다 따로

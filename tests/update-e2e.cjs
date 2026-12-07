@@ -345,7 +345,8 @@ async function startSite() {
     // 새 버전이 이미 돌고 있으므로 실패가 아니라 완료로 알려야 함
     let lostDeploy = 0;
     await A.route('**/settings/update/deploy', async (route) => {
-      const resp = await route.fetch();
+      let resp;
+      try { resp = await route.fetch(); } catch { return route.abort('connectionreset').catch(() => {}); } // (페이지가 이미 닫히는 중이면 조용히)
       if (!lostDeploy && mock.deploy) { lostDeploy = 1; return route.abort('connectionreset'); }
       return route.fulfill({ response: resp });
     });
@@ -378,6 +379,20 @@ async function startSite() {
     check('지금 버전이 마지막 업데이트로 설치한 버전이 아니면 되돌리기 버튼 없음 (두 버전 전으로 가지 않게)', !(await A.locator('[data-update-rollback]').count()));
     // 시험 사이트는 실제로는 CUR 그대로이므로, 기록도 "0.9.0 → CUR" 업데이트로 맞춤
     d1(`UPDATE settings SET v = replace(v, '"to":"${NEW}"', '"to":"${CUR}"') WHERE k = 'update_history'`);
+    // 응답이 끊겨 다시 보낸 배포(작업은 이미 정리됨): 방금 그 버전으로 업데이트했으면 성공으로 알림. 다른 버전·직접 배포 기록이면 거부
+    {
+      const before = mock.deploy;
+      x = await api('deploy', { version: CUR });
+      check('다시 보낸 배포: 방금 같은 버전으로 업데이트했으면 성공 (다시 배포하지 않음)', x.status === 200 && x.j.deployed === CUR && mock.deploy === before, JSON.stringify(x.j));
+      x = await api('deploy', { version: NEW });
+      check('다시 보낸 배포: 버전이 다르면 거부', x.status === 400, JSON.stringify(x.j));
+      x = await api('deploy', {});
+      check('다시 보낸 배포: 버전을 안 밝히면 거부', x.status === 400, JSON.stringify(x.j));
+      d1(`UPDATE settings SET v = replace(v, '"to":"${CUR}"', '"to":"${CUR}","manual":true') WHERE k = 'update_history'`);
+      x = await api('deploy', { version: CUR });
+      check('다시 보낸 배포: 직접 배포 기록이면 거부', x.status === 400, JSON.stringify(x.j));
+      d1(`UPDATE settings SET v = replace(v, ',"manual":true', '') WHERE k = 'update_history'`);
+    }
     mock.current = 'v-secret'; // 업데이트 뒤 비밀값을 바꿔 배포가 하나 더 생긴 상황
     await A.goto(B + '/settings/update');
     check('되돌리기 버튼에 돌아갈 버전 표시', (await A.locator('[data-update-rollback]').innerText()).includes('0.9.0'));

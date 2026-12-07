@@ -90,9 +90,14 @@ jobs:
 
       - name: 초안 릴리스 올리기
         run: |
+          set -o pipefail   # (아래 목록 확인에서 gh 가 실패하면 멈추게)
           # 같은 버전의 릴리스(초안 포함)가 이미 있으면 멈춤. 쓰기 권한 토큰이라 초안도 보임. 확인 자체가 실패해도 멈춤
-          n=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name == \"v$VERSION\")] | length") || { echo "릴리스 목록을 확인하지 못했습니다"; exit 1; }
+          # (릴리스가 100개를 넘어도 모두 보도록 여러 쪽을 다 읽음)
+          n=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"v$VERSION\") | .id" | wc -l) || { echo "릴리스 목록을 확인하지 못했습니다"; exit 1; }
           if [ "$n" != "0" ]; then echo "v$VERSION 릴리스(또는 초안)가 이미 있습니다. 초안이면 지우고 다시 실행하세요"; exit 1; fi
+          # 릴리스 없이 같은 이름의 태그만 있어도 멈춤 (그 태그에 붙으면 초안이 이 커밋이 아닌 다른 커밋을 가리킬 수 있음)
+          t=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq "[.[] | select(.ref == \"refs/tags/v$VERSION\")] | length") || { echo "태그를 확인하지 못했습니다"; exit 1; }
+          if [ "$t" != "0" ]; then echo "v$VERSION 태그가 이미 있습니다. 버전 숫자를 올리거나 태그를 지운 뒤 다시 실행하세요"; exit 1; fi
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "v$VERSION" \
             --notes "서명 전 초안입니다. tools/RELEASE.md 의 순서대로 update.json 에 서명하고 update.json.sig 를 올린 뒤 공개하세요." \
             dist/release/update.json dist/release/worker.js

@@ -1,5 +1,5 @@
 // 업로드 이미지에서 위치 정보(GPS) 등 개인정보 메타데이터 제거
-// - JPEG: EXIF 안의 GPS 정보만 지움(회전 정보 등은 유지), XMP·Photoshop(IPTC)·C2PA 블록과 주석(COM)은 통째로 제거
+// - JPEG: EXIF 안의 GPS 정보와 미리보기 사진만 지움(회전 정보 등은 유지), XMP·Photoshop(IPTC)·C2PA 블록과 주석(COM)은 통째로 제거
 // - PNG : eXIf·텍스트·C2PA(caBX)·저장 시각(tIME) 청크 제거
 // - WebP: EXIF·XMP·C2PA 청크 제거, 전체 크기(RIFF) 뒤에 덧붙은 내용도 잘라 냄
 // - AVIF: 지울 수 없음 → EXIF·XMP 가 들어 있으면(파일 전체를 봄) null (업로드 거절. 편집기의 "WebP 변환"으로 올리면 다시 그려서 메타데이터가 없음)
@@ -186,7 +186,7 @@ function scanEnd(b, j, scan) {
   }
 }
 
-/** TIFF(EXIF) 안의 GPS IFD를 0으로 덮어씀. 지웠으면 1, GPS 가 없으면 0, 구조가 이상하면 -1 */
+/** TIFF(EXIF) 안의 GPS IFD·미리보기 사진(IFD1)을 0으로 덮어씀. 지웠으면 1, 둘 다 없으면 0, 구조가 이상하면 -1 */
 function removeExifGps(t) {
   if (t.length < 8) return -1;
   const le = ascii(t, 0, 2) === 'II';
@@ -218,6 +218,25 @@ function removeExifGps(t) {
       }
     }
     t.fill(0, gps, gps + 2 + n * 12 + 4); // 항목 수 0 + 항목 + 다음 IFD 위치 모두 0
+    found = 1;
+  }
+  // 미리보기 사진(IFD1): 편집 프로그램이 새로 만들지 않았으면 잘라 내거나 흐리게 하기 전 원본 모습이 남아 있을 수 있어 지움
+  const nextAt = ifd0 + 2 + n0 * 12;
+  const ifd1 = nextAt + 4 <= t.length ? u32(nextAt) : 0;
+  if (ifd1) {
+    if (ifd1 + 2 <= t.length) {
+      const n1 = u16(ifd1);
+      const end1 = Math.min(t.length, ifd1 + 2 + n1 * 12 + 4);
+      let off = 0, len = 0;
+      for (let k = 0; k < n1 && ifd1 + 2 + k * 12 + 12 <= t.length; k++) {
+        const e = ifd1 + 2 + k * 12;
+        if (u16(e) === 0x0201) off = u32(e + 8); // 미리보기 사진(JPEG) 위치
+        if (u16(e) === 0x0202) len = u32(e + 8); // 그 길이
+      }
+      if (off && len && off + len <= t.length) t.fill(0, off, off + len);
+      t.fill(0, ifd1, end1);
+    }
+    t.fill(0, nextAt, nextAt + 4); // IFD0 → IFD1 연결도 끊음
     found = 1;
   }
   return found;

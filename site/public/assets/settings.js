@@ -210,12 +210,12 @@
       favShow('');
       favStatus.textContent = '저장을 누르면 파비콘이 사라집니다.';
     });
-    var favUploading = false; // 파비콘을 올리는 중이면 저장하지 않음 (올리기 전 값이 저장되지 않게)
+    var favUploading = 0; // (올리는 중인 개수) 파비콘을 올리는 중이면 저장하지 않음 (올리기 전 값이 저장되지 않게)
     form.addEventListener('submit', function (e) { if (favUploading) { e.preventDefault(); alert('사진을 올리는 중입니다. 끝난 뒤 저장해 주세요.'); } });
     favFile.addEventListener('change', async function () {
       var f = favFile.files && favFile.files[0];
       if (!f) return;
-      favUploading = true;
+      favUploading++;
       favStatus.textContent = '올리는 중…';
       try {
         var bmp = await createImageBitmap(f);
@@ -241,7 +241,7 @@
         favStatus.textContent = e.message || '올리지 못했습니다.';
       } finally {
         favFile.value = '';
-        favUploading = false;
+        favUploading--;
       }
     });
   }
@@ -272,8 +272,10 @@
 
   // ---------- 저장하지 못한 내용 되살리기 (로그인이 끊겨 저장되지 않았을 때. site.js 의 siteUnsaved) ----------
   if (window.siteUnsaved) {
+    // 이 화면을 열 때 있던 카테고리 (되살릴 때: 이 중에서 빠진 것만 "지운 것"으로 봄. 그 뒤 다른 곳에서 새로 만든 카테고리는 지우지 않게)
+    var knownKeys = rows().map(function (r) { return r.dataset.key; }).filter(Boolean);
     window.siteUnsaved(form, 'settings', '/settings', function () {
-      return { f: window.siteUnsaved.fields(form, ['csrf', 'tab', 'categories_json']), cats: JSON.parse(jsonField.value || '[]') };
+      return { f: window.siteUnsaved.fields(form, ['csrf', 'tab', 'categories_json']), cats: JSON.parse(jsonField.value || '[]'), known: knownKeys };
     }, function (d) {
       // 카테고리: 있던 줄은 그대로 쓰고(글 수 표시 유지), 새로 만든 줄은 새로, 지운 줄은 지움 → 남겨 둔 순서대로
       var byKey = {};
@@ -289,7 +291,11 @@
       });
       order = order.filter(Boolean);
       if (order.length) { // 비어 있으면 남겨 둔 내용이 이상함 → 카테고리는 그대로 두고 나머지 칸만
-        Object.keys(byKey).forEach(function (k) { removedWithPosts += parseInt(byKey[k].dataset.count, 10) || 0; byKey[k].remove(); });
+        var known = d.known || [];
+        Object.keys(byKey).forEach(function (k) {
+          if (known.indexOf(k) < 0) { order.push(byKey[k]); return; } // 남겨 둔 뒤 다른 곳에서 새로 만든 카테고리: 그대로 둠 (맨 뒤에)
+          removedWithPosts += parseInt(byKey[k].dataset.count, 10) || 0; byKey[k].remove();
+        });
         order.forEach(function (r) { list.appendChild(r); });
         refreshMove();
       }

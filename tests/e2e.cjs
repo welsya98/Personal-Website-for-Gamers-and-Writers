@@ -424,6 +424,25 @@ async function startServer() {
     check('뒤로 가기로 돌아와 고쳐서 다시 저장 → 처음 글이 고쳐지고(하나), 비공개 사진은 계속 방문자에게 안 보임',
       rows.length === 1 && rows[0].title.includes('고침') && rows[0].is_private === 1 && d1Id === d2Id && vimg.status() === 404, `${JSON.stringify(rows)} ${vimg.status()}`);
     d1("DELETE FROM posts WHERE title LIKE '비공개 다시 저장%'");
+    // 새 글 저장 → 그 글을 고치는 화면(/write?id=)에서 고쳐 저장 → 뒤로 가기로 처음 새 글 화면에서 다시 저장:
+    // 고친 글을 덮어쓰지 않고 새 글이 생김 (고치면 그 글은 처음 새 글 화면과의 연결이 끊김)
+    await A.goto(B + '/write?cat=' + DIARY);
+    const [eFirst, eAgain] = await A.evaluate(async () => {
+      const f = document.getElementById('write-form');
+      const fd = new FormData(f); fd.set('title', '고친 뒤 옛 화면'); fd.set('content', '<p>처음</p>');
+      const first = new URL((await fetch(f.action, { method: 'POST', body: fd })).url).searchParams.get('id');
+      const page = new DOMParser().parseFromString(await (await fetch('/write?id=' + first)).text(), 'text/html');
+      const ef = page.getElementById('write-form');
+      const efd = new FormData(ef); efd.set('title', '고친 뒤 옛 화면 (고친 글)'); efd.set('content', '<p>고친 내용</p>');
+      await fetch(ef.getAttribute('action') || ('/write?id=' + first), { method: 'POST', body: efd });
+      fd.set('title', '고친 뒤 옛 화면 (옛 화면)'); fd.set('content', '<p>옛 화면 내용</p>');
+      const again = new URL((await fetch(f.action, { method: 'POST', body: fd })).url).searchParams.get('id');
+      return [first, again];
+    });
+    const eRows = JSON.parse(d1("SELECT id, title FROM posts WHERE title LIKE '고친 뒤 옛 화면%' ORDER BY id"))[0].results;
+    check('고친 글은 옛 새 글 화면에서 다시 저장해도 덮어쓰지 않음 (새 글이 생김)',
+      eRows.length === 2 && eRows.some((r) => String(r.id) === eFirst && r.title.endsWith('(고친 글)')) && eAgain !== eFirst && eRows.some((r) => String(r.id) === eAgain && r.title.endsWith('(옛 화면)')), `${JSON.stringify(eRows)} ${eFirst} ${eAgain}`);
+    d1("DELETE FROM posts WHERE title LIKE '고친 뒤 옛 화면%'");
     // 새 글 저장 → 그 글을 지움 → 뒤로 가기로 예전 화면에서 다시 저장: 새 글이 하나 생기고, 다른 글은 건드리지 않음
     await A.goto(B + '/write?cat=' + DIARY);
     const otherBefore = JSON.parse(d1(`SELECT title, content FROM posts WHERE id = ${gameId}`))[0].results[0];
@@ -781,7 +800,7 @@ async function startServer() {
       // HTML 탭에서 고쳐도 "저장하지 않은 내용"으로 봄
       await T.click('.editor-tabs [data-mode=html]');
       await T.fill('#html-source', '<p>공용 PC 비밀 본문</p>');
-      await T.waitForTimeout(1800);
+      await T.waitForFunction(() => tinymce.get('editor-area').getContent().includes('공용 PC 비밀 본문'), null, { timeout: 10000 }); // (1.5초 뒤 편집기로 옮겨 넣음)
       check('HTML 탭에서 고친 내용도 저장하지 않은 내용으로 보고 편집기 임시 저장에 들어감', await T.evaluate(() => { const ed = tinymce.get('editor-area'); return ed.isDirty() && ed.getContent().includes('공용 PC 비밀 본문'); }));
       await T.evaluate(() => tinymce.get('editor-area').plugins.autosave.storeDraft());
       await T.click('#admin-gear');
@@ -795,6 +814,7 @@ async function startServer() {
       const drafts = await T.evaluate(() => Object.keys(localStorage).filter((k) => /^site-draft-/.test(k)));
       check('확인하면 로그아웃 → "나가시겠습니까?"는 다시 묻지 않고, 초안이 다시 저장되지 않음', dialogs.join() === 'confirm' && drafts.length === 0, `${dialogs} ${drafts}`);
       await T2.evaluate(() => tinymce.get('editor-area').plugins.autosave.storeDraft()); // 다른 탭의 자동 저장이 돌아도
+      await T2.waitForTimeout(22000); // 편집기의 20초마다 자동 저장이 한 번 돌아도
       const t2 = await T2.evaluate(() => [Object.keys(localStorage).filter((k) => /^site-draft-/.test(k)), !!document.querySelector('main .notice')]);
       check('다른 글쓰기 탭도 임시 저장을 멈추고 안내 (로그아웃 뒤 초안이 다시 생기지 않음)', t2[0].length === 0 && t2[1], JSON.stringify(t2));
       await T2.close();
@@ -824,11 +844,21 @@ async function startServer() {
     await T.click('#admin-gear');
     await Promise.all([T.waitForNavigation(), T.click('#admin-drop button[type=submit]')]);
     check('로그아웃이 실패하면(오래된 화면) 임시 저장본을 지우지 않음', (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) === '<p>남아야 할 초안</p>' && (await T.content()).includes('화면이 오래되어'));
+    // 주소(링크)만으로는 정리되지 않음 (예전의 /#loggedout 같은 주소를 눌러도 그대로)
+    await T.goto(B + '/#loggedout'); await T.goto(B + '/?x=1#loggedout');
+    check('링크만으로는 임시 저장본을 지우지 않음', (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) === '<p>남아야 할 초안</p>');
+    // 이미 로그인이 끊긴 상태(다른 기기에서 모두 로그아웃 등)에서 문 아이콘을 눌러도 이 브라우저는 정리
+    await T.goto(B + '/list');
+    await tc.clearCookies(); await tc.addCookies([trustCookie]); // 로그인만 끊김 (화면의 문 아이콘은 그대로)
+    await T.click('#admin-gear');
+    await Promise.all([T.waitForNavigation(), T.click('#admin-drop button[type=submit]')]);
+    check('로그인이 이미 끊긴 채 로그아웃해도 이 브라우저의 임시 저장본을 지움', (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) === null);
+    await T.goto(B + '/login'); await T.fill('input[name=password]', PW2); await Promise.all([T.waitForNavigation(), T.click('button[type=submit]')]);
     // 설정의 "이 기기 포함 모두 로그아웃"도 같음
     await T.evaluate(() => { localStorage.setItem('site-draft-new-draft', '<p>또 다른 초안</p>'); });
     await T.goto(B + '/settings#manage'); await T.click('#sub-security');
     // (실제로 보내면 다른 시험의 로그인까지 모두 끊기므로, 요청은 서버에 보내지 않고 브라우저 쪽 정리만 확인)
-    await T.route('**/settings/logout-all', (route) => route.fulfill({ status: 303, headers: { Location: B + '/#loggedout' } }));
+    await T.route('**/settings/logout-all', (route) => route.fulfill({ status: 303, headers: { Location: B + '/', 'Set-Cookie': 'site_bye=1; Path=/; Max-Age=120' } }));
     T.once('dialog', (d) => d.accept());
     await Promise.all([T.waitForNavigation(), T.click('button[name=keep_this][value="0"]')]);
     await T.unroute('**/settings/logout-all');

@@ -251,7 +251,7 @@ export async function handleComment(c) {
     // (조용할 때 여러 주소로 댓글을 하나씩 미리 달아 두고 단골 행세를 하기 어렵게, 개수와 시간을 넉넉히 요구)
     const regularBefore = minutesAgo(RATE_WINDOW_MIN + 60);
     const globalOk = `(COALESCE((SELECT created_at FROM comments WHERE is_admin = 0 ORDER BY id DESC LIMIT 1 OFFSET ${GLOBAL_LIMIT - 1}), '') < ?
-      OR (SELECT COUNT(*) FROM comments WHERE ip_hash = ? AND created_at < ?) >= 2)`;
+      OR (SELECT COUNT(*) FROM comments WHERE ip_hash = ? AND created_at < ? AND is_deleted = 0) >= 2)`;
     if (!(await db.prepare(`SELECT ${globalOk} AS ok`).bind(since, ip, regularBefore).first()).ok) return fail('busy');
     // 저장할 때 다시 한 번: 개수 세기와 저장을 한 문장으로 (따로 하면 동시에 보낸 댓글들이 모두 "아직 0개"를 보고 통과함)
     const r = await db.prepare(

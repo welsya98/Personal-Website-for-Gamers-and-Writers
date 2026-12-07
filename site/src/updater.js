@@ -339,7 +339,7 @@ async function doDeploy(c, s, body = {}) {
   if (!job) {
     const last = (await history(c.env))[0];
     // (다시 설치도 포함. 이 화면이 설치하던 그 버전일 때만 — 다른 탭에서 한 다른 설치를 이 화면의 성공으로 알리지 않게)
-    if (last && last.to === VERSION && (body || {}).version === VERSION && Date.now() - last.at < 10 * 60e3) return { deployed: VERSION };
+    if (last && !last.manual && last.to === VERSION && (body || {}).version === VERSION && Date.now() - last.at < 10 * 60e3) return { deployed: VERSION };
   }
   if (!job || job.next < job.chunks.length) throw new UpdateError('파일을 다 올리지 않았습니다. 처음부터 다시 시도하세요.');
   if (!job.completion) throw new UpdateError('Cloudflare 가 파일 올리기 완료를 확인해 주지 않았습니다. 처음부터 다시 시도하세요.');

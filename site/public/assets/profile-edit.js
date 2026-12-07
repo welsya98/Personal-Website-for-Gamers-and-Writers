@@ -70,11 +70,11 @@
     if (url) { var im = document.createElement('img'); im.src = url; im.alt = ''; prev.appendChild(im); } else { var em = document.createElement('em'); em.textContent = '사진 없음'; prev.appendChild(em); }
   }
   form.querySelector('[data-photo-clear]').addEventListener('click', function () { showPhoto(''); status.textContent = '저장을 눌러야 적용됩니다.'; });
-  var uploading = false; // 사진을 올리는 중이면 저장하지 않음 (올리기 전 사진이 저장되지 않게)
+  var uploading = 0; // (올리는 중인 개수: 연달아 골라도 다 끝나야 풀림) 사진을 올리는 중이면 저장하지 않음 (올리기 전 사진이 저장되지 않게)
   fileIn.addEventListener('change', async function () {
     var f = fileIn.files && fileIn.files[0];
     if (!f) return;
-    uploading = true;
+    uploading++;
     status.textContent = '올리는 중…';
     try {
       var bmp = await createImageBitmap(f);
@@ -99,7 +99,7 @@
       status.textContent = err.message || '올리지 못했습니다.';
     } finally {
       fileIn.value = '';
-      uploading = false;
+      uploading--;
     }
   });
 

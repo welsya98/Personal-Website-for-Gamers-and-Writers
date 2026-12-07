@@ -147,8 +147,7 @@ export async function logoutAllDevices(c) {
   await requireCsrf(c, f.get('csrf'));
   await setSetting(c.env, 'secret', randomHex(32));
   const keepThis = f.get('keep_this') === '1';
-  // #loggedout: 로그아웃이 끝났다는 표시 → 이 브라우저의 글 임시 저장본 등을 그때 지움 (site.js. 로그아웃이 실패하면 지우지 않게)
-  if (!keepThis) return redirect('/#loggedout', { 'Set-Cookie': clearSessionCookie(isSecure(c.request)) });
+  if (!keepThis) return loggedOut(c);
   return withTrust(c, redirect('/settings?loggedout=1#manage', { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) }));
 }
 
@@ -160,9 +159,20 @@ export async function logout(c) {
   if (c.request.method !== 'POST') return redirect('/');
   // 다른 사이트가 보낸 요청은 무시 (그런 요청에는 로그인 쿠키가 실려 오지 않아 아래 검사를 건너뛰고 쿠키만 지워질 수 있으므로)
   if (!sameOrigin(c.request)) return redirect('/');
-  if (!c.session.admin) return redirect('/'); // 이미 로그아웃된 상태
+  if (!c.session.admin) return loggedOut(c); // 이미 로그인이 끊긴 상태(다른 기기에서 모두 로그아웃·기간 지남 등)여도 이 브라우저 정리는 함
   const f = await c.request.formData().catch(() => null);
   // 보안 토큰이 맞지 않음 = 다른 탭에서 비밀번호를 바꾸는 등으로 이 화면이 오래된 것 → 조용히 넘기지 않고 알려 줌
   if (!f || !(await csrfOk(c.session, f.get('csrf')))) throw new HttpError(400, '화면이 오래되어 로그아웃하지 못했습니다. 새로고침한 뒤 다시 눌러 주세요.');
-  return redirect('/#loggedout', { 'Set-Cookie': clearSessionCookie(isSecure(c.request)) }); // #loggedout: site.js 가 임시 저장본 등을 지움
+  return loggedOut(c);
+}
+
+/**
+ * 로그아웃을 마친 응답: 로그인 쿠키를 지우고, "방금 이 브라우저에서 로그아웃함" 표시 쿠키(site_bye, 2분)를 줌
+ * → 다음 화면에서 site.js 가 이 표시를 보고 이 브라우저의 글 임시 저장본 등을 지우고 다른 탭에도 알림.
+ * 쿠키는 이 서버의 응답으로만 생기므로, 주소(링크)만으로는 정리가 일어나지 않음. 로그아웃이 실패하면(오류 화면) 표시도 없음
+ */
+function loggedOut(c) {
+  const res = redirect('/', { 'Set-Cookie': clearSessionCookie(isSecure(c.request)) });
+  res.headers.append('Set-Cookie', `site_bye=1; Path=/; Max-Age=120; SameSite=Lax${isSecure(c.request) ? '; Secure' : ''}`);
+  return res;
 }

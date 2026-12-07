@@ -74,7 +74,8 @@ function toolsWrangler() {
   const want = sha(lock);
   const have = existsSync(bin) && existsSync(mark) ? readFileSync(mark, 'utf8').trim() : '';
   if (have !== want) {
-    const ver = JSON.parse(lock.toString('utf8')).packages['node_modules/wrangler'].version;
+    let ver = '?';
+    try { ver = JSON.parse(lock.toString('utf8')).packages['node_modules/wrangler'].version; } catch { fail('tools/package-lock.json 을 읽지 못했습니다. tools 폴더를 새로 받아 주세요.'); }
     console.log(`      (처음 한 번: 이 tools 폴더에 wrangler ${ver} 등 도구 설치 중…)`);
     try { run('npm ci --ignore-scripts --no-audit --no-fund', TOOLS); } catch (e) { fail(`도구를 설치하지 못했습니다 (tools 폴더에서 npm ci).\n${String(e.stderr || e.message).slice(-1500)}`); }
     writeFileSync(mark, want + '\n');
@@ -112,7 +113,8 @@ if (!/^\d+\.\d+\.\d+$/.test(manifest.version || '')) fail('❌ 서명하지 않�
       '릴리스를 만든 뒤 main 에 커밋이 더 올라갔다면 릴리스를 다시 만드세요. 일부러 예전 커밋으로 릴리스하는 경우에만 명령 끝에 --allow-old-commit 을 붙이세요.');
   }
   say(`\n이번 릴리스: 버전 ${manifest.version}`);
-  const who = (p) => safeText(`${p?.name || '?'} <${p?.email || '?'}>`).slice(0, 80);
+  // 이름도 공백을 하나로 줄여서 (긴 공백으로 줄을 넘겨 가짜 ✓ 줄처럼 보이게 하지 못하게)
+  const who = (p) => safeText(`${p?.name || '?'} <${p?.email || '?'}>`).replace(/\s+/g, ' ').slice(0, 80);
   say(`  커밋   ${manifest.commit.slice(0, 7)}  (${safeText(String(c.commit?.committer?.date || '').replace('T', ' ').slice(0, 16))})`);
   say(`  작성자 ${who(c.commit?.author)} · 올린 사람 ${who(c.commit?.committer)}  (커밋에 적힌 이름이라 누구나 꾸밀 수 있음: 참고만)`);
   // 메시지는 첫 줄만, 공백을 하나로 줄여서 (긴 공백으로 줄을 넘겨 가짜 ✓ 줄처럼 보이게 하지 못하게)
@@ -179,7 +181,7 @@ if (noRebuild) {
     const headers = existsSync(join(pub, '_headers')) ? readFileSync(join(pub, '_headers'), 'utf8') : '';
     if (headers !== (manifest.headers || '')) fail('❌ 서명하지 않았습니다: 캐시 규칙(_headers)이 커밋의 파일과 다릅니다.');
     if (compat !== manifest.compatibility_date) fail('❌ 서명하지 않았습니다: 호환 날짜가 커밋의 wrangler.toml 과 다릅니다.');
-    const ver = (/VERSION = '([^']+)'/.exec(readFileSync(join(site, 'src', 'version.js'), 'utf8')) || [])[1];
+    const ver = (/^export const VERSION = '([^']+)';/m.exec(readFileSync(join(site, 'src', 'version.js'), 'utf8')) || [])[1]; // (줄 맨 앞부터: 주석 속 가짜 값에 속지 않게)
     if (ver !== manifest.version) fail(`❌ 서명하지 않았습니다: 커밋의 version.js(${ver})와 update.json 의 버전(${manifest.version})이 다릅니다.`);
     say(`  ✓ 서버 코드·정적 파일 ${manifest.assets.length}개(지문·구분값)·캐시 규칙·호환 날짜 모두 일치`);
   } finally {

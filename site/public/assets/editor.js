@@ -544,18 +544,21 @@
     // 저장되지 않고 로그인 화면으로 가므로, 다시 로그인한 뒤 '임시 저장본 복원'으로 되살릴 수 있게 남겨 둠.
     // 지금 내용을 임시 저장본으로 한 번 더 남기고, 저장이 끝난 화면(글 보기·첫 페이지)에 도착하면 site.js 가 지움
     // (HTML 탭에서는 편집기 내용이 아니라 HTML 칸의 내용을 편집기 임시 저장본과 같은 자리에 직접 남김)
-    if (htmlMode) {
+    // (다른 탭에서 로그아웃해 임시 저장을 끈 뒤면 이 브라우저에 남기지 않음: site.js 의 siteDraftsOff)
+    if (!window.siteDraftsOff) {
+      if (htmlMode) {
+        try {
+          localStorage.setItem(form.dataset.draftKey + '-draft', htmlArea.value);
+          localStorage.setItem(form.dataset.draftKey + '-time', String(Date.now()));
+        } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
+      } else if (editor.plugins.autosave) editor.plugins.autosave.storeDraft();
+      saveFields();
       try {
-        localStorage.setItem(form.dataset.draftKey + '-draft', htmlArea.value);
-        localStorage.setItem(form.dataset.draftKey + '-time', String(Date.now()));
-      } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
-    } else if (editor.plugins.autosave) editor.plugins.autosave.storeDraft();
-    saveFields();
-    try {
-      sessionStorage.setItem('draft-pending', JSON.stringify({
-        prefix: form.dataset.draftKey + '-', done: form.dataset.draftKey === 'site-draft-home' ? '/' : '/post', at: Date.now(),
-      }));
-    } catch (err) { /* 저장 공간을 못 쓰면 예전처럼 임시 저장본이 남아 있을 뿐 */ }
+        sessionStorage.setItem('draft-pending', JSON.stringify({
+          prefix: form.dataset.draftKey + '-', done: form.dataset.draftKey === 'site-draft-home' ? '/' : '/post', at: Date.now(),
+        }));
+      } catch (err) { /* 저장 공간을 못 쓰면 예전처럼 임시 저장본이 남아 있을 뿐 */ }
+    }
     editor.setDirty(false);
     submittedAt = Date.now();
   });

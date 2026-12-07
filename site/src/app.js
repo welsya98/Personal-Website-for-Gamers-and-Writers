@@ -670,7 +670,7 @@ async function writeForm(c, post = null, errors = []) {
   <fieldset id="novel-fields" class="game-fields novel-fields">
     <legend>연재 정보</legend>
     <label>작품명<input type="text" name="series" value="${h(post.series || '')}" list="series-list" maxlength="100"></label>
-    <label>화수<input type="number" name="episode" value="${post.episode != null ? h(post.episode) : ''}" min="0" max="99999" placeholder="비우면 자동 (다음 화)"></label>
+    <label>화수<input type="number" name="episode" value="${post.episode != null ? h(post.episode) : ''}" min="0" max="99999" placeholder="${id ? '비우면 지금 화수 그대로' : '비우면 자동 (다음 화)'}"></label>
     <datalist id="series-list">${seriesList.map((s) => `<option value="${h(s.series)}">`).join('')}</datalist>
   </fieldset>
 
@@ -726,7 +726,8 @@ async function findThumb(env, html) {
 
 async function writeSave(c) {
   requireAdmin(c);
-  let id = parseInt(c.url.searchParams.get('id'), 10) || 0;
+  const urlId = parseInt(c.url.searchParams.get('id'), 10) || 0; // 글 고치기 화면에서 보냄
+  let id = urlId;
   const f = await readForm(c);
   await requireCsrf(c, f.get('csrf'));
   // 새 글: 글쓰기 화면마다 붙은 일회용 번호(submit_id)를 글에 함께 저장해 둠.
@@ -789,7 +790,10 @@ async function writeSave(c) {
   data.body_text = fitSearchText(text, contentBytes);
   data.thumb = await findThumb(c.env, data.content);
   data.updated_at = nowKst();
-  if (!id && tok) data.submit_tok = tok; // 새 글에만 (고치는 글은 그대로)
+  if (!id && tok) data.submit_tok = tok; // 새 글에만
+  // 글 고치기 화면에서 고치면 일회용 번호는 지움 → 그 뒤에 예전 새 글 화면(오래된 탭·뒤로 가기)에서 다시 저장해도
+  // 고친 내용을 예전 내용으로 덮어쓰지 않고 새 글로 저장됨
+  else if (urlId) data.submit_tok = null;
   const cols = Object.keys(data);
   const vals = Object.values(data);
   let newId = id;

@@ -25,6 +25,8 @@ const MIGRATIONS = [
   { v: 3, run: async (env) => {
     await addColumn(env, 'posts', 'submit_tok', 'TEXT');
     await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_submit ON posts (submit_tok)').run();
+    // 1.3.2 가 같은 일에 쓰던 설정 값은 이제 쓰지 않음
+    await env.DB.prepare("DELETE FROM settings WHERE k IN ('submit_tok', 'submit_post')").run();
   } },
 ];
 

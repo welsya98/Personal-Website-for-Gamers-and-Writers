@@ -70,8 +70,8 @@ export function safeText(s, keepNewline = false) {
   const re = keepNewline
     ? /[\x00-\x09\x0b-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]/g
     : /[\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]/g;
-  // 자리를 차지하지 않는 글자 꾸밈 표시(결합 기호·태그 문자 등)도 지움 (⚠️ 처럼 그림 문자에 붙는 변형 선택자는 남김)
-  return String(s).replace(re, '?').replace(/[\u0300-\u036f\u180b-\u180f\u206a-\u206f\ufff9-\ufffb\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, '?');
+  // 자리를 차지하지 않는 글자 꾸밈 표시(결합 기호 전부)·서식 문자 전부도 지움 (⚠️ 처럼 그림 문자에 붙는 변형 선택자 FE0F 만 남김)
+  return String(s).replace(re, '?').replace(/(?!\ufe0f)[\p{M}\p{Cf}]/gu, '?');
 }
 
 /**
