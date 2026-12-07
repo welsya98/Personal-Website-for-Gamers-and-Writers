@@ -325,6 +325,10 @@ test('릴리스 설명(마크다운) → 업데이트 화면 HTML: 정해 둔 �
   assert.ok(!notesToHtml('[x](https://a.example/"onmouseover="alert(1))').includes('"onmouseover'));
   // 두 단계 사이 들여쓰기로 바깥으로 나온 항목: <ul> 안에 바로 <ul> 이 생기지 않음
   assert.equal(notesToHtml('- a\n    - b\n  - c\n- d'), '<ul><li>a<ul><li>b</li></ul></li><li>c</li><li>d</li></ul>');
+  // 굵게 안에 코드가 있어도 굵게로 (코드 안의 ** 는 그대로, 링크 주소에는 코드가 끼지 않음)
+  assert.equal(notesToHtml('**관리자 페이지의 `업데이트` 버튼**'), '<p><strong>관리자 페이지의 <code>업데이트</code> 버튼</strong></p>');
+  assert.equal(notesToHtml('`a**b**c` **굵게**'), '<p><code>a**b**c</code> <strong>굵게</strong></p>');
+  assert.ok(!notesToHtml('[x](https://a.example/`y`)').includes('<a '));
   assert.equal(notesToHtml(''), '');
 });
 

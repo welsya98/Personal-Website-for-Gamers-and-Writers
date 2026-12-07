@@ -251,7 +251,7 @@ async function homeSave(c) {
 const LIST_PARAMS = ['cat', 'q', 'game', 'series', 'page'];
 
 // 글 보기·수정에서 읽는 칸 (검색용 본문 body_text 는 커서 빼고 읽음)
-const POST_COLS = 'id, category, title, content, excerpt, thumb, game_title, platform, playtime, rating, is_private, views, created_at, updated_at, series, episode, char_count';
+const POST_COLS = 'id, category, title, content, excerpt, thumb, game_title, platform, playtime, rating, is_private, no_copy, views, created_at, updated_at, series, episode, char_count';
 
 // ---------- 검색용 본문 (posts.body_text) ----------
 // 본문 HTML 에서 태그를 걷어 낸 글자만 따로 저장해 두고 검색은 이것으로 함 (태그 이름·속성값이 검색에 걸리지 않게).
@@ -485,10 +485,14 @@ async function postPage(c) {
           </form>
         </span>` : '';
 
+  // 우클릭 금지 글: 방문자에게는 본문(글 머리·본문)의 드래그·우클릭·복사를 막음 (site.js·style.css). 관리자는 그대로
+  // (브라우저 기능을 막는 것이라 완벽한 복사 방지는 아님: 개발자 도구·화면 캡처 등은 막을 수 없음)
+  const noCopy = post.no_copy && !c.session.admin ? ' data-no-copy' : '';
+
   // ---------- 소설 연재 카테고리: 읽기 화면 ----------
   if (isNovelCat(c.site, post.category)) {
     const np = await episodeParts(c, post);
-    const nbody = `<article class="post nv-read" data-series-key="${h(np.seriesKey)}" data-post-id="${post.id}" data-ep-label="${h(np.epLabel)}" data-title="${h(post.title)}">
+    const nbody = `<article class="post nv-read"${noCopy} data-series-key="${h(np.seriesKey)}" data-post-id="${post.id}" data-ep-label="${h(np.epLabel)}" data-title="${h(post.title)}">
   <header class="post-head">
     ${np.head}
     <h1 class="post-title">${post.is_private ? '<span class="lock" title="비공개">🔒</span>' : ''}${h(post.title)}</h1>
@@ -521,7 +525,7 @@ ${await renderComments(c, post, `/post?id=${post.id}`)}`;
     card += '</dl>';
   }
 
-  const body = `<article class="post">
+  const body = `<article class="post"${noCopy}>
   <header class="post-head">
     <a class="cat" href="${h(catUrl)}">${h(catName)}</a>
     <h1 class="post-title">${post.is_private ? '<span class="lock" title="비공개">🔒</span>' : ''}${h(post.title)}</h1>
@@ -618,7 +622,7 @@ function editorFormAttrs(c, draftKey) {
 function emptyPost(c, cat) {
   return {
     category: findCat(c.site, cat) ? cat : c.site.categories[0].key, title: '', content: '',
-    game_title: '', platform: '', playtime: '', rating: null, is_private: 0, created_at: nowKst(),
+    game_title: '', platform: '', playtime: '', rating: null, is_private: 0, no_copy: 0, created_at: nowKst(),
     series: '', episode: null,
   };
 }
@@ -691,7 +695,10 @@ async function writeForm(c, post = null, errors = []) {
     <div class="opts">
       ${IMG_MODE_SELECT}
       <label>작성일 <input type="datetime-local" name="created_at" value="${h(dtLocal)}"></label>
+      <span class="opt-checks">
       <label class="check"><input type="checkbox" name="is_private" value="1" ${post.is_private ? 'checked' : ''}> 비공개</label>
+      <label class="check" title="방문자가 이 글의 본문을 드래그·우클릭·복사하지 못하게 합니다 (관리자는 그대로)"><input type="checkbox" name="no_copy" value="1" ${post.no_copy ? 'checked' : ''}> 우클릭 금지</label>
+      </span>
     </div>
     <div class="actions">
       <span id="upload-status" class="upload-status" aria-live="polite"></span>
@@ -744,6 +751,7 @@ async function writeSave(c) {
     playtime: isGame ? (s('playtime', 100) || null) : null,
     rating: isGame && rating >= 1 && rating <= 5 ? rating : null,
     is_private: f.get('is_private') ? 1 : 0,
+    no_copy: f.get('no_copy') ? 1 : 0,
     // 작성일 칸을 비웠거나 잘못 적었으면: 새 글은 지금, 고치는 글은 원래 작성일 그대로
     // 작성일 칸은 분까지만 보이므로, 고치는 글에서 분까지 같으면 원래 값(초 포함)을 그대로 → 같은 분에 쓴 글끼리 순서가 바뀌지 않게
     created_at: !validLocalDateTime(dt) ? (old ? old.created_at : nowKst())

@@ -60,6 +60,15 @@
     window.addEventListener('pageshow', function () { setDrop(false); });
   }
 
+  // ---------- 우클릭 금지 글 (글쓰기 화면의 "우클릭 금지") ----------
+  // 방문자에게는 글 머리·본문에서 우클릭 메뉴·드래그(글자 선택·사진 끌기)·복사를 막음. 관리자 화면에는 표시(data-no-copy)가 없음
+  var guarded = document.querySelector('[data-no-copy]');
+  if (guarded) {
+    ['contextmenu', 'selectstart', 'dragstart', 'copy', 'cut'].forEach(function (type) {
+      guarded.addEventListener(type, function (e) { e.preventDefault(); });
+    });
+  }
+
   // ---------- 검색 ----------
   var searchBtn = document.getElementById('search-toggle');
   var searchBar = document.querySelector('.search-bar');

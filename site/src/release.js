@@ -57,12 +57,17 @@ export function checkManifest(m) {
  */
 export function notesToHtml(md) {
   const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[ch]);
-  // 한 줄 안의 꾸밈: 코드(`…`) 안은 그대로 두고, 바깥만 굵게·링크로 바꿈
-  const inline = (s) => esc(s).split(/(`[^`]+`)/).map((part, i) => (i % 2
-    ? `<code>${part.slice(1, -1)}</code>`
-    : part
+  // 한 줄 안의 꾸밈: 코드(`…`)는 자리표(\0번호\0)로 잠시 빼 두고 굵게·링크를 바꾼 뒤 되돌림
+  //  → 코드 안의 ** 는 그대로 두면서, **굵게 안에 `코드`가 든 문장**도 굵게로 나옴
+  //  (링크 주소에는 자리표가 들어가지 않게 함 → 주소 안에 <code> 가 끼지 않음)
+  const inline = (s) => {
+    const codes = [];
+    return esc(String(s).replace(/\0/g, ''))
+      .replace(/`([^`]+)`/g, (m, code) => `\0${codes.push(code) - 1}\0`)
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>'))).join('');
+      .replace(/\[([^\]]+)\]\((https:\/\/[^\s)\0]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+      .replace(/\0(\d+)\0/g, (m, k) => `<code>${codes[k]}</code>`);
+  };
 
   const lines = String(md || '').replace(/\r\n?/g, '\n').replace(/<br\s*\/?>/gi, '\n').split('\n');
   let out = '';

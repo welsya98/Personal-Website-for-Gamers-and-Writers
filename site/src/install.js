@@ -23,6 +23,7 @@ const SCHEMA = [
     playtime    TEXT,
     rating      INTEGER,
     is_private  INTEGER NOT NULL DEFAULT 0,
+    no_copy     INTEGER NOT NULL DEFAULT 0,
     views       INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT    NOT NULL,
     updated_at  TEXT    NOT NULL,

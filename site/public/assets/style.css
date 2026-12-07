@@ -420,6 +420,10 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .write-bar .opts { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--sub); }
 .write-bar .opts label { display: inline-flex; gap: 6px; align-items: center; }
 .write-bar .opts select, .write-bar .opts input { padding: 6px 8px; font-size: 13px; }
+/* 이미지 변환 선택칸과 작성일 칸은 같은 가로 크기 */
+.write-bar .opts select, .write-bar .opts input[type=datetime-local] { width: 228px; box-sizing: border-box; }
+/* 비공개·우클릭 금지 체크박스 묶음 (휴대폰에서는 작성일 아랫줄로) */
+.write-bar .opt-checks { display: inline-flex; gap: 14px; align-items: center; }
 .write-bar .actions { display: flex; gap: 8px; align-items: center; margin-left: auto; }
 .upload-status { font-size: 13px; color: var(--accent); }
 .page-write .site-footer { display: none; }
@@ -458,6 +462,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
   .tab-help { display: none; }
   .write-bar .actions { width: 100%; }
   .write-bar .actions .btn { flex: 1; }
+  .write-bar .opt-checks { flex-basis: 100%; }
 }
 
 .hint { font-size: 13px; color: var(--sub); margin: 0; line-height: 1.6; }
@@ -479,6 +484,11 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .corner-box.dark { background: #16181a; }
 .corner-box small { font-size: 12px; color: #888; }
 .settings-page .actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; }
+/* 우클릭 금지 글: 글자 선택·길게 눌러 나오는 메뉴(휴대폰)·사진 끌기를 막음 (우클릭·복사는 site.js) */
+[data-no-copy] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+[data-no-copy] img { -webkit-user-drag: none; }
+/* 서버 오류 기록 화면: 버튼 줄과 아래 웹후크 안내 사이 */
+.settings-page .error-webhook { margin-top: 28px; }
 .settings-page > .tab-panel { margin-top: 28px; }
 /* 설정 탭 (페이지 이동 없이 내용만 바꿔 보여줌) */
 .set-site { display: grid; gap: 14px; }

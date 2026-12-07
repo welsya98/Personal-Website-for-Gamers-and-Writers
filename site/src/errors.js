@@ -104,7 +104,7 @@ export async function errorsPage(c) {
     ${n ? '<button type="submit" class="btn primary">모두 확인 (알림 끄기)</button>' : ''}
     ${log.length ? '<button type="submit" class="btn danger" name="clear" value="1" data-confirm="오류 기록을 모두 지울까요?">기록 지우기</button>' : ''}
   </form>
-  <p class="hint">디스코드·슬랙으로도 알림을 받으려면: Cloudflare 대시보드 → Workers 및 Pages → 이 사이트 → 설정 → 변수 및 비밀 → <b>+ 변수 추가</b>에서
+  <p class="hint error-webhook">디스코드·슬랙으로도 알림을 받으려면: Cloudflare 대시보드 → Workers 및 Pages → 이 사이트 → 설정 → 변수 및 비밀 → <b>+ 변수 추가</b>에서
     유형 <b>비밀</b>, 이름 <code>ALERT_WEBHOOK</code>, 값에 웹후크 주소를 넣고 배포하세요. (10분에 한 번까지 보냄)</p>
 </div>`;
   return page(c, { title: '서버 오류 기록', noIndex: true, mainClass: 'container' }, body);

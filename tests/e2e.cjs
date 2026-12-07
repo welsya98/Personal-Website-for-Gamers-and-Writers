@@ -118,8 +118,9 @@ async function startServer() {
     await A.goto(B + '/write?cat=' + cat);
     await A.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
     await A.fill('input[name=title]', fields.title);
-    for (const [k, v] of Object.entries(fields)) if (k !== 'title' && k !== 'private') await A.fill(`[name=${k}]`, String(v));
+    for (const [k, v] of Object.entries(fields)) if (k !== 'title' && k !== 'private' && k !== 'nocopy') await A.fill(`[name=${k}]`, String(v));
     if (fields.private) await A.check('input[name=is_private]');
+    if (fields.nocopy) await A.check('input[name=no_copy]');
     await A.evaluate((h) => tinymce.get('editor-area').setContent(h), html);
     await Promise.all([A.waitForNavigation(), A.click('.write-bar button[type=submit]')]);
     return Number(new URL(A.url()).searchParams.get('id'));
@@ -160,6 +161,27 @@ async function startServer() {
     await dc.close();
   }
   await A.goto(B + '/post?id=' + gameId);
+  // 우클릭 금지 글: 방문자는 본문 드래그·우클릭·복사가 막히고, 관리자는 그대로
+  {
+    const ncId = await write(DIARY, { title: '우클릭 금지 시험', nocopy: true }, '<p>퍼 가지 마세요</p>');
+    await A.goto(B + '/write?id=' + ncId);
+    check('글쓰기: 우클릭 금지 체크박스가 비공개 옆에 저장된 채로', await A.isChecked('input[name=no_copy]') && await A.evaluate(() => !!document.querySelector('input[name=no_copy]').closest('label').previousElementSibling.querySelector('input[name=is_private]')));
+    await V.goto(B + '/post?id=' + ncId);
+    const blocked = await V.evaluate(() => {
+      const el = document.querySelector('.entry p');
+      const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return { prevented: ev.defaultPrevented, select: getComputedStyle(el).userSelect };
+    });
+    check('방문자: 우클릭 금지 글은 우클릭 막힘·글자 선택 안 됨', await V.locator('article[data-no-copy]').count() === 1 && blocked.prevented && blocked.select === 'none', JSON.stringify(blocked));
+    await A.goto(B + '/post?id=' + ncId);
+    check('관리자: 우클릭 금지 글도 그대로 (막지 않음)', await A.locator('[data-no-copy]').count() === 0);
+    await V.goto(B + '/post?id=' + gameId);
+    check('방문자: 우클릭 금지가 아닌 글은 그대로', await V.locator('[data-no-copy]').count() === 0);
+    await A.goto(B + '/settings');
+    await A.evaluate(async (id) => { const fd = new FormData(); fd.append('csrf', document.querySelector('input[name=csrf]').value); fd.append('id', id); await fetch('/delete', { method: 'POST', body: fd }); }, String(ncId));
+    await A.goto(B + '/post?id=' + gameId);
+  }
   check('게임 정보 카드', (await A.content()).includes('<dt>게임</dt>') && (await A.content()).includes('120시간'));
   const up2 = await upload(FX('clean.png'), 'image/png');
   const privId = await write(DIARY, { title: '비밀 일기', private: true }, `<p>아무도 모르는 이야기</p><p><img src="${up2.j.location}"></p>`);
@@ -415,12 +437,13 @@ async function startServer() {
   check('카테고리 삭제 → 작품 정보도 함께 옮겨지고 고아로 남지 않음', /"n": 0/.test(orphanInfo) && /"n": 1/.test(movedInfo));
 
   // ---------- 12-3. DB 구조 변경: 예전 DB(검색용 본문 칸 없음)도 자동으로 따라옴 ----------
-  d1("ALTER TABLE posts DROP COLUMN body_text; DELETE FROM settings WHERE k = 'schema_version'");
+  d1("ALTER TABLE posts DROP COLUMN body_text; ALTER TABLE posts DROP COLUMN no_copy; DELETE FROM settings WHERE k = 'schema_version'");
   const cols0 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'body_text'");
   r = await V.goto(B + '/list');
   const cols1 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'body_text'");
   const ver = d1("SELECT v FROM settings WHERE k = 'schema_version'");
-  check('DB 구조 변경: 빠진 칸 자동 추가·번호 기록', /"n": 0/.test(cols0) && /"n": 1/.test(cols1) && /"v": "1"/.test(ver) && r.status() === 200);
+  const nc1 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'no_copy'");
+  check('DB 구조 변경: 빠진 칸 자동 추가·번호 기록', /"n": 0/.test(cols0) && /"n": 1/.test(cols1) && /"n": 1/.test(nc1) && /"v": "2"/.test(ver) && r.status() === 200);
   check('DB 구조 변경 뒤 검색 정상', await search(V, '등불') === 1);
 
   // ---------- 13. 비밀번호 변경·다른 기기 로그아웃 ----------
