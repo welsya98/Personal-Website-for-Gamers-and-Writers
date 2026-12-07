@@ -205,6 +205,7 @@ test('서명 도구: 필요한 일반 파일만 새 폴더로 복사하고 최�
   assert.equal(safeText('a\x1b[2K\r✓ b‮c\n'), 'a?[2K?✓ b?c?');
   assert.equal(safeText('a\nb\x1b', true), 'a\nb?');
   assert.equal(safeText('a\u3164\u3164\u2800b\uffa0'), 'a???b?'); // 자리만 차지하는 보이지 않는 글자(한글 채움 등)
+  assert.equal(safeText('a\u0336b\u{e0041}c ⚠️'), 'a?b?c ⚠️'); // 글자 꾸밈 표시·태그 문자 (그림 문자 ⚠️ 는 그대로)
 });
 
 test('파일 목록: 같은 파일이 두 번 있으면 거부', async () => {

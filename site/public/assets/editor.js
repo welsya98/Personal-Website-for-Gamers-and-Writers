@@ -320,7 +320,18 @@
         // 편집기가 떴으니 내용은 저장 직전에 채우는 content-field 로 보냄 (편집기가 안 뜨면 글쓰기 칸 그대로 보냄)
         contentField.name = 'content';
         document.getElementById('editor-area').removeAttribute('name');
-        restoreUnsaved(editor);
+        // 저장하지 못한 글 되살리기. 그게 아닌데 새 글 화면에 본문이 이미 들어 있으면 = 편집기가 예전 임시 저장본을 되살린 것
+        // (로그인이 끊긴 지 1시간이 지나 제목·카테고리 등은 지워진 경우 등) → 본문만 돌아왔다고 알려 줌
+        // (편집기의 자동 되살리기는 이 init 다음에 돌므로 한 박자 뒤에 확인)
+        var restoredNow = restoreUnsaved(editor);
+        setTimeout(function () {
+          if (!restoredNow && /-new$/.test(form.dataset.draftKey) && !form.querySelector('.error') && !contentField.value && editor.getContent() && !form.elements.title.value) {
+            var note = document.createElement('p');
+            note.className = 'notice';
+            note.textContent = '예전에 쓰던 글의 본문(임시 저장본)을 되살렸습니다. 제목·카테고리 등은 다시 입력해 주세요. 필요 없으면 본문을 지우세요.';
+            form.insertBefore(note, form.firstChild);
+          }
+        }, 0);
         if (window.siteSyncCategory) window.siteSyncCategory();
       });
       // 메모장 등에서 복사한 긴 일반 텍스트를 붙여 넣으면 줄마다 <div>로 들어옴.
@@ -445,6 +456,18 @@
   }
   tabs.forEach(function (t) { t.addEventListener('click', function () { setMode(t.dataset.mode); }); });
 
+  // HTML 탭에서 고친 내용도 보호: 고치면 "저장하지 않은 내용 있음"으로 표시(떠날 때 묻기)하고, 잠시 멈추면 편집기에도 넣어 둠
+  // → 편집기의 자동 임시 저장(20초마다·떠날 때)이 HTML 탭의 내용을 저장 (저장 버튼을 누를 때는 HTML 칸의 글을 그대로 저장)
+  var htmlSync = 0;
+  window.siteEditorStop = function () { clearTimeout(htmlSync); }; // 로그아웃할 때 (site.js)
+  htmlArea.addEventListener('input', function () {
+    var editor = tinymce.get('editor-area');
+    if (!editor) return;
+    editor.setDirty(true);
+    clearTimeout(htmlSync);
+    htmlSync = setTimeout(function () { if (htmlMode) { editor.setContent(htmlArea.value); editor.setDirty(true); } }, 1500);
+  });
+
   // HTML 편집창에서 Tab 키 = 들여쓰기
   htmlArea.addEventListener('keydown', function (e) {
     if (e.key !== 'Tab') return;
@@ -493,6 +516,7 @@
       note.textContent = '저장하지 못한 글(로그인이 끊겼거나 화면이 오래된 경우 등)을 되살렸습니다. 확인한 뒤 다시 저장하세요.';
       form.insertBefore(note, form.firstChild);
     }
+    return restored;
   }
 
   // 저장 버튼을 빠르게 두 번 눌러 새 글이 두 개 생기지 않게: 한 번 보내면 잠시(15초) 다시 보내지 않음

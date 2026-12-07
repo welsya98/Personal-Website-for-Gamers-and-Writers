@@ -249,7 +249,7 @@ export async function updateApi(c, action) {
     if (s.missing.length) return json({ error: '업데이트 설정이 끝나지 않았습니다. 이 화면의 안내를 먼저 따라 주세요.' }, 400);
     if (action === 'start') return json(await doStart(c, s, body));
     if (action === 'upload') return json(await doUpload(c, s, body));
-    if (action === 'deploy') return json(await doDeploy(c, s));
+    if (action === 'deploy') return json(await doDeploy(c, s, body));
     if (action === 'rollback') return json(await doRollback(c, s));
     return json({ error: '알 수 없는 요청' }, 404);
   } catch (e) {
@@ -333,12 +333,13 @@ async function doUpload(c, s, body) {
   return { next: job.next };
 }
 
-async function doDeploy(c, s) {
+async function doDeploy(c, s, body = {}) {
   const job = await loadJob(c.env);
   // 배포는 됐는데 응답을 못 받아 다시 보낸 요청: 그사이 새 코드가 기록을 마쳤으면(recordDeploy) 성공으로 알림
   if (!job) {
     const last = (await history(c.env))[0];
-    if (last && last.to === VERSION && last.from !== VERSION && Date.now() - last.at < 10 * 60e3) return { deployed: VERSION };
+    // (다시 설치도 포함. 이 화면이 설치하던 그 버전일 때만 — 다른 탭에서 한 다른 설치를 이 화면의 성공으로 알리지 않게)
+    if (last && last.to === VERSION && (body || {}).version === VERSION && Date.now() - last.at < 10 * 60e3) return { deployed: VERSION };
   }
   if (!job || job.next < job.chunks.length) throw new UpdateError('파일을 다 올리지 않았습니다. 처음부터 다시 시도하세요.');
   if (!job.completion) throw new UpdateError('Cloudflare 가 파일 올리기 완료를 확인해 주지 않았습니다. 처음부터 다시 시도하세요.');

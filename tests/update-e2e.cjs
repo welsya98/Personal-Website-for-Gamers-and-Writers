@@ -285,6 +285,14 @@ async function startSite() {
     mock.release = signed({ ...manifest, version: CUR });
     x = await api('check');
     check('같은 버전이면 새 버전 없음', x.status === 200 && x.j.newer === false);
+    // 지금 버전이 공개된 최신 릴리스보다 새것이면(공개 전 버전을 직접 배포 등) 그렇게 안내
+    mock.release = signed({ ...manifest, version: '0.0.1' });
+    x = await api('check');
+    check('지금 버전이 최신 릴리스보다 새것 → older 로 알림', x.status === 200 && x.j.newer === false && x.j.older === true, JSON.stringify(x.j).slice(0, 120));
+    await A.goto(B + '/settings/update');
+    await A.waitForSelector('[data-update-info] .notice');
+    check('지금 버전이 더 새것이라는 안내', (await A.locator('[data-update-info] .notice').innerText()).includes('보다 새 버전입니다'));
+    mock.release = signed({ ...manifest, version: CUR });
     check('같은 버전은 설치 시작 거부', (await api('start')).status === 400);
     // 정적 파일(CSS·JS)이 모두 깨진 사이트에서도 업데이트 화면은 동작하고, 같은 버전을 "다시 설치"로 복구할 수 있음
     await A.route('**/assets/**', (route) => route.abort());

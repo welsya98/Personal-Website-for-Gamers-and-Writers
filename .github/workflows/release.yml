@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+# 같은 버전을 두 번 동시에 실행하지 않게 (초안이 두 개 생기지 않게)
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
 jobs:
   test:
     uses: ./.github/workflows/test.yml
@@ -45,6 +50,7 @@ jobs:
           echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "버전은 1.0.0 처럼 숫자.숫자.숫자 로 입력하세요"; exit 1; }
           CODE=$(node --input-type=module -e "import('./site/src/version.js').then(m => console.log(m.VERSION))")
           [ "$CODE" = "$VERSION" ] || { echo "site/src/version.js 의 VERSION($CODE)과 입력한 버전($VERSION)이 다릅니다"; exit 1; }
+          # (초안 릴리스는 쓰기 권한이 있어야 보이므로, 이미 있는지는 올리기 직전(publish)에 다시 확인)
           if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION 릴리스가 이미 있습니다"; exit 1; fi
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,6 +90,9 @@ jobs:
 
       - name: 초안 릴리스 올리기
         run: |
+          # 같은 버전의 릴리스(초안 포함)가 이미 있으면 멈춤. 쓰기 권한 토큰이라 초안도 보임. 확인 자체가 실패해도 멈춤
+          n=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "[.[] | select(.tag_name == \"v$VERSION\")] | length") || { echo "릴리스 목록을 확인하지 못했습니다"; exit 1; }
+          if [ "$n" != "0" ]; then echo "v$VERSION 릴리스(또는 초안)가 이미 있습니다. 초안이면 지우고 다시 실행하세요"; exit 1; fi
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "v$VERSION" \
             --notes "서명 전 초안입니다. tools/RELEASE.md 의 순서대로 update.json 에 서명하고 update.json.sig 를 올린 뒤 공개하세요." \
             dist/release/update.json dist/release/worker.js

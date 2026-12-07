@@ -210,9 +210,12 @@
       favShow('');
       favStatus.textContent = '저장을 누르면 파비콘이 사라집니다.';
     });
+    var favUploading = false; // 파비콘을 올리는 중이면 저장하지 않음 (올리기 전 값이 저장되지 않게)
+    form.addEventListener('submit', function (e) { if (favUploading) { e.preventDefault(); alert('사진을 올리는 중입니다. 끝난 뒤 저장해 주세요.'); } });
     favFile.addEventListener('change', async function () {
       var f = favFile.files && favFile.files[0];
       if (!f) return;
+      favUploading = true;
       favStatus.textContent = '올리는 중…';
       try {
         var bmp = await createImageBitmap(f);
@@ -238,6 +241,7 @@
         favStatus.textContent = e.message || '올리지 못했습니다.';
       } finally {
         favFile.value = '';
+        favUploading = false;
       }
     });
   }
@@ -275,6 +279,7 @@
       var byKey = {};
       rows().forEach(function (r) { if (r.dataset.key) byKey[r.dataset.key] = r; });
       var order = (d.cats || []).map(function (x) {
+        if (x.key && !byKey[x.key]) return null; // 그사이 다른 곳에서 지운 카테고리는 되살리지 않음
         var r = (x.key && byKey[x.key]) || newRow();
         if (x.key) delete byKey[x.key];
         r.querySelector('.cat-name').value = x.name || '';
@@ -282,6 +287,7 @@
         r.querySelector('.cat-novel').checked = !!x.novel;
         return r;
       });
+      order = order.filter(Boolean);
       if (order.length) { // 비어 있으면 남겨 둔 내용이 이상함 → 카테고리는 그대로 두고 나머지 칸만
         Object.keys(byKey).forEach(function (k) { removedWithPosts += parseInt(byKey[k].dataset.count, 10) || 0; byKey[k].remove(); });
         order.forEach(function (r) { list.appendChild(r); });

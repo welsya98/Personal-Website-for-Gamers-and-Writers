@@ -39,8 +39,10 @@ export function updateClient() {
       body: JSON.stringify(body || {}),
       signal: ctl ? ctl.signal : undefined,
     }).then(function (res) {
-      clearTimeout(timer);
-      return res.json().catch(function () { return {}; }).then(function (j) {
+      // (시간 제한은 본문까지 다 받은 뒤에 풂: 머리만 오고 본문이 멈춰도 끊고 다시 시도)
+      return res.json().catch(function () { return ctl && ctl.signal.aborted ? null : {}; }).then(function (j) {
+        clearTimeout(timer);
+        if (j === null) { var cut = new Error('응답이 멈춰 다시 시도합니다.'); cut.retry = true; throw cut; } // 본문을 받다가 시간 초과
         if (res.ok) return j;
         var err = new Error(j.error || ('서버 응답 ' + res.status));
         err.retry = res.status >= 500 || res.status === 429;
@@ -150,7 +152,7 @@ export function updateClient() {
       return next();
     }).then(function () {
       say('배포하는 중…');
-      return call('deploy', {}, 3).catch(function (e) {
+      return call('deploy', { version: target }, 3).catch(function (e) {
         // 다시 설치는 처음부터 같은 버전이 돌고 있으므로 "그 버전이 돌고 있음"으로는 성공을 알 수 없음 → 실패로 알림
         if (again) throw e;
         return doneAnyway(e, target).then(function () { return { deployed: target }; });

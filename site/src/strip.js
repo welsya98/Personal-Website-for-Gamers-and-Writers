@@ -1,6 +1,6 @@
 // 업로드 이미지에서 위치 정보(GPS) 등 개인정보 메타데이터 제거
-// - JPEG: EXIF 안의 GPS 정보만 지움(회전 정보 등은 유지), XMP·Photoshop(IPTC) 블록은 통째로 제거
-// - PNG : eXIf·텍스트·C2PA(caBX) 청크 제거
+// - JPEG: EXIF 안의 GPS 정보만 지움(회전 정보 등은 유지), XMP·Photoshop(IPTC)·C2PA 블록과 주석(COM)은 통째로 제거
+// - PNG : eXIf·텍스트·C2PA(caBX)·저장 시각(tIME) 청크 제거
 // - WebP: EXIF·XMP·C2PA 청크 제거, 전체 크기(RIFF) 뒤에 덧붙은 내용도 잘라 냄
 // - AVIF: 지울 수 없음 → EXIF·XMP 가 들어 있으면(파일 전체를 봄) null (업로드 거절. 편집기의 "WebP 변환"으로 올리면 다시 그려서 메타데이터가 없음)
 // - GIF : 덧붙은 정보 블록(XMP 등 응용 프로그램 확장·주석)을 지움. 움직이는 GIF 의 반복 설정(NETSCAPE2.0 등)·색 프로필은 남김
@@ -154,6 +154,8 @@ function stripJpeg(b) {
       changed = true; // APP13 (Photoshop/IPTC): 위치 정보가 들어 있을 수 있어 제거
     } else if (marker === 0xeb) {
       changed = true; // APP11 (JUMBF·C2PA 콘텐츠 인증 정보): 촬영 위치 등이 들어 있을 수 있어 제거
+    } else if (marker === 0xfe) {
+      changed = true; // COM (주석): 편집 프로그램·사용자가 남긴 글. 그림에는 필요 없음
     } else {
       out.keep(i, end);
     }
@@ -222,7 +224,7 @@ function removeExifGps(t) {
 }
 
 // ---------- PNG ----------
-const PNG_DROP = new Set(['eXIf', 'exIf', 'zxIf', 'tEXt', 'zTXt', 'iTXt', 'caBX']); // caBX: C2PA(콘텐츠 인증 정보, 촬영 위치 등이 들어 있을 수 있음)
+const PNG_DROP = new Set(['eXIf', 'exIf', 'zxIf', 'tEXt', 'zTXt', 'iTXt', 'caBX', 'tIME']); // caBX: C2PA(콘텐츠 인증 정보, 촬영 위치 등이 들어 있을 수 있음), tIME: 저장한 시각
 function stripPng(b) {
   if (ascii(b, 1, 4) !== 'PNG') return b;
   const out = collector(b);

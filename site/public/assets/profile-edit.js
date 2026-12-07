@@ -70,9 +70,11 @@
     if (url) { var im = document.createElement('img'); im.src = url; im.alt = ''; prev.appendChild(im); } else { var em = document.createElement('em'); em.textContent = '사진 없음'; prev.appendChild(em); }
   }
   form.querySelector('[data-photo-clear]').addEventListener('click', function () { showPhoto(''); status.textContent = '저장을 눌러야 적용됩니다.'; });
+  var uploading = false; // 사진을 올리는 중이면 저장하지 않음 (올리기 전 사진이 저장되지 않게)
   fileIn.addEventListener('change', async function () {
     var f = fileIn.files && fileIn.files[0];
     if (!f) return;
+    uploading = true;
     status.textContent = '올리는 중…';
     try {
       var bmp = await createImageBitmap(f);
@@ -97,12 +99,14 @@
       status.textContent = err.message || '올리지 못했습니다.';
     } finally {
       fileIn.value = '';
+      uploading = false;
     }
   });
 
   // ---------- 저장: 화면의 내용을 JSON으로 모아 보냄 ----------
   function val(root, sel) { var el = root.querySelector(sel); return el ? el.value : ''; }
-  form.addEventListener('submit', function () {
+  form.addEventListener('submit', function (e) {
+    if (uploading) { e.preventDefault(); alert('사진을 올리는 중입니다. 끝난 뒤 저장해 주세요.'); return; }
     if (tagInput.value.trim()) addTag(); // 입력만 하고 추가를 안 누른 키워드도 포함
     var titles = {};
     form.querySelectorAll('[data-title]').forEach(function (i) { titles[i.dataset.title] = i.value; });

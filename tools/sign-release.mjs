@@ -65,14 +65,19 @@ const run = (cmd, cwd) => execSync(cmd, { cwd, stdio: ['ignore', 'pipe', 'pipe']
 // 이 스크립트가 있는 tools 폴더 (고정해 둔 wrangler·hash-wasm 을 여기에 설치해 씀)
 const TOOLS = dirname(fileURLToPath(import.meta.url));
 
-/** tools 폴더에 고정해 둔 wrangler 의 실행 파일. 없거나 package-lock.json 과 버전이 다르면 이 폴더에 설치 (설치 스크립트는 돌리지 않음) */
+/** tools 폴더에 고정해 둔 wrangler 의 실행 파일. 없거나 package-lock.json 이 바뀌었으면 이 폴더에 설치 (설치 스크립트는 돌리지 않음) */
 function toolsWrangler() {
   const bin = join(TOOLS, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
-  const want = JSON.parse(readFileSync(join(TOOLS, 'package-lock.json'), 'utf8')).packages['node_modules/wrangler'].version;
-  const have = existsSync(bin) ? JSON.parse(readFileSync(join(TOOLS, 'node_modules', 'wrangler', 'package.json'), 'utf8')).version : '';
+  // tools/package-lock.json 이 바뀌면(wrangler 말고 다른 도구 버전만 바뀌어도) 다시 설치: 설치할 때 그 파일의 지문을 적어 둠
+  const lock = readFileSync(join(TOOLS, 'package-lock.json'));
+  const mark = join(TOOLS, 'node_modules', '.site-tools-lock');
+  const want = sha(lock);
+  const have = existsSync(bin) && existsSync(mark) ? readFileSync(mark, 'utf8').trim() : '';
   if (have !== want) {
-    console.log(`      (처음 한 번: 이 tools 폴더에 wrangler ${want} 설치 중…)`);
+    const ver = JSON.parse(lock.toString('utf8')).packages['node_modules/wrangler'].version;
+    console.log(`      (처음 한 번: 이 tools 폴더에 wrangler ${ver} 등 도구 설치 중…)`);
     try { run('npm ci --ignore-scripts --no-audit --no-fund', TOOLS); } catch (e) { fail(`도구를 설치하지 못했습니다 (tools 폴더에서 npm ci).\n${String(e.stderr || e.message).slice(-1500)}`); }
+    writeFileSync(mark, want + '\n');
   }
   return bin;
 }

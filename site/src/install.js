@@ -30,8 +30,10 @@ const SCHEMA = [
     series      TEXT,
     episode     INTEGER,
     char_count  INTEGER,
-    body_text   TEXT
+    body_text   TEXT,
+    submit_tok  TEXT
   )`,
+  // (submit_tok 의 색인은 migrate.js 의 3번이 만듦: 예전 DB 를 다시 설치할 때는 이 칸이 아직 없으므로)
   'CREATE INDEX IF NOT EXISTS idx_created ON posts (created_at)',
   'CREATE INDEX IF NOT EXISTS idx_cat_created ON posts (category, created_at)',
   'CREATE INDEX IF NOT EXISTS idx_game ON posts (game_title)',

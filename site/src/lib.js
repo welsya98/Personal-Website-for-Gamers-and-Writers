@@ -331,8 +331,8 @@ export async function ipHash(request, secret, purpose, v6Bits = 64) {
  * name 별로 따로 셈. 한도를 넘은 뒤의 요청은 기록하지 않음 → 한 곳이 몰아쳐도 기억하는 양이 limit 개를 넘지 않음
  */
 const hitMaps = new Map();
-export function tooOften(name, request, limit) {
-  const ip = ipGroup(request.headers.get('CF-Connecting-IP') || '');
+export function tooOften(name, request, limit, v6Bits = 64) {
+  const ip = ipGroup(request.headers.get('CF-Connecting-IP') || '', v6Bits);
   if (!ip) return false;
   let hits = hitMaps.get(name);
   if (!hits) hitMaps.set(name, (hits = new Map()));

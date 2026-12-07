@@ -132,7 +132,8 @@ export async function serveUpload(c, path) {
   if (vis === 'public') {
     headers.set('Cache-Control', PUBLIC_BROWSER);
   } else {
-    headers.set('Cache-Control', 'private, max-age=600');
+    // no-cache: 매번 서버에 확인(바뀌지 않았으면 304 로 가볍게) → 로그아웃한 뒤 같은 브라우저에서 비공개 사진이 보관본으로 보이지 않게
+    headers.set('Cache-Control', 'private, no-cache');
   }
   headers.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
   if (!('body' in obj) || !obj.body) {

@@ -34,18 +34,13 @@ function keysFor(html, thumb) {
 /**
  * 글 저장과 같은 묶음(한 번의 처리)에 넣을 이미지 기록 문장. 사진이 몇 장이든 문장 수는 같음 (키 목록을 JSON 하나로 넘김)
  * 한 묶음이라 글만 저장되고 이미지 기록이 빠지는 일이 없음 (빠지면 비공개 글 사진이 공개되거나 "사진 정리"에서 지워질 수 있음)
- * submitTok: 새 글의 일회용 저장 번호 (app.js writeSave)
  * postId: 고치는 글의 번호. 새 글이면 null → "방금 새로 넣은 글"(같은 묶음 안에서 바로 앞에 저장한 새 글 = 가장 큰 번호). 새 글 INSERT 바로 뒤에 넣어야 함
  */
-export function postImagesStmts(env, postId, html, thumb, isPrivate, submitTok = '') {
+export function postImagesStmts(env, postId, html, thumb, isPrivate) {
   const keys = JSON.stringify(keysFor(html, thumb));
   const priv = isPrivate ? 1 : 0;
   if (postId == null) {
-    // submitTok: 같은 글쓰기 화면에서 두 번 보낸 저장이면(새 글을 넣지 않았으면) 기록도 넣지 않음 → 가장 큰 번호의 글(먼저 저장된 글)의 기록을 덮어쓰지 않게
-    return submitTok
-      ? [env.DB.prepare(`INSERT OR REPLACE INTO post_images (key, post_id, is_private) SELECT value, (SELECT MAX(id) FROM posts), ? FROM json_each(?)
-          WHERE NOT EXISTS (SELECT 1 FROM settings WHERE k = 'submit_tok' AND v = ?)`).bind(priv, keys, submitTok)]
-      : [env.DB.prepare('INSERT OR REPLACE INTO post_images (key, post_id, is_private) SELECT value, (SELECT MAX(id) FROM posts), ? FROM json_each(?)').bind(priv, keys)];
+    return [env.DB.prepare('INSERT OR REPLACE INTO post_images (key, post_id, is_private) SELECT value, (SELECT MAX(id) FROM posts), ? FROM json_each(?)').bind(priv, keys)];
   }
   return [
     env.DB.prepare('DELETE FROM post_images WHERE post_id = ?').bind(postId),

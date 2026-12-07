@@ -147,7 +147,8 @@ export async function logoutAllDevices(c) {
   await requireCsrf(c, f.get('csrf'));
   await setSetting(c.env, 'secret', randomHex(32));
   const keepThis = f.get('keep_this') === '1';
-  if (!keepThis) return redirect('/', { 'Set-Cookie': clearSessionCookie(isSecure(c.request)) });
+  // #loggedout: 로그아웃이 끝났다는 표시 → 이 브라우저의 글 임시 저장본 등을 그때 지움 (site.js. 로그아웃이 실패하면 지우지 않게)
+  if (!keepThis) return redirect('/#loggedout', { 'Set-Cookie': clearSessionCookie(isSecure(c.request)) });
   return withTrust(c, redirect('/settings?loggedout=1#manage', { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) }));
 }
 
@@ -163,5 +164,5 @@ export async function logout(c) {
   const f = await c.request.formData().catch(() => null);
   // 보안 토큰이 맞지 않음 = 다른 탭에서 비밀번호를 바꾸는 등으로 이 화면이 오래된 것 → 조용히 넘기지 않고 알려 줌
   if (!f || !(await csrfOk(c.session, f.get('csrf')))) throw new HttpError(400, '화면이 오래되어 로그아웃하지 못했습니다. 새로고침한 뒤 다시 눌러 주세요.');
-  return redirect('/', { 'Set-Cookie': clearSessionCookie(isSecure(c.request)) });
+  return redirect('/#loggedout', { 'Set-Cookie': clearSessionCookie(isSecure(c.request)) }); // #loggedout: site.js 가 임시 저장본 등을 지움
 }

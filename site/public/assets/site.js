@@ -56,25 +56,59 @@
 
   // ---------- 이 기기에서 로그아웃: 이 브라우저에 남긴 글 임시 저장본·되살리기용 입력도 지움 (PC방 같은 공용 PC 대비) ----------
   // (문 아이콘, 설정의 "이 기기 포함 모두 로그아웃". "다른 모든 기기에서 로그아웃"은 이 기기 로그인이 남으므로 지우지 않음)
+  //  1. 누를 때: 저장하지 않은 글이 있으면 먼저 묻고, 이 탭의 편집기 자동 저장을 멈춤 (떠나면서 초안을 다시 써 넣거나 "나가시겠습니까?"를 또 묻지 않게)
+  //  2. 로그아웃이 끝난 화면(주소 끝 #loggedout)에서: 임시 저장본 등을 지우고 같은 브라우저의 다른 탭에도 알림
+  //     → 로그아웃이 실패하면(화면이 오래되어 거절 등) 아무것도 지우지 않음
   document.addEventListener('submit', function (e) {
     var f = e.target;
     if (e.defaultPrevented || !f) return;
     var act = f.getAttribute('action');
     var thisDevice = act === '/logout' || (act === '/settings/logout-all' && e.submitter && e.submitter.name === 'keep_this' && e.submitter.value === '0');
     if (!thisDevice) return;
-    // 글쓰기 화면이면: 편집기가 페이지를 떠날 때 임시 저장본을 다시 써 넣거나 "나가시겠습니까?"를 묻지 않게 먼저 멈춤
-    if (window.tinymce) {
-      tinymce.get().forEach(function (ed) {
-        try { if (ed.plugins.autosave) ed.plugins.autosave.removeDraft(false); ed.setDirty(false); } catch (err) { /* 편집기가 이미 닫힘 */ }
-      });
-    }
+    var dirty = window.tinymce && tinymce.get().some(function (ed) { try { return ed.isDirty(); } catch (err) { return false; } });
+    if (dirty && !window.confirm('저장하지 않은 글이 있습니다. 로그아웃하면 이 글은 사라집니다. 로그아웃할까요?')) { e.preventDefault(); return; }
+    stopAutosave(false);
+  });
+  /** 이 탭의 편집기 자동 저장을 멈춤. keepDirty: 화면의 글은 저장 안 된 채로 두어 창을 닫을 때 경고는 남김 */
+  function stopAutosave(keepDirty) {
+    if (window.siteEditorStop) window.siteEditorStop(); // HTML 탭에서 편집기로 옮겨 넣기 대기 중이면 취소 (editor.js)
+    if (!window.tinymce) return;
+    tinymce.get().forEach(function (ed) {
+      try {
+        if (ed.plugins.autosave) { ed.plugins.autosave.removeDraft(false); ed.plugins.autosave.storeDraft = function () {}; } // 이제 임시 저장하지 않음
+        if (!keepDirty) ed.setDirty(false);
+      } catch (err) { /* 편집기가 이미 닫힘 */ }
+    });
+  }
+  /** 이 브라우저에 남긴 글 임시 저장본·되살리기용 입력·소설 읽던 곳(비공개 회차 제목이 들어 있을 수 있음)을 지움 */
+  function clearDrafts() {
     try {
       for (var i = localStorage.length - 1; i >= 0; i--) {
         var k = localStorage.key(i);
-        if (k && (/^site-draft-/.test(k) || /^unsaved-/.test(k))) localStorage.removeItem(k);
+        if (k && (/^site-draft-/.test(k) || /^unsaved-/.test(k) || /^nv:/.test(k))) localStorage.removeItem(k);
       }
       sessionStorage.removeItem('draft-pending');
     } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
+  }
+  if (location.hash === '#loggedout') {
+    history.replaceState(null, '', location.pathname + location.search);
+    clearDrafts();
+    try { localStorage.setItem('site-logout', String(Date.now())); } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ } // 다른 탭에 알림 (아래)
+  }
+  // 다른 탭에서 로그아웃함 → 이 탭도 임시 저장을 멈추고 남은 임시 저장본을 지움.
+  // 이 탭의 글은 화면에 그대로 두고 "저장되지 않음" 상태도 남김 → 창을 닫으려 하면 경고가 뜨고, 필요하면 내용을 복사해 둘 수 있음
+  window.addEventListener('storage', function (e) {
+    if (e.key !== 'site-logout' || !e.newValue) return;
+    var hadEditor = !!(window.tinymce && tinymce.get().length);
+    stopAutosave(true);
+    clearDrafts();
+    if (hadEditor) {
+      var note = document.createElement('p');
+      note.className = 'notice';
+      note.textContent = '다른 탭에서 로그아웃해서 이 글은 저장되지 않습니다(임시 저장도 멈춤). 필요하면 내용을 복사해 두세요.';
+      var main = document.querySelector('main');
+      if (main) main.insertBefore(note, main.firstChild);
+    }
   });
 
   // ---------- 저장하지 못한 입력 되살리기 (프로필·설정·작품 정보 편집. 글쓰기는 editor.js) ----------
@@ -87,7 +121,10 @@
       var saved = JSON.parse(localStorage.getItem(store) || 'null');
       saved = saved && saved.data;
       // 서버가 입력 오류로 다시 그린 화면이면 보낸 내용이 이미 화면에 있으므로 되살리지 않음
-      if (p && p.prefix === store && document.querySelector('main .error')) sessionStorage.removeItem('draft-pending');
+      // (그 편집 화면의 오류만 봄: 설정의 비밀번호 변경 오류 같은 다른 칸의 오류는 상관없음)
+      var page = form.closest('.form-page');
+      var pageErr = page && Array.prototype.some.call(page.children, function (el) { return el.classList.contains('error'); });
+      if (p && p.prefix === store && pageErr) sessionStorage.removeItem('draft-pending');
       else if (p && p.prefix === store && Date.now() - p.at < 3600000 && saved) {
         sessionStorage.removeItem('draft-pending'); // 한 번만 (그만두고 나중에 다시 열 때마다 되살리지 않게. 다시 저장하면 새로 남김)
         apply(saved);

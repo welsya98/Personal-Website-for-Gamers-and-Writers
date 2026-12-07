@@ -657,7 +657,7 @@ async function writeForm(c, post = null, errors = []) {
       data-game-cats="${h(JSON.stringify(gameCats))}"
       data-novel-cats="${h(JSON.stringify(novelCats))}">
   <input type="hidden" name="csrf" value="${h(c.csrf)}">
-  ${id ? '' : `<input type="hidden" name="submit_id" value="${randomHex(16)}">`}
+  ${id ? '' : `<input type="hidden" name="submit_id" value="${c.submitTok || randomHex(16)}">`}
   <input type="hidden" id="content-field" value="${h(post.content)}">
 
   ${errors.map((e) => `<p class="error">${h(e)}</p>`).join('')}
@@ -726,9 +726,18 @@ async function findThumb(env, html) {
 
 async function writeSave(c) {
   requireAdmin(c);
-  const id = parseInt(c.url.searchParams.get('id'), 10) || 0;
+  let id = parseInt(c.url.searchParams.get('id'), 10) || 0;
   const f = await readForm(c);
   await requireCsrf(c, f.get('csrf'));
+  // 새 글: 글쓰기 화면마다 붙은 일회용 번호(submit_id)를 글에 함께 저장해 둠.
+  // 같은 화면에서 또 보낸 저장(느린 연결에서 다시 누름, 저장 뒤 뒤로 가기로 돌아와 고쳐서 다시 저장 등)은
+  // 새 글을 또 만들지 않고 "그 번호로 저장된 글"을 고치는 것으로 처리 (회차 번호·작품 정리·작성일도 글 고치기와 똑같이).
+  // 그 글을 그사이 지웠으면 새 글로. 다른 글은 건드리지 않음
+  const tok = !id && /^[0-9a-f]{32}$/.test(String(f.get('submit_id') || '')) ? String(f.get('submit_id')) : '';
+  if (tok) {
+    const ex = await c.env.DB.prepare('SELECT id FROM posts WHERE submit_tok = ?').bind(tok).first();
+    if (ex) id = ex.id;
+  }
   const old = id ? await loadPost(c, id) : null;
 
   const s = (k, max) => mbSubstr(String(f.get(k) ?? '').trim(), max);
@@ -765,9 +774,14 @@ async function writeSave(c) {
   if (isNovel && !data.series) errors.push('연재 카테고리는 작품명을 입력하세요.');
   const contentBytes = byteLen(data.content);
   if (contentBytes > MAX_CONTENT_BYTES) errors.push(TOO_LONG_MSG);
+  c.submitTok = tok; // 입력 오류로 다시 그린 화면도 같은 번호 → 고쳐서 다시 보내도 글이 하나만
   if (errors.length) return writeForm(c, { ...(old || emptyPost(c, category)), ...data }, errors);
 
-  if (isNovel && data.episode == null) data.episode = await nextEpisode(c.env, category, data.series, id);
+  // (화수를 비웠을 때: 같은 작품의 글을 고치는 중이면 원래 화수 그대로 — 같은 화면에서 다시 저장한 새 회차가 그사이 생긴 회차 뒤로 밀리지 않게)
+  if (isNovel && data.episode == null) {
+    data.episode = old && old.series === data.series && old.category === category && old.episode != null
+      ? old.episode : await nextEpisode(c.env, category, data.series, id);
+  }
   data.char_count = countChars(data.content);
   // 태그를 뺀 글자는 한 번만 만들어 요약문과 검색용 본문에 같이 씀
   const text = plainText(data.content);
@@ -775,46 +789,34 @@ async function writeSave(c) {
   data.body_text = fitSearchText(text, contentBytes);
   data.thumb = await findThumb(c.env, data.content);
   data.updated_at = nowKst();
+  if (!id && tok) data.submit_tok = tok; // 새 글에만 (고치는 글은 그대로)
   const cols = Object.keys(data);
   const vals = Object.values(data);
   let newId = id;
   // 글 저장과 "글 수 다시 세기" 표시를 한 묶음으로 (카테고리·비공개가 바뀌면 메뉴의 글 수도 바뀌므로)
-  // 새 글: 글쓰기 화면마다 붙은 일회용 번호(submit_id)로, 같은 화면에서 두 번 보낸 저장(느린 연결에서 저장 버튼을 다시 누름 등)은
-  // 새 글을 또 만들지 않음 → 한 묶음 안에서 "이 번호로 이미 저장했는지" 확인하고 넣음 (동시에 와도 하나만. 두 번째는 아래에서 그 글을 고침)
-  const tok = /^[0-9a-f]{32}$/.test(String(f.get('submit_id') || '')) ? String(f.get('submit_id')) : '';
   const save = id
     ? c.env.DB.prepare(`UPDATE posts SET ${cols.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...vals, id)
-    : tok
-      ? c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) SELECT ${cols.map(() => '?').join(', ')}
-          WHERE NOT EXISTS (SELECT 1 FROM settings WHERE k = 'submit_tok' AND v = ?)`).bind(...vals, tok)
-      : c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...vals);
-  const tokStmts = !id && tok ? [
-    c.env.DB.prepare("INSERT INTO settings (k, v) VALUES ('submit_tok', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(tok),
-    c.env.DB.prepare("INSERT INTO settings (k, v) VALUES ('submit_post', (SELECT CAST(MAX(id) AS TEXT) FROM posts)) ON CONFLICT(k) DO UPDATE SET v = excluded.v"),
-  ] : [];
+    : c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...vals);
   // 회차를 다른 작품·카테고리로 옮겼으면, 회차가 하나도 안 남은 원래 작품의 정보도 정리
   const leftSeries = old && old.series && (old.series !== data.series || old.category !== data.category);
   // 이 글이 쓰는 이미지 기록 (비공개 글 사진 보호·안 쓰는 사진 정리용): 글 저장과 같은 묶음으로
-  const imgs = postImagesStmts(c.env, id || null, data.content, data.thumb, data.is_private, id ? '' : tok);
-  const [r] = await c.env.DB.batch([save, ...imgs, countsStaleStmt(c.env), ...(leftSeries ? [seriesInfoCleanupStmt(c.env)] : []), ...tokStmts]);
-  if (!id) newId = r.meta.last_row_id;
-  if (!id && !r.meta.changes) {
-    // 같은 글쓰기 화면에서 두 번째로 온 저장 (느린 연결에서 다시 누름, 저장 뒤 뒤로 가기로 돌아와 고쳐서 다시 저장 등):
-    // 새 글을 또 만들지 않고, 처음 저장된 글을 이번 내용으로 고침 (고친 내용·비공개 여부가 버려지지 않게. 사진 기록도 이번 내용대로)
-    const dupId = parseInt(await getSetting(c.env, 'submit_post'), 10) || 0;
-    const [u] = await c.env.DB.batch([
-      c.env.DB.prepare(`UPDATE posts SET ${cols.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...vals, dupId),
-      ...postImagesStmts(c.env, dupId, data.content, data.thumb, data.is_private), countsStaleStmt(c.env),
+  const imgs = postImagesStmts(c.env, id || null, data.content, data.thumb, data.is_private);
+  let r;
+  try {
+    [r] = await c.env.DB.batch([save, ...imgs, countsStaleStmt(c.env), ...(leftSeries ? [seriesInfoCleanupStmt(c.env)] : [])]);
+  } catch (e) {
+    // 같은 화면에서 거의 동시에 두 번 보낸 저장: 먼저 들어간 쪽이 이 번호를 차지함(같은 번호는 한 글에만)
+    // → 이번 내용으로 그 글을 고침 (늦게 온 쪽의 내용이 버려지지 않게)
+    const dup = tok && /UNIQUE/i.test(String(e && e.message)) && await c.env.DB.prepare('SELECT id FROM posts WHERE submit_tok = ?').bind(tok).first();
+    if (!dup) throw e;
+    const upd = cols.filter((k) => k !== 'submit_tok');
+    await c.env.DB.batch([
+      c.env.DB.prepare(`UPDATE posts SET ${upd.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...upd.map((k) => data[k]), dup.id),
+      ...postImagesStmts(c.env, dup.id, data.content, data.thumb, data.is_private), countsStaleStmt(c.env),
     ]);
-    if (u.meta.changes) newId = dupId;
-    else { // 그사이 그 글을 지웠으면 새 글로
-      const [n] = await c.env.DB.batch([
-        c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...vals),
-        ...postImagesStmts(c.env, null, data.content, data.thumb, data.is_private), countsStaleStmt(c.env),
-      ]);
-      newId = n.meta.last_row_id;
-    }
+    return redirect(`/post?id=${dup.id}#saved`);
   }
+  if (!id) newId = r.meta.last_row_id;
   return redirect(`/post?id=${newId}#saved`); // #saved: 저장이 끝났다는 표시 → 편집기의 임시 저장본을 지움 (site.js)
 }
 
