@@ -6,29 +6,35 @@
 
   // ---------- 새 글 임시 저장 칸을 탭마다 따로 ----------
   // 새 글 화면은 모두 같은 칸(site-draft-new)을 쓰므로, 새 글 탭 두 개를 열어 두면 20초마다 서로의 임시 저장본을 덮어쓰고
-  // 한쪽을 저장하면(#saved) 다른 쪽 임시 저장본까지 지워졌음. 그래서:
-  //  - 다른 탭이 지금 쓰고 있는 칸(살아 있음 표시가 12초 안)이면 이 탭은 새 칸(site-draft-new-무작위)을 씀
-  //  - 같은 탭(새로고침·로그인 화면에 다녀옴)은 전에 쓰던 칸 그대로 → 저장하지 못한 글 되살리기가 그대로 동작
+  // 한쪽을 저장하면(#saved) 다른 쪽 임시 저장본까지 지워졌음. 그래서 칸마다 '쓰는 중' 표시(-alive: 화면번호:시각:예약)를 두고:
+  //  - 다른 화면이 쓰는 중(표시가 3분 안)이면 이 화면은 새 칸(site-draft-new-무작위)을 씀
+  //    (화면번호는 화면을 열 때마다 새로 정함 → 탭을 복제해 탭 정보가 그대로 복사돼도 서로 다른 화면으로 봄.
+  //     뒤에 둔 탭은 브라우저가 타이머를 1분에 한 번 정도로 늦추므로 3분 여유)
+  //  - 저장을 누르면 그 칸을 '예약'해 둠(15분): 저장이 실패해 다시 그린 글쓰기 화면·로그인하고 돌아온 화면(같은 탭)은
+  //    예약한 화면번호가 같으므로 그 칸을 그대로 이어 씀 → 저장하지 못한 글 되살리기가 그대로 동작. 그사이 연 다른 탭은 그 칸을 쓰지 않음
+  //    (저장이 끝나면 site.js 가 표시를 지움)
   //  - 기본 칸이 비어 있으면, 닫힌 탭이 남긴 새 칸의 임시 저장본 중 가장 최근 것을 기본 칸으로 옮겨 와 되살림 (예전처럼 새 글 화면에서 다시 열림)
   if (form.dataset.draftKey === 'site-draft-new') {
     try {
       var BASE = 'site-draft-new';
-      var tabId = sessionStorage.getItem('tab-id');
-      if (!tabId) { tabId = Math.random().toString(36).slice(2, 10); sessionStorage.setItem('tab-id', tabId); }
-      var aliveOther = function (k) {
+      var prevTok = sessionStorage.getItem('draft-new-tok'); // 이 탭에서 전에 연 새 글 화면의 번호
+      var pageTok = Math.random().toString(36).slice(2, 10);
+      var busy = function (k) {
         var v = String(localStorage.getItem(k + '-alive') || '').split(':');
-        return v[0] !== tabId && Date.now() - (parseInt(v[1], 10) || 0) < 12000;
+        var age = Date.now() - (parseInt(v[1], 10) || 0);
+        if (v[2] === '1') return age < 900000 && !(prevTok && v[0] === prevTok);
+        return age < 180000;
       };
       var mine = sessionStorage.getItem('draft-new-key');
-      var key = mine && mine.indexOf(BASE) === 0 && !aliveOther(mine) ? mine
-        : !aliveOther(BASE) ? BASE : BASE + '-' + Math.random().toString(36).slice(2, 10);
+      var key = mine && mine.indexOf(BASE) === 0 && !busy(mine) ? mine
+        : !busy(BASE) ? BASE : BASE + '-' + Math.random().toString(36).slice(2, 10);
       if (key === BASE && !localStorage.getItem(BASE + '-draft')) {
-        // 닫힌 탭이 남긴 칸 중 가장 최근 것(살아 있는 탭 것은 건드리지 않음)
+        // 닫힌 탭이 남긴 칸 중 가장 최근 것(쓰는 중인 칸은 건드리지 않음)
         var best = null, bestAt = 0;
         for (var i = 0; i < localStorage.length; i++) {
           var tk = localStorage.key(i);
           var m = tk && /^(site-draft-new-[a-z0-9]+)-time$/.exec(tk);
-          if (!m || aliveOther(m[1]) || !localStorage.getItem(m[1] + '-draft')) continue;
+          if (!m || busy(m[1]) || !localStorage.getItem(m[1] + '-draft')) continue;
           var t = parseInt(localStorage.getItem(tk), 10) || 0;
           if (t > bestAt) { best = m[1]; bestAt = t; }
         }
@@ -42,12 +48,17 @@
         }
       }
       sessionStorage.setItem('draft-new-key', key);
+      sessionStorage.setItem('draft-new-tok', pageTok);
       form.dataset.draftKey = key;
-      var beat = function () { try { localStorage.setItem(key + '-alive', tabId + ':' + Date.now()); } catch (e) { /* 가득 참 */ } };
+      var reserved = false;
+      var beat = function () { try { localStorage.setItem(key + '-alive', pageTok + ':' + Date.now() + ':' + (reserved ? '1' : '')); } catch (e) { /* 가득 참 */ } };
       beat();
       var beatTimer = setInterval(beat, 5000);
-      window.addEventListener('pagehide', function () { clearInterval(beatTimer); try { localStorage.removeItem(key + '-alive'); } catch (e) { /* 무시 */ } });
-      window.addEventListener('pageshow', function (e) { if (e.persisted) { beat(); beatTimer = setInterval(beat, 5000); } });
+      // (창에 다다른 제출만: 이 글쓰기 화면·site.js 의 확인 단계가 제출을 취소했으면 예약하지 않음)
+      window.addEventListener('submit', function (e) { if (e.target === form && !e.defaultPrevented) { reserved = true; beat(); } });
+      // (저장을 누르고 떠날 때는 예약 표시를 남김. 그냥 떠날 때만 지움)
+      window.addEventListener('pagehide', function () { clearInterval(beatTimer); if (!reserved) try { localStorage.removeItem(key + '-alive'); } catch (e) { /* 무시 */ } });
+      window.addEventListener('pageshow', function (e) { if (e.persisted) { reserved = false; beat(); beatTimer = setInterval(beat, 5000); } });
     } catch (e) { /* 저장 공간을 못 쓰는 브라우저: 기본 칸 그대로 */ }
   }
 

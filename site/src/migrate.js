@@ -6,7 +6,7 @@
 // 새 구조 변경을 넣을 때: 아래 MIGRATIONS 끝에 { v: 다음 번호, run } 을 더하고, 새 설치용 구조(install.js 의 SCHEMA,
 // 또는 그 표를 만드는 모듈의 ensure…() — comments.js·images.js)에도 같은 변경을 반영.
 // run 은 여러 번 실행돼도 결과가 같게 만들 것 (동시에 들어온 요청이 함께 실행할 수 있음).
-import { COMMENT_LOG_SQL } from './comments.js';
+import { COMMENT_LOG_SQL, COMMENT_FAILS_INDEX_SQL } from './comments.js';
 
 /** 칸 추가 (이미 있으면 그대로) */
 async function addColumn(env, table, column, type) {
@@ -45,6 +45,12 @@ const MIGRATIONS = [
       WHERE is_admin = 0 AND ip_hash IS NOT NULL AND created_at >= datetime('now', '+9 hours', '-60 minutes')
         AND NOT EXISTS (SELECT 1 FROM comment_log) ORDER BY id`),
   ]) },
+  // 6: 댓글 비밀번호를 틀린 기록을 한 번에 한 줄로 (예전엔 틀릴 때마다 /64·/48·댓글·전체 네 줄을 씀 — comments.js 의 checkPw)
+  { v: 6, run: async (env) => {
+    await addColumn(env, 'comment_fails', 'ip48', 'TEXT');
+    await addColumn(env, 'comment_fails', 'cid', 'INTEGER');
+    await env.DB.batch(COMMENT_FAILS_INDEX_SQL.map((s) => env.DB.prepare(s)));
+  } },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;

@@ -323,6 +323,19 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     d1(`UPDATE posts SET series = '은빛 도서관' WHERE id = ${ep2}`);
     check('동시 수정 확인: 다른 곳에서 작품명을 바꿨으면 옛 작품명으로 떨어져 나가지 않음 (안내 + 바뀐 이름으로 다시 그림)',
       ren.status() === 200 && renHtml.includes('글이 바뀌었습니다') && renRow.title === '2화. 이름 없는 책' && renRow.series === '은빛 도서관 개정' && /name="series"[^>]*value="은빛 도서관 개정"/.test(renHtml), `${ren.status()} ${renRow.title} ${renRow.series}`);
+    // 내가 작품명을 고친 채 저장했는데 그사이 다른 곳에서도 작품명이 바뀌었으면: 안내 뒤 그 화면에서 그대로 다시 저장하면 저장됨
+    // (다시 그린 화면의 기준이 지금 DB 값이어야 함 — 내가 고친 값을 기준으로 삼으면 같은 안내가 끝없이 되풀이됨)
+    const fb2 = await formOf();
+    d1(`UPDATE posts SET series = '은빛 도서관 개정2' WHERE id = ${ep2}`);
+    const mineSeries = { ...form, title: '2화. 이름 없는 책', series: '은빛 도서관 3부', content: '<p>이름 없는 책 한 권이 문을 두드렸다.</p>' };
+    const c1 = await A.request.post(B + '/write?id=' + ep2, { form: { ...mineSeries, ...fb2 }, maxRedirects: 0 });
+    const c1Html = await c1.text();
+    const hid = (nm) => ((c1Html.match(new RegExp(`name="${nm}" value="([^"]*)"`)) || [])[1] || '').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+    const again = await A.request.post(B + '/write?id=' + ep2, { form: { ...mineSeries, base_updated: hid('base_updated'), base_place: hid('base_place') }, maxRedirects: 0 });
+    const againRow = JSON.parse(d1(`SELECT series FROM posts WHERE id = ${ep2}`))[0].results[0];
+    d1(`UPDATE posts SET series = '은빛 도서관' WHERE id = ${ep2}; DELETE FROM series_info WHERE name IN ('은빛 도서관 3부', '은빛 도서관 개정2')`);
+    check('동시 수정 확인: 작품명을 고친 채 안내를 받은 화면에서 다시 저장하면 저장됨 (같은 안내가 되풀이되지 않음)',
+      c1.status() === 200 && c1Html.includes('글이 바뀌었습니다') && again.status() === 303 && againRow.series === '은빛 도서관 3부', `${c1.status()} ${again.status()} ${againRow.series} ${hid('base_place')}`);
   }
 
   // ---------- 6. 검색 ----------
@@ -454,13 +467,31 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const mk = await V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name: '상한시험', password: 'pass1234', content: '상한 시험 댓글', website: '' }, headers: author, maxRedirects: 0 });
     const cid = ((mk.headers()['location'] || '').match(/#c(\d+)$/) || [])[1];
     const kst = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
-    d1(`INSERT INTO comment_fails (ip_hash, created_at) SELECT 'all', '${kst}' FROM json_each('[${Array.from({ length: 100 }, (_, i) => i).join(',')}]')`);
     const tryDel = async (hd) => (await V.request.post(B + '/comment', { form: { action: 'delete', post_id: String(ep1), id: String(cid), password: 'wrong-pass' }, headers: hd, maxRedirects: 0 })).headers()['location'] || '';
+    // 틀린 시도 하나는 기록 한 줄 (예전엔 네 줄)
+    const mark = JSON.parse(d1('SELECT COALESCE(MAX(rowid), 0) AS m FROM comment_fails'))[0].results[0].m;
+    const one = await tryDel({ 'CF-Connecting-IP': '203.0.113.97', Origin: B });
+    let rows = {};
+    try { rows = JSON.parse(d1(`SELECT COUNT(*) AS n, MAX(cid) AS c, MAX(ip48 IS NOT NULL) AS w FROM comment_fails WHERE rowid > ${mark}`))[0].results[0]; } catch (e) { rows = { err: '칸 없음' }; }
+    check('댓글 비밀번호: 틀린 시도 하나는 기록 한 줄 (이 사람·/48·댓글 번호를 한 줄에)', /cerr=pw(&|#|$)/.test(one) && rows.n === 1 && String(rows.c) === String(cid) && rows.w === 1, `${one} ${JSON.stringify(rows)}`);
+    d1(`INSERT INTO comment_fails (ip_hash, created_at) SELECT 'filler', '${kst}' FROM json_each('[${Array.from({ length: 100 }, (_, i) => i).join(',')}]')`);
     const other = await tryDel({ 'CF-Connecting-IP': '203.0.113.96', Origin: B });
     const own = await tryDel(author);
-    d1("DELETE FROM comment_fails WHERE ip_hash = 'all'");
-    d1("DELETE FROM comments WHERE name = '상한시험'");
+    d1("DELETE FROM comment_fails WHERE ip_hash = 'filler'");
     check('댓글 비밀번호: 사이트 전체 상한에 닿으면 남의 시도는 잠시 거절, 글쓴이 자신은 그대로 확인', !!cid && /cerr=pwbusy/.test(other) && /cerr=pw(&|#|$)/.test(own), `${other} | ${own}`);
+    // 글쓴이도 같은 /48 전체 한도(50번)는 받음 (자기 댓글을 써 놓고 /64 를 바꿔 가며 틀려 기록을 끝없이 쓰지 못하게)
+    const v6 = { 'CF-Connecting-IP': '2001:db8:cc:1::5', Origin: B };
+    const mk6 = await V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name: '상한시험', password: 'pass1234', content: '상한 시험 댓글 6', website: '' }, headers: v6, maxRedirects: 0 });
+    const cid6 = ((mk6.headers()['location'] || '').match(/#c(\d+)$/) || [])[1];
+    const del6 = async (hd) => (await V.request.post(B + '/comment', { form: { action: 'delete', post_id: String(ep1), id: String(cid6), password: 'wrong-pass' }, headers: hd, maxRedirects: 0 })).headers()['location'] || '';
+    const before = await del6(v6);
+    let w48 = '';
+    try { w48 = JSON.parse(d1(`SELECT ip48 FROM comment_fails WHERE cid = ${Number(cid6)} ORDER BY rowid DESC LIMIT 1`))[0].results[0].ip48; } catch (e) { /* 예전 구조 */ }
+    if (w48) d1(`INSERT INTO comment_fails (ip_hash, ip48, created_at) SELECT 'filler', '${w48}', '${kst}' FROM json_each('[${Array.from({ length: 50 }, (_, i) => i).join(',')}]')`);
+    const after = await del6(v6);
+    d1("DELETE FROM comment_fails WHERE ip_hash = 'filler'");
+    d1("DELETE FROM comments WHERE name = '상한시험'");
+    check('댓글 비밀번호: 글쓴이도 같은 /48 전체 한도에서는 막힘', !!cid6 && /cerr=pw(&|#|$)/.test(before) && /cerr=locked/.test(after), `${before} | ${after}`);
   }
   // 이름의 눈에 안 보이는 글자·띄어쓰기로 관리자 이름 검사를 피하지 못함
   {
@@ -473,6 +504,10 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const r6 = (await nm('관리자\u180B')).headers()['location'] || ''; // 몽골 이체 선택자 (보이지 않음)
     const r7 = (await nm('аdmіn')).headers()['location'] || ''; // 키릴 а·і 를 섞은 닮은꼴
     check('댓글 이름: 몽골 이체 선택자·키릴 닮은꼴로도 관리자 사칭 불가', /cerr=name/.test(r6) && /cerr=name/.test(r7), `${r6} | ${r7}`);
+    // 서식 문자(행간 주석 기호 U+FFF9)·대문자 닮은꼴(그리스 Μ·키릴 М·체로키 Ꭺ·작은 대문자·소문자 엘)로도 사칭 불가
+    const more = [];
+    for (const x of ['관\uFFF9리자', 'ADΜIN', 'ADМIN', 'ᎪDMIN', 'ᴀᴅᴍɪɴ', 'admlN']) more.push((await nm(x)).headers()['location'] || '');
+    check('댓글 이름: 서식 문자·대문자 닮은꼴(그리스·키릴·체로키·작은 대문자)로도 관리자 사칭 불가', more.every((x) => /cerr=name/.test(x)), more.join(' | '));
     // 저장하는 이름은 쓴 모양 그대로 (NFKC 로 바꾸지 않음: 'ㅋㅋ'·'①'·이모지가 바뀌거나 쪼개지지 않게)
     const keepName = 'ㅋㅋ①👨\u200d👩\u200d👧❤\ufe0f';
     const kn = await V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name: keepName + '\u200b', password: 'pass1234', content: '이름 모양 시험', website: '' }, headers: { 'CF-Connecting-IP': '198.51.100.94', Origin: B }, maxRedirects: 0 });
@@ -876,6 +911,8 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     d1(`INSERT INTO comments (post_id, name, content, is_admin, ip_hash, ip48, created_at) VALUES (${gameId}, '백필', 'x', 0, 'bf-new', 'bf48', '${kst(5)}'), (${gameId}, '백필', 'x', 0, 'bf-old', 'bf48', '${kst(120)}'), (${gameId}, '백필', 'x', 1, 'bf-adm', 'bf48', '${kst(5)}')`);
   }
   d1("ALTER TABLE posts DROP COLUMN body_text; ALTER TABLE posts DROP COLUMN no_copy; DROP TABLE comment_log; DELETE FROM settings WHERE k = 'schema_version'");
+  // (틀린 기록 표도 1.4.0 모양으로: ip_hash·created_at 두 칸만)
+  d1('DROP TABLE comment_fails; CREATE TABLE comment_fails (ip_hash TEXT NOT NULL, created_at TEXT NOT NULL); CREATE INDEX idx_comment_fails ON comment_fails (ip_hash, created_at)');
   const cols0 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'body_text'");
   r = await V.goto(B + '/list');
   const cols1 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'body_text'");
@@ -883,7 +920,8 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   const nc1 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'no_copy'");
   const st1 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'submit_tok'");
   const cl1 = d1("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'comment_log'");
-  check('DB 구조 변경: 빠진 칸·표 자동 추가·번호 기록', /"n": 0/.test(cols0) && /"n": 1/.test(cols1) && /"n": 1/.test(nc1) && /"n": 1/.test(st1) && /"n": 1/.test(cl1) && /"v": "5"/.test(ver) && r.status() === 200, ver);
+  const cf1 = d1("SELECT (SELECT COUNT(*) FROM pragma_table_info('comment_fails') WHERE name IN ('ip48', 'cid')) + (SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_comment_fails_ip48', 'idx_comment_fails_cid', 'idx_comment_fails_at')) AS n");
+  check('DB 구조 변경: 빠진 칸·표 자동 추가·번호 기록', /"n": 0/.test(cols0) && /"n": 1/.test(cols1) && /"n": 1/.test(nc1) && /"n": 1/.test(st1) && /"n": 1/.test(cl1) && /"n": 5/.test(cf1) && /"v": "6"/.test(ver) && r.status() === 200, ver + ' ' + cf1);
   const bf = JSON.parse(d1("SELECT group_concat(ip_hash) AS k FROM comment_log WHERE ip_hash LIKE 'bf-%'"))[0].results[0].k;
   check('DB 구조 변경(v5): 최근 1시간 방문자 댓글만 작성 기록으로 옮김 (오래된 것·관리자 댓글 제외)', bf === 'bf-new', String(bf));
   d1("DELETE FROM comments WHERE name = '백필'; DELETE FROM comment_log WHERE ip_hash LIKE 'bf-%'");
@@ -1062,6 +1100,27 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await p1.close();
     await A.evaluate(() => { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (/^site-draft-new/.test(k)) localStorage.removeItem(k); } });
     check('새 글 임시 저장 칸: 동시에 연 새 글 탭 두 개는 서로 다른 칸을 씀', k1 === 'site-draft-new' && /^site-draft-new-[a-z0-9]+$/.test(k2), `${k1} | ${k2}`);
+    const keyOf = (p) => p.evaluate(() => document.getElementById('write-form').dataset.draftKey);
+    // 탭 복제(탭 정보가 그대로 복사됨)도 다른 화면으로 봄
+    const q1 = await open();
+    const ss = await q1.evaluate(() => ({ key: sessionStorage.getItem('draft-new-key'), tok: sessionStorage.getItem('draft-new-tok') }));
+    const dup = await ctx.newPage();
+    await dup.addInitScript((v) => { if (!sessionStorage.getItem('dup-done')) { sessionStorage.setItem('dup-done', '1'); sessionStorage.setItem('draft-new-key', v.key); sessionStorage.setItem('draft-new-tok', v.tok); } }, ss);
+    await dup.goto(B + '/write'); await dup.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+    const kq = await keyOf(q1), kd = await keyOf(dup);
+    await dup.close();
+    check('새 글 임시 저장 칸: 복제한 탭도 원래 탭과 다른 칸을 씀', kq !== kd, `${kq} | ${kd}`);
+    // 저장을 누르면 그 칸을 예약: 같은 탭에서 다시 열린 화면(저장 실패·로그인 후)은 그 칸을 잇고, 그사이 연 다른 탭은 쓰지 않음
+    await q1.evaluate(() => { const f = document.getElementById('write-form'); f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    const rec = await q1.evaluate((k) => localStorage.getItem(k + '-alive'), kq);
+    await q1.reload(); await q1.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+    const kAgain = await keyOf(q1);
+    const q2 = await open();
+    const kOther = await keyOf(q2);
+    await q2.close();
+    await q1.close();
+    await A.evaluate(() => { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (/^site-draft-new/.test(k)) localStorage.removeItem(k); } sessionStorage.removeItem('draft-pending'); });
+    check('새 글 임시 저장 칸: 저장을 누른 칸은 같은 탭이 다시 이어 쓰고, 그사이 연 다른 탭은 쓰지 않음', /:1$/.test(String(rec)) && kAgain === kq && kOther !== kq, `${rec} | ${kq} → ${kAgain} | ${kOther}`);
   }
 
   // ---------- 19. 서버 오류 알림: 팝업 → 기록 화면 → 모두 확인 ----------

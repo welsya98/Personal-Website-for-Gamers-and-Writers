@@ -822,7 +822,7 @@ async function writeSave(c) {
   try { const v = JSON.parse(basePlaceRaw); if (Array.isArray(v) && v.length === 2) basePlace = [String(v[0]), v[1] == null ? '' : String(v[1])]; } catch { /* 없거나 잘못된 값 → 수정 시각만 확인 */ }
   // 입력 오류로 다시 그린 화면에도 처음 받은 기준(시각·카테고리·작품명)을 그대로 넘김
   //  → 고쳐서 다시 저장할 때도, 그사이 다른 곳에서 고친 내용을 확인 없이 덮어쓰지 않게
-  if (errors.length) return writeForm(c, { ...(old || emptyPost(c, category)), ...data, ...(base != null ? { updated_at: base } : {}), ...(basePlace ? { base_place: basePlaceRaw } : {}), created_at_shown: createdShown }, errors);
+  if (errors.length) return writeForm(c, { ...(old || emptyPost(c, category)), ...data, ...(base != null ? { updated_at: base } : {}), base_place: basePlace ? basePlaceRaw : old ? JSON.stringify([old.category, old.series || '']) : undefined, created_at_shown: createdShown }, errors);
 
   // (화수를 비웠을 때: 같은 작품의 글을 고치는 중이면 원래 화수 그대로 — 같은 화면에서 다시 저장한 새 회차가 그사이 생긴 회차 뒤로 밀리지 않게)
   let autoEp = false;
@@ -904,7 +904,8 @@ async function writeSave(c) {
     //  (다른 곳에서 작품명을 바꿨거나 카테고리 주소를 바꾼 경우, 다시 저장해도 옛 이름·첫 카테고리로 옮겨지지 않게)
     if (basePlace && (askedCat === basePlace[0] || askedCat !== category)) mine.category = cur.category;
     if (basePlace && (data.series || '') === basePlace[1]) mine.series = cur.series;
-    return writeForm(c, { ...cur, ...mine }, ['이 글을 연 뒤에 다른 창이나 기기에서(또는 이 화면에서 앞서 저장해) 글이 바뀌었습니다. 아래는 지금 쓰신 내용입니다. 이대로 저장하면 그 사이 바뀐 내용을 덮어씁니다.']);
+    // (다시 그린 화면의 기준 카테고리·작품명은 지금 DB 값: 이 화면에서 고른 값으로 두면 다음 저장도 계속 "바뀜"으로 거절됨)
+    return writeForm(c, { ...cur, ...mine, base_place: JSON.stringify([cur.category, cur.series || '']) }, ['이 글을 연 뒤에 다른 창이나 기기에서(또는 이 화면에서 앞서 저장해) 글이 바뀌었습니다. 아래는 지금 쓰신 내용입니다. 이대로 저장하면 그 사이 바뀐 내용을 덮어씁니다.']);
   }
   if (!id) newId = r.meta.last_row_id;
   return redirect(`/post?id=${newId}#saved`); // #saved: 저장이 끝났다는 표시 → 편집기의 임시 저장본을 지움 (site.js)

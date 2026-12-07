@@ -14,7 +14,7 @@
 //   CF_WORKER_NAME(변수, 선택) : 이 사이트의 Worker 이름. 비우면 *.workers.dev 주소에서 알아냄
 import { h, getSetting, setSetting, upsertStmt, csrfOk, json } from './lib.js';
 import { VERSION, RELEASE_REPO, RELEASE_PUBLIC_KEY } from './version.js';
-import { verifySignature, sha256Hex, compareVersions, checkManifest, notesToHtml } from './release.js';
+import { verifySignature, sha256Hex, compareVersions, checkManifest, notesToHtml, NOTES_MAX } from './release.js';
 import { updateClient } from './update-client.js';
 import { recordError } from './errors.js';
 import { page } from './http.js';
@@ -144,7 +144,7 @@ async function checkedManifest(s, text, sigText) {
  * 바꾼 결과가 비면(설명이 비었거나 <br>·빈 줄뿐) null → 화면에 "바뀐 점 보기"를 띄우지 않음
  */
 // (설명을 바꾸다 오류가 나도 업데이트 확인은 그대로: "바뀐 점 보기"만 안 뜸)
-const notesOf = (body, url) => { try { const html = notesToHtml(body); return html ? { body: body.slice(0, 32 * 1024), html, url } : null; } catch { return null; } };
+const notesOf = (body, url) => { try { const html = notesToHtml(body); return html ? { body: body.slice(0, NOTES_MAX), html, url } : null; } catch { return null; } };
 async function latestNotes(s) {
   const releaseUrl = `https://github.com/${RELEASE_REPO}/releases/latest`;
   try {

@@ -23,18 +23,33 @@ const FAIL_GLOBAL = 100;
 // 같은 /48 전체가 10분에 쓸 수 있는 댓글 (한 사람 한도 5개와 따로. 휴대폰 통신사는 한 /48 을 여러 가입자가 같이 쓰므로 넉넉히.
 //  /48 하나를 통째로 가진 곳이 /64 를 바꿔 가며 쓰는 것을 막음 — 단골 예외로 사이트 전체 한도를 건너뛰는 경우에도)
 const RATE_LIMIT_48 = 30;
-// 이름에서 지우는 눈에 안 보이는 글자: 유니코드가 "보통은 안 보임"으로 정한 글자 전체(Default_Ignorable — 폭 0 문자·글자 방향 제어·BOM·
-// 소프트 하이픈·한글 채움 문자 ㅤ·몽골 이체 선택자·태그 문자 등) + 빈 점자(U+2800).
+// 이름에서 지우는 눈에 안 보이는 글자: 서식 문자 전체(\p{Cf} — 글자 방향 제어·행간 주석 기호 U+FFF9~FFFB·태그 문자 등)와
+// 유니코드가 "보통은 안 보임"으로 정한 글자 전체(Default_Ignorable — 폭 0 문자·BOM·소프트 하이픈·한글 채움 문자 ㅤ·몽골 이체 선택자 등) + 빈 점자(U+2800).
 // 단 이모지를 잇는 ZWJ(U+200D)와 이체자 선택자(U+FE00~FE0F, U+E0100~E01EF)는 저장하는 이름에 남김 (👨‍👩‍👧·❤️ 가 쪼개지지 않게)
-const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 const KEEP_IN_NAME = /[\u200D\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/u;
 const cleanName = (x) => String(x).normalize('NFC').replace(INVISIBLE, (ch) => (KEEP_IN_NAME.test(ch) ? ch : ''));
 // 관리자 이름 비교용: 모양이 같은 글자를 한 가지로 맞춤 (저장하는 이름은 바꾸지 않음)
 //  NFKC(전각 'ａｄｍｉｎ' → 'admin', 풀어 쓴 자모 → 완성형) + 보이지 않는 글자 전부 제거 + 띄어쓰기 제거 + 소문자
-//  + 라틴 글자와 똑같이 생긴 키릴·그리스 글자를 라틴으로 (키릴 'а'를 섞은 'аdmin' 등)
-const LOOKALIKE = { а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', і: 'i', ј: 'j', ѕ: 's', ԁ: 'd', ӏ: 'l', һ: 'h', ԛ: 'q', ԝ: 'w', ү: 'y', ν: 'v', ο: 'o', α: 'a', ι: 'i', κ: 'k', ρ: 'p', τ: 't', υ: 'u', χ: 'x', ı: 'i', ɑ: 'a', ɡ: 'g' };
-const bareName = (x) => String(x).normalize('NFKC').replace(INVISIBLE, '').replace(/\s+/g, '').toLowerCase()
-  .replace(/[\u0370-\u03FF\u0400-\u052F\u0131\u0251\u0261]/g, (ch) => LOOKALIKE[ch] || ch);
+//  + 라틴 글자와 똑같이 생긴 다른 글자(키릴·그리스·체로키·아르메니아 문자, 작은 대문자)를 라틴으로. 대문자·소문자 모두
+//    (소문자로 바꾼 뒤에만 보면 그리스 대문자 'Μ'처럼 소문자가 되면 모양이 달라지는 글자가 빠져나감)
+//  + 'l'(소문자 엘)과 'i'는 같게 봄 ('ADMlN')
+const LOOKALIKE = {
+  // 키릴
+  а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', і: 'i', ј: 'j', ѕ: 's', ԁ: 'd', ӏ: 'l', һ: 'h', ԛ: 'q', ԝ: 'w', ү: 'y',
+  А: 'a', В: 'b', Е: 'e', К: 'k', М: 'm', Н: 'h', О: 'o', Р: 'p', С: 'c', Т: 't', У: 'y', Х: 'x', Ѕ: 's', І: 'i', Ј: 'j', Ԛ: 'q', Ԝ: 'w', Ү: 'y', Ӏ: 'l', Һ: 'h',
+  // 그리스
+  ν: 'v', ο: 'o', α: 'a', ι: 'i', κ: 'k', ρ: 'p', τ: 't', υ: 'u', χ: 'x',
+  Α: 'a', Β: 'b', Ε: 'e', Ζ: 'z', Η: 'h', Ι: 'i', Κ: 'k', Μ: 'm', Ν: 'n', Ο: 'o', Ρ: 'p', Τ: 't', Υ: 'y', Χ: 'x',
+  // 라틴 확장·작은 대문자
+  ı: 'i', ɑ: 'a', ɡ: 'g', ᴀ: 'a', ʙ: 'b', ᴄ: 'c', ᴅ: 'd', ᴇ: 'e', ɢ: 'g', ʜ: 'h', ɪ: 'i', ᴊ: 'j', ᴋ: 'k', ʟ: 'l', ᴍ: 'm', ɴ: 'n',
+  ᴏ: 'o', ᴘ: 'p', ʀ: 'r', ꜱ: 's', ᴛ: 't', ᴜ: 'u', ᴠ: 'v', ᴡ: 'w', ʏ: 'y', ᴢ: 'z',
+  // 체로키 (대문자 모양)·아르메니아
+  Ꭺ: 'a', Ᏼ: 'b', Ꮯ: 'c', Ꭰ: 'd', Ꭼ: 'e', Ꮐ: 'g', Ꮋ: 'h', Ꭻ: 'j', Ꮶ: 'k', Ꮮ: 'l', Ꮇ: 'm', Ꮲ: 'p', Ꮪ: 's', Ꭲ: 't', Ꮩ: 'v', Ꮃ: 'w',
+  ո: 'n', օ: 'o', ս: 'u', հ: 'h', ց: 'g',
+};
+const unLook = (x) => x.replace(/[^\x00-\x7F]/gu, (ch) => LOOKALIKE[ch] || ch);
+const bareName = (x) => unLook(unLook(String(x).normalize('NFKC').replace(INVISIBLE, '').replace(/\s+/g, '')).toLowerCase()).replace(/l/g, 'i');
 const DELETED_TEXT = '삭제된 댓글입니다.'; // 답글이 달린 댓글을 지웠을 때만 표시
 
 const SCHEMA = [
@@ -56,9 +71,17 @@ const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS idx_comments_post ON comments (post_id, id)',
   'CREATE INDEX IF NOT EXISTS idx_comments_ip ON comments (ip_hash, created_at)',
   // (ip48 의 색인은 migrate.js 의 4번이 만듦: 예전 DB 를 다시 설치할 때는 이 칸이 아직 없으므로)
-  // (ip_hash 칸: 틀린 곳의 /64·/48 묶음, 또는 'c:댓글번호' — handleComment 의 checkPw)
-  'CREATE TABLE IF NOT EXISTS comment_fails (ip_hash TEXT NOT NULL, created_at TEXT NOT NULL)',
+  // 비밀번호를 틀린 기록: 틀릴 때마다 한 줄 (ip_hash = 틀린 곳의 /64, ip48 = /48 묶음, cid = 댓글 번호 — handleComment 의 checkPw)
+  // (ip48·cid 의 색인은 migrate.js 의 6번이 만듦: 예전 DB 에는 이 칸이 아직 없으므로)
+  'CREATE TABLE IF NOT EXISTS comment_fails (ip_hash TEXT NOT NULL, created_at TEXT NOT NULL, ip48 TEXT, cid INTEGER)',
   'CREATE INDEX IF NOT EXISTS idx_comment_fails ON comment_fails (ip_hash, created_at)',
+];
+
+/** 틀린 기록의 나머지 색인 (migrate.js 의 6번) */
+export const COMMENT_FAILS_INDEX_SQL = [
+  'CREATE INDEX IF NOT EXISTS idx_comment_fails_ip48 ON comment_fails (ip48, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_comment_fails_cid ON comment_fails (cid, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_comment_fails_at ON comment_fails (created_at)',
 ];
 
 /** 댓글 작성 기록 (도배 제한용. 새 설치·migrate.js 의 5번이 함께 씀) */
@@ -345,28 +368,40 @@ export async function handleComment(c) {
   const checkPw = async () => {
     // 같은 곳에서 1분에 20번 넘게 시도하면 DB 에 닿기 전에 거절 (잠긴 뒤에도 계속 보내 D1 쓰기 한도를 쓰지 못하게)
     if (tooOften('cmtpw', c.request, 20) || tooOften('cmtpw48', c.request, 60, 48)) return 'locked';
-    // 네 가지로 셈: 이 사람(/64) · 같은 /48 전체 · 이 댓글 · 사이트 전체 (ip_hash 칸에 서로 구분되는 값으로 한 줄씩) — [값, 한도, 걸렸을 때 안내]
-    // /48·댓글별·사이트 전체 한도는 그 댓글을 쓴 곳(같은 /64)에서 온 시도에는 적용하지 않음: 남이(같은 통신사 이웃 포함) 일부러 계속 틀려
-    // 글쓴이를 자기 댓글에서 잠가 두지 못하게 (글쓴이도 자기 /64 한도 10번은 그대로)
-    // (1.3.3 까지의 댓글은 ip_hash 가 /48 묶음이었음 → 그 기록으로도 글쓴이를 알아봄)
+    // 틀린 시도는 한 번에 한 줄만 씀 (ip_hash = 이 사람 /64, ip48 = 같은 /48, cid = 이 댓글) → 시도 하나가 쓰는 양이 늘지 않음
+    // 네 가지로 셈 — [조건, 값, 한도, 걸렸을 때 안내]:
+    //  이 사람(/64) 10번 · 같은 /48 전체 50번: 누구에게나
+    //  이 댓글 30번 · 사이트 전체 100번: 그 댓글을 쓴 곳(같은 /64)에서 온 시도에는 적용하지 않음 — 남이(같은 통신사 이웃 포함) 일부러 계속 틀려
+    //  글쓴이를 자기 댓글에서 잠가 두지 못하게
+    // (1.3.3 까지의 댓글은 ip_hash 가 /48 묶음이었음 → 그 기록으로도 글쓴이를 알아봄.
+    //  1.4.0 까지 쓰던 예전 형식의 기록(ip_hash 에 'c:번호'·'all' 등)은 이 셈에 거의 걸리지 않고 1시간 뒤 지워짐)
     const mine48 = cm.ip48 == null && cm.ip_hash === await ipHash(c.request, salt, 'comment', 48);
     const author = cm.ip_hash === ip || mine48;
-    const keys = [[ip, FAIL_LIMIT, 'locked'], ...(author ? [] : [[ip48, FAIL_LIMIT_48, 'locked'], ['c:' + id, FAIL_LIMIT_ONE, 'locked'], ['all', FAIL_GLOBAL, 'pwbusy']])];
     const since = minutesAgo(RATE_WINDOW_MIN);
+    // (사이트 전체는 한도+1 줄까지만 셈: 기록이 아무리 많아도 읽는 양이 늘지 않게)
+    const counts = [
+      ['SELECT COUNT(*) AS n FROM comment_fails WHERE ip_hash = ? AND created_at >= ?', [ip, since], FAIL_LIMIT, 'locked'],
+      ['SELECT COUNT(*) AS n FROM comment_fails WHERE ip48 = ? AND created_at >= ?', [ip48, since], FAIL_LIMIT_48, 'locked'],
+      ...(author ? [] : [
+        ['SELECT COUNT(*) AS n FROM comment_fails WHERE cid = ? AND created_at >= ?', [id, since], FAIL_LIMIT_ONE, 'locked'],
+        ['SELECT COUNT(*) AS n FROM (SELECT 1 FROM comment_fails WHERE created_at >= ? LIMIT ?)', [since, FAIL_GLOBAL + 1], FAIL_GLOBAL, 'pwbusy'],
+      ]),
+    ];
+    const countStmts = () => counts.map(([sql, args]) => db.prepare(sql).bind(...args));
     // 먼저 읽기만 해서 이미 한도에 닿았으면 아무것도 쓰지 않고 거절
     // (잠긴 뒤에도 계속 보내는 요청이 매번 기록을 쓰고 지워 D1 의 하루 쓰기 한도를 바닥내지 못하게. 읽기 한도는 훨씬 넉넉함)
-    const pre = await db.batch(keys.map(([k]) => db.prepare('SELECT COUNT(*) AS n FROM comment_fails WHERE ip_hash = ? AND created_at >= ?').bind(k, since)));
-    const preHit = keys.find(([, limit], i) => pre[i].results[0].n >= limit);
-    if (preHit) return preHit[2];
+    const pre = await db.batch(countStmts());
+    const preHit = counts.find(([, , limit], i) => pre[i].results[0].n >= limit);
+    if (preHit) return preHit[3];
     const res = await db.batch([
-      ...keys.map(([k]) => db.prepare('INSERT INTO comment_fails (ip_hash, created_at) VALUES (?, ?) RETURNING rowid AS id').bind(k, now)),
+      db.prepare('INSERT INTO comment_fails (ip_hash, ip48, cid, created_at) VALUES (?, ?, CAST(? AS INTEGER), ?) RETURNING rowid AS id').bind(ip, ip48, id, now),
       db.prepare('DELETE FROM comment_fails WHERE created_at < ?').bind(minutesAgo(60)),
-      ...keys.map(([k]) => db.prepare('SELECT COUNT(*) AS n FROM comment_fails WHERE ip_hash = ? AND created_at >= ?').bind(k, since)),
+      ...countStmts(),
     ]);
-    const mineIds = res.slice(0, keys.length).map((x) => x.results[0].id);
-    const forget = () => db.prepare(`DELETE FROM comment_fails WHERE rowid IN (${mineIds.map(() => '?').join(', ')})`).bind(...mineIds).run();
-    const hit = keys.find(([, limit], i) => res[keys.length + 1 + i].results[0].n > limit);
-    if (hit) { await forget(); return hit[2]; }
+    const mineId = res[0].results[0].id;
+    const forget = () => db.prepare('DELETE FROM comment_fails WHERE rowid = ?').bind(mineId).run();
+    const hit = counts.find(([, , limit], i) => res[2 + i].results[0].n > limit);
+    if (hit) { await forget(); return hit[3]; }
     if (!cm.is_admin && cm.pw_hash && await verifyPassword(String(f.get('password') ?? ''), cm.pw_hash)) { await forget(); return 'ok'; }
     await new Promise((r) => setTimeout(r, 1000));
     return 'pw';

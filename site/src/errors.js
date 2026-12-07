@@ -3,7 +3,7 @@
 //   - 관리자가 화면을 열면 오른쪽 위에 "서버 오류 N건" 팝업 → /settings/errors 에서 내용 확인
 //   - (선택) 비밀값 ALERT_WEBHOOK 에 디스코드·슬랙 웹후크 주소를 넣으면 그쪽으로도 알림 (10분에 한 번까지)
 // 방문자 정보(IP·쿠키·검색어 등)는 남기지 않음: 주소는 경로만, 오류는 메시지 앞부분만
-import { h, getSetting, upsertStmt } from './lib.js';
+import { h, upsertStmt } from './lib.js';
 import { page, redirect, requireCsrf, readForm } from './http.js';
 
 const LOG_KEY = 'error_log';
@@ -11,10 +11,6 @@ const UNSEEN_KEY = 'error_unseen';      // 관리자가 아직 확인하지 않�
 const ALERT_AT_KEY = 'error_alert_at';  // 마지막으로 웹후크 알림을 보낸 때
 const KEEP = 20;
 const ALERT_EVERY = 10 * 60e3;
-
-async function readLog(env) {
-  try { const v = JSON.parse((await getSetting(env, LOG_KEY)) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
-}
 
 // 기록·개수·알림 시각은 모두 "DB 안에서 한 문장으로" 고침 (읽어서 고친 뒤 다시 쓰면, 동시에 난 오류끼리 서로 덮어써 하나가 빠짐)
 // 기록 맨 앞에 새 오류를 넣고 최근 KEEP 건만 남김 (?1 = 키, ?2 = 새 오류 JSON, ?3 = KEEP)
@@ -102,8 +98,12 @@ export async function errorsPage(c) {
     await c.env.DB.batch(stmts);
     return redirect('/settings/errors');
   }
-  const log = await readLog(c.env);
-  const n = parseInt(c.site.errorUnseen, 10) || 0;
+  // 기록과 확인 안 한 개수를 한 번에 읽음 (따로 읽으면 그사이 난 오류 때문에 둘이 어긋나 '모두 확인'이 새 오류까지 확인 처리할 수 있음)
+  const both = await c.env.DB.prepare('SELECT k, v FROM settings WHERE k IN (?, ?)').bind(LOG_KEY, UNSEEN_KEY).all();
+  const val = (k) => ((both.results || []).find((r) => r.k === k) || {}).v;
+  let log = [];
+  try { const v = JSON.parse(val(LOG_KEY) || '[]'); if (Array.isArray(v)) log = v; } catch { /* 깨진 기록 → 빈 목록 */ }
+  const n = parseInt(val(UNSEEN_KEY), 10) || 0;
   const fmt = (t) => new Date(t + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
   const body = `<div class="form-page settings-page">
   <h1>서버 오류 기록</h1>

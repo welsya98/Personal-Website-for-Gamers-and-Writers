@@ -83,7 +83,7 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
     <input type="hidden" name="csrf" value="${h(c.csrf)}">
     <!-- 카테고리 목록: 스크립트가 저장 직전에 화면의 목록으로 채움. 스크립트가 없으면 지금 목록 그대로 보냄(카테고리는 바뀌지 않음) -->
     <input type="hidden" name="categories_json" id="categories-json" value="${h(JSON.stringify(s.categories.map((x) => ({ key: x.key, name: x.name, game: !!x.game, novel: !!x.novel }))))}">
-    <!-- 이 화면을 그릴 때 DB 에 있던 카테고리 주소들: 저장할 때 그 사이 다른 창에서 카테고리가 바뀌었는지 확인 (settingsSave 의 catsBase) -->
+    <!-- 이 화면을 그릴 때 DB 에 있던 카테고리 목록 전체(주소·이름·게임·웹소설 표시)의 지문: 저장할 때 그 사이 다른 창에서 카테고리가 바뀌었는지 확인 (settingsSave 의 catsBase) -->
     <input type="hidden" name="cats_base" value="${h(catsBase(c.site.categoriesRaw))}">
     <input type="hidden" name="tab" value="${tab}" data-tab-input>
 
