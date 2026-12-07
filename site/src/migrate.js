@@ -28,6 +28,11 @@ const MIGRATIONS = [
     // 1.3.2 가 같은 일에 쓰던 설정 값은 이제 쓰지 않음
     await env.DB.prepare("DELETE FROM settings WHERE k IN ('submit_tok', 'submit_post')").run();
   } },
+  // 4: 댓글의 IPv6 /48 묶음 (단골 예외용. 사람마다의 한도는 ip_hash(/64) — comments.js 의 handleComment)
+  { v: 4, run: async (env) => {
+    await addColumn(env, 'comments', 'ip48', 'TEXT');
+    await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_comments_ip48 ON comments (ip48, created_at)').run();
+  } },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v;

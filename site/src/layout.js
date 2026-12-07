@@ -115,7 +115,7 @@ ${site.accentColor ? `<style>/* 설정에서 고른 포인트 색 (다크 모드
 :root{--accent:${site.accentColor}}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--accent:color-mix(in srgb,${site.accentColor} 60%,#fff)}}
 :root[data-theme="dark"]{--accent:color-mix(in srgb,${site.accentColor} 60%,#fff)}</style>` : ''}
-<script nonce="${h(c.nonce || '')}">(function(){var d=document.documentElement;d.classList.add('js');try{var t=localStorage.getItem('theme');if(t)d.setAttribute('data-theme',t);}catch(e){}})();</script>
+<script nonce="${h(c.nonce || '')}">(function(){var d=document.documentElement;d.classList.add('js');try{var t=localStorage.getItem('theme');if(!t){var m=/(?:^|;\\s*)site_keep=([^;]*)/.exec(document.cookie);if(m)t=(JSON.parse(decodeURIComponent(m[1]))||{}).theme;}if(t==='dark'||t==='light')d.setAttribute('data-theme',t);}catch(e){}})();</script>
 </head>
 <body class="${h(o.bodyClass || '')}">
 ${banner(site)}

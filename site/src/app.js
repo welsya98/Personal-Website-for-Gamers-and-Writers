@@ -733,11 +733,16 @@ async function writeSave(c) {
   // 새 글: 글쓰기 화면마다 붙은 일회용 번호(submit_id)를 글에 함께 저장해 둠.
   // 같은 화면에서 또 보낸 저장(느린 연결에서 다시 누름, 저장 뒤 뒤로 가기로 돌아와 고쳐서 다시 저장 등)은
   // 새 글을 또 만들지 않고 "그 번호로 저장된 글"을 고치는 것으로 처리 (회차 번호·작품 정리·작성일도 글 고치기와 똑같이).
-  // 그 글을 그사이 지웠으면 새 글로. 다른 글은 건드리지 않음
+  // 그 글을 그사이 지웠으면 새 글로. 다른 글은 건드리지 않음.
+  // 단 그 글을 마지막으로 저장한 지 10분이 지났으면, 다시 보낸 저장이 아니라 그 화면(뒤로 가기로 돌아온 화면 등)에 다른 글을 새로 쓴 것으로 보고
+  // 새 글로 저장 (예: 1화를 저장한 뒤 뒤로 가서 2화를 써도 1화를 덮어쓰지 않게). 그 글의 번호는 떼어 냄
   const tok = !id && /^[0-9a-f]{32}$/.test(String(f.get('submit_id') || '')) ? String(f.get('submit_id')) : '';
+  let staleTokOf = 0;
   if (tok) {
-    const ex = await c.env.DB.prepare('SELECT id FROM posts WHERE submit_tok = ?').bind(tok).first();
-    if (ex) id = ex.id;
+    const ex = await c.env.DB.prepare('SELECT id, updated_at FROM posts WHERE submit_tok = ?').bind(tok).first();
+    const tenMinAgo = new Date(Date.now() + 9 * 3600e3 - 10 * 60e3).toISOString().slice(0, 19).replace('T', ' '); // (nowKst 와 같은 모양)
+    if (ex && String(ex.updated_at || '') >= tenMinAgo) id = ex.id;
+    else if (ex) staleTokOf = ex.id;
   }
   const old = id ? await loadPost(c, id) : null;
 
@@ -809,7 +814,8 @@ async function writeSave(c) {
   const imgs = postImagesStmts(c.env, id || null, data.content, data.thumb, data.is_private);
   let r;
   try {
-    [r] = await c.env.DB.batch([save, ...imgs, countsStaleStmt(c.env), ...(leftSeries ? [seriesInfoCleanupStmt(c.env)] : [])]);
+    const unTok = staleTokOf ? [c.env.DB.prepare('UPDATE posts SET submit_tok = NULL WHERE id = ? AND submit_tok = ?').bind(staleTokOf, tok)] : [];
+    [r] = (await c.env.DB.batch([...unTok, save, ...imgs, countsStaleStmt(c.env), ...(leftSeries ? [seriesInfoCleanupStmt(c.env)] : [])])).slice(unTok.length);
   } catch (e) {
     // 같은 화면에서 거의 동시에 두 번 보낸 저장: 먼저 들어간 쪽이 이 번호를 차지함(같은 번호는 한 글에만)
     // → 이번 내용으로 그 글을 고침 (늦게 온 쪽의 내용이 버려지지 않게)
@@ -826,6 +832,11 @@ async function writeSave(c) {
       ...(moved ? [seriesInfoCleanupStmt(c.env)] : []),
     ]);
     return redirect(`/post?id=${dup.id}#saved`);
+  }
+  // 같은 화면에서 다시 보낸 저장인데 그 글이 바로 그사이 지워졌으면(고칠 글이 없음): 쓴 내용을 그대로 둔 화면을 다시 보여 줌 → 다시 저장하면 새 글
+  if (id && !urlId && !r.meta.changes) {
+    c.submitTok = '';
+    return writeForm(c, { ...emptyPost(c, category), ...(old || {}), ...data, id: 0 }, ['저장하는 사이 이 글이 지워져 저장하지 못했습니다. 다시 저장하면 새 글로 저장됩니다.']);
   }
   if (!id) newId = r.meta.last_row_id;
   return redirect(`/post?id=${newId}#saved`); // #saved: 저장이 끝났다는 표시 → 편집기의 임시 저장본을 지움 (site.js)

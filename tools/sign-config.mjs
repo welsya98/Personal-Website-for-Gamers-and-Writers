@@ -139,3 +139,13 @@ export function compareBuild({ manifest, worker, files, headers, compat, version
   if (ver !== manifest.version) return `커밋의 version.js(${ver})와 update.json 의 버전(${manifest.version})이 다릅니다.`;
   return '';
 }
+
+/**
+ * site/public/.assetsignore 읽기: 줄마다 파일 이름 하나(# 은 설명). wrangler 는 이 파일을 .gitignore 처럼(* 등 패턴) 읽지만,
+ * 이 도구들(build-manifest·sign-release)은 정확한 파일 이름만 비교하므로 패턴(* ? [ ] ! /)이 있으면 결과가 달라짐 → 거부
+ * @returns {{ names: Set<string>, bad: string[] }}
+ */
+export function assetIgnore(text) {
+  const lines = String(text).split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  return { names: new Set(lines), bad: lines.filter((l) => /[*?[\]!/\\]/.test(l)) };
+}

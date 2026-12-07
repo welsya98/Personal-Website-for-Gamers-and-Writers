@@ -7,6 +7,7 @@ import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFile
 import { join, relative, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { assetIgnore } from './sign-config.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
 for (const k of ['version', 'commit', 'repo', 'worker', 'out']) if (!args[k]) { console.error(`--${k} 가 필요합니다`); process.exit(1); }
@@ -15,8 +16,10 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = join(ROOT, 'site', 'public');
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 
-// .assetsignore 에 적힌 이름(줄마다 하나, # 은 설명)은 정적 파일로 올리지 않음 (wrangler 와 같은 규칙: 여기서는 파일 이름 일치만)
-const ignore = new Set(readFileSync(join(PUBLIC, '.assetsignore'), 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')));
+// .assetsignore 에 적힌 이름(줄마다 하나, # 은 설명)은 정적 파일로 올리지 않음 (파일 이름 일치만: 패턴은 거부 — sign-config.mjs 의 assetIgnore)
+const ai = assetIgnore(readFileSync(join(PUBLIC, '.assetsignore'), 'utf8'));
+if (ai.bad.length) { console.error(`site/public/.assetsignore 에는 파일 이름만 적을 수 있습니다 (패턴 불가): ${ai.bad.join(', ')}`); process.exit(1); }
+const ignore = ai.names;
 
 function walk(dir) {
   return readdirSync(dir).flatMap((name) => {

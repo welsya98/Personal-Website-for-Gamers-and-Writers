@@ -334,6 +334,15 @@ async function startServer() {
     check('댓글 사이트 전체 한도 (10분 60개) → 다른 곳에서 와도 잠시 받지 않음', /cerr=busy/.test(r1.headers()['location'] || ''), r1.headers()['location']);
     d1("DELETE FROM comments WHERE name = '도배봇'");
   }
+  // 사람마다의 댓글 한도는 IPv6 /64 로: 같은 통신사(/48) 안의 다른 사람은 막히지 않음
+  {
+    const post6 = (ip, i) => V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name: '육사' + i, password: 'pass1234', content: '안녕 ' + i, website: '' }, headers: { 'CF-Connecting-IP': ip, Origin: B }, maxRedirects: 0 });
+    let last = '';
+    for (let i = 0; i < 6; i++) last = (await post6('2001:db8:aa:1::5', i)).headers()['location'] || '';
+    const other = (await post6('2001:db8:aa:2::5', 9)).headers()['location'] || '';
+    check('댓글 한도: 한 사람(/64)은 10분 5개, 같은 /48 의 다른 사람은 따로', /cerr=rate/.test(last) && !/cerr=/.test(other), `${last} | ${other}`);
+    d1("DELETE FROM comments WHERE name LIKE '육사%'");
+  }
   // 양식이 아닌 요청은 "잘못된 요청"(400)으로 끝남 → 관리자 서버 오류 기록에 쌓이지 않음
   {
     const bad = await Promise.all(['/comment', '/login'].map((u) => V.request.post(B + u, { data: 'x', headers: { 'Content-Type': 'text/plain', Origin: B }, maxRedirects: 0 })));
@@ -451,6 +460,50 @@ async function startServer() {
     check('고친 글은 옛 새 글 화면에서 다시 저장해도 덮어쓰지 않음 (새 글이 생김)',
       eRows.length === 2 && eRows.some((r) => String(r.id) === eFirst && r.title.endsWith('(고친 글)')) && eAgain !== eFirst && eRows.some((r) => String(r.id) === eAgain && r.title.endsWith('(옛 화면)')), `${JSON.stringify(eRows)} ${eFirst} ${eAgain}`);
     d1("DELETE FROM posts WHERE title LIKE '고친 뒤 옛 화면%'");
+    // 새 글을 저장한 지 10분이 지난 뒤 같은 화면(뒤로 가기 등)에서 다른 글을 저장: 처음 글을 덮어쓰지 않고 새 글로
+    await A.goto(B + '/write?cat=' + DIARY);
+    const t10 = await A.evaluate(async () => {
+      const f = document.getElementById('write-form');
+      const fd = new FormData(f); fd.set('title', '십분 규칙 1화'); fd.set('content', '<p>1화</p>');
+      return new URL((await fetch(f.action, { method: 'POST', body: fd })).url).searchParams.get('id');
+    });
+    d1(`UPDATE posts SET updated_at = datetime(updated_at, '-11 minutes') WHERE id = ${t10}`);
+    const t10b = await A.evaluate(async () => {
+      const f = document.getElementById('write-form');
+      const fd = new FormData(f); fd.set('title', '십분 규칙 2화'); fd.set('content', '<p>2화</p>');
+      return new URL((await fetch(f.action, { method: 'POST', body: fd })).url).searchParams.get('id');
+    });
+    const t10rows = JSON.parse(d1("SELECT id, title FROM posts WHERE title LIKE '십분 규칙%' ORDER BY id"))[0].results;
+    check('저장한 지 10분 지난 새 글 화면에서 다시 저장 → 처음 글은 그대로, 새 글이 생김', t10rows.length === 2 && t10rows[0].title === '십분 규칙 1화' && String(t10rows[1].id) === t10b && t10b !== t10, JSON.stringify(t10rows));
+    // 그 뒤 같은 화면에서 또 저장하면(10분 안) 방금 만든 새 글을 고침
+    await A.evaluate(async () => {
+      const f = document.getElementById('write-form');
+      const fd = new FormData(f); fd.set('title', '십분 규칙 2화 (고침)'); fd.set('content', '<p>2화</p>');
+      await fetch(f.action, { method: 'POST', body: fd });
+    });
+    const t10rows2 = JSON.parse(d1("SELECT id, title FROM posts WHERE title LIKE '십분 규칙%' ORDER BY id"))[0].results;
+    check('…그 뒤 10분 안에 다시 저장하면 방금 만든 글을 고침', t10rows2.length === 2 && t10rows2[1].title.endsWith('(고침)') && t10rows2[0].title === '십분 규칙 1화', JSON.stringify(t10rows2));
+    d1("DELETE FROM posts WHERE title LIKE '십분 규칙%'");
+    // 제목만 고치고 다른 곳으로 가려 하면 물음 (본문은 편집기가 따로 물음)
+    await A.goto(B + `/write?id=${gameId}`);
+    await A.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+    await A.fill('input[name=title]', (await A.inputValue('input[name=title]')) + ' ');
+    let leaveAsk = '';
+    A.once('dialog', (d) => { leaveAsk = d.type(); d.dismiss(); });
+    await A.click('.gnb a >> nth=0').catch(() => {});
+    await A.waitForTimeout(500);
+    check('글쓰기 화면에서 제목만 고치고 떠나려 하면 "나가시겠습니까?"로 물음 (취소하면 그대로)', leaveAsk === 'beforeunload' && new URL(A.url()).pathname === '/write', `${leaveAsk} ${A.url()}`);
+    await A.evaluate(() => { const t = document.querySelector('input[name=title]'); t.value = t.value.trim(); });
+    // 휴대폰 너비: 편집기 도구 막대는 맨 위 메뉴 줄(56px) 아래에 붙음
+    {
+      const mob = await b.newContext({ viewport: { width: 390, height: 800 }, userAgent: UA });
+      await mob.addCookies((await A.context().cookies()).filter((x) => x.name === 'site_s'));
+      const M = await mob.newPage();
+      await M.goto(B + '/write?cat=' + DIARY);
+      await M.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+      check('휴대폰 너비: 편집기 도구 막대가 맨 위 메뉴 줄 아래(56px)에 붙음', (await M.evaluate(() => tinymce.get('editor-area').options.get('toolbar_sticky_offset'))) === 56);
+      await mob.close();
+    }
     // 새 글 저장 → 그 글을 지움 → 뒤로 가기로 예전 화면에서 다시 저장: 새 글이 하나 생기고, 다른 글은 건드리지 않음
     await A.goto(B + '/write?cat=' + DIARY);
     const otherBefore = JSON.parse(d1(`SELECT title, content FROM posts WHERE id = ${gameId}`))[0].results[0];
@@ -590,7 +643,7 @@ async function startServer() {
   const ver = d1("SELECT v FROM settings WHERE k = 'schema_version'");
   const nc1 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'no_copy'");
   const st1 = d1("SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name = 'submit_tok'");
-  check('DB 구조 변경: 빠진 칸 자동 추가·번호 기록', /"n": 0/.test(cols0) && /"n": 1/.test(cols1) && /"n": 1/.test(nc1) && /"n": 1/.test(st1) && /"v": "3"/.test(ver) && r.status() === 200, ver);
+  check('DB 구조 변경: 빠진 칸 자동 추가·번호 기록', /"n": 0/.test(cols0) && /"n": 1/.test(cols1) && /"n": 1/.test(nc1) && /"n": 1/.test(st1) && /"v": "4"/.test(ver) && r.status() === 200, ver);
   check('DB 구조 변경 뒤 검색 정상', await search(V, '등불') === 1);
 
   // ---------- 13. 비밀번호 변경·다른 기기 로그아웃 ----------
@@ -857,6 +910,12 @@ async function startServer() {
       // 본문을 다 지우면 그 임시 저장본도 지움 (다음에 열 때 또 되살아나지 않게)
       await T.evaluate(() => { const ed = tinymce.get('editor-area'); ed.setContent(''); ed.undoManager.add(); ed.fire('change'); });
       check('본문을 다 지우면 임시 저장본도 지움', (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) === null);
+      // HTML 탭에서 다 지워도 같음
+      await T.evaluate(() => { localStorage.setItem('site-draft-new-draft', '<p>되살릴 본문</p>'); localStorage.setItem('site-draft-new-time', String(Date.now())); });
+      await T.click('.editor-tabs [data-mode=html]');
+      await T.fill('#html-source', '');
+      await T.click('.editor-tabs [data-mode=visual]');
+      check('HTML 탭에서 본문을 다 지워도 임시 저장본을 지움', (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) === null);
       await T.evaluate(() => { tinymce.get('editor-area').setDirty(false); localStorage.removeItem('site-draft-new-time'); });
       // 사진 넣기 방식(화면 설정)만 바꾸면 "저장하지 않은 내용"이 아님
       await T.selectOption('#img-mode', '1920');
@@ -904,6 +963,16 @@ async function startServer() {
     T.once('dialog', (d) => { leftMsg = d.message(); d.accept(); });
     const byeRes = T.waitForResponse((res) => new URL(res.url()).pathname === '/logout');
     await Promise.all([T.waitForNavigation(), T.click('#admin-drop button[type=submit]')]);
+    {
+      // (새 브라우저: 저장 공간이 빈 상태. site.js 를 막아도 페이지 맨 앞 스크립트만으로 되돌리는지)
+      const kc = await b.newContext({ userAgent: UA });
+      await kc.addCookies([{ name: 'site_keep', value: encodeURIComponent(JSON.stringify({ theme: 'dark' })), url: B }]);
+      const P = await kc.newPage();
+      await P.route('**/assets/site.js*', (route) => route.abort());
+      await P.goto(B + '/list');
+      check('로그아웃 직후 첫 화면: 페이지 맨 앞에서 다크 모드를 바로 되돌림 (깜빡이지 않게)', (await P.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark');
+      await kc.close();
+    }
     check('로그아웃 응답이 브라우저 저장 공간 비우기를 지시 (다음 화면이 뜨기 전에 창을 닫아도 지워지게)', (await (await byeRes).allHeaders())['clear-site-data'] === '"storage"');
     check('남은 임시 저장본이 있으면 로그아웃 전에 개수와 함께 알림', /남아 있는 글 임시 저장본.*\(2개\)/.test(leftMsg), leftMsg);
     const left = await T.evaluate(() => [localStorage.getItem('site-draft-new-draft'), localStorage.getItem('unsaved-profile'), localStorage.getItem('theme')]);

@@ -61,6 +61,9 @@
   //  1. 누를 때: 저장하지 않은 내용이 있으면 먼저 묻고, 이 탭의 임시 저장을 끔 (지우지는 않음 — 로그아웃이 실패할 수도 있으므로)
   //  2. 서버가 로그아웃을 마치면 표시 쿠키(site_bye)를 줌 → 다음 화면에서 임시 저장본 등을 지우고 같은 브라우저의 다른 탭에도 알림
   //     (쿠키는 서버 응답으로만 생기므로 링크만으로는 일어나지 않고, 로그아웃이 실패하면 아무것도 지우지 않음)
+  // 같은 브라우저의 탭끼리 주고받는 통로 (보낸 쪽 자신은 받지 않음)
+  var bc = null;
+  try { bc = new BroadcastChannel('site'); } catch (err) { /* 지원하지 않는 브라우저 */ }
   var formChanged = false; // 프로필·설정·작품 정보 편집 화면에서 고친 것이 있는지 (siteUnsaved 가 표시)
   window.siteChanged = []; // 화면마다 "고친 것이 있는지" 알려 주는 함수들 (siteUnsaved·editor.js 가 넣음: 누르기만 하는 편집도 포함)
   function pageChanged() {
@@ -99,6 +102,17 @@
     if (ask.length && !window.confirm(ask.join('\n\n') + (by.dataset && by.dataset.confirm ? '' : '\n\n로그아웃할까요?'))) { e.preventDefault(); return; }
     pause();
     keepPrefs();
+    // 같은 브라우저의 다른 탭에 "로그아웃하는 중"이라고 미리 알림: 다음 화면이 뜨기 전에 이 창을 닫아도,
+    // 다른 탭이 서버의 로그아웃 표시(site_bye 쿠키)가 생기는 것을 보고 스스로 임시 저장을 멈추게 (아래)
+    try { if (bc) bc.postMessage('logout-pending'); } catch (err) { /* 무시 */ }
+  });
+  // 이 화면에서 고친 것(제목·카테고리, 프로필·설정·작품 정보, 누르기만 하는 편집 포함)이 있는데 떠나려 하면 물음
+  // (본문은 편집기가 따로 물음. 저장하러 떠날 때·로그아웃하러 떠날 때는 묻지 않음)
+  var leaving = false;
+  window.addEventListener('beforeunload', function (e) {
+    if (leaving) return;
+    var changed = formChanged || window.siteChanged.some(function (f) { try { return f(); } catch (err) { return false; } });
+    if (changed) { e.preventDefault(); e.returnValue = ''; }
   });
   // 로그아웃하면 서버가 이 사이트의 브라우저 저장 공간을 통째로 비움(Clear-Site-Data: 다음 화면이 뜨지 않아도 지워지게)
   // → 화면 설정(다크 모드·사진 넣기 방식)만 잠깐 쿠키로 옮겨 두었다가 다음 화면에서 되돌림
@@ -126,6 +140,7 @@
    */
   var paused = [];
   function pause() {
+    leaving = true;
     if (window.siteEditorStop) window.siteEditorStop();
     if (window.tinymce) tinymce.get().forEach(function (ed) { try { if (ed.isDirty()) { paused.push(ed); ed.setDirty(false); } } catch (err) { /* 편집기가 이미 닫힘 */ } });
     clearTimeout(resumeTimer);
@@ -133,6 +148,7 @@
   }
   /** 멈춰 둔 편집기를 다시 "저장 안 됨"으로 (떠나지 않고 남았거나, 그사이 다른 탭에서 로그아웃해 이 탭의 글을 지켜야 할 때) */
   function resume() {
+    leaving = false;
     clearTimeout(resumeTimer);
     paused.forEach(function (ed) { try { ed.setDirty(true); } catch (err) { /* 편집기가 이미 닫힘 */ } });
     paused = [];
@@ -166,12 +182,28 @@
   if (/(?:^|;\s*)site_bye=1(?:;|$)/.test(document.cookie)) {
     document.cookie = 'site_bye=; Path=/; Max-Age=0; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
     clearDrafts();
-    try { localStorage.setItem('site-logout', String(Date.now())); } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ } // 다른 탭에 알림 (아래)
+    // 다른 탭에 알림 (아래). 알린 뒤 바로 지움 (값을 남겨 둘 필요 없음: 다른 탭은 바뀐 순간의 값으로 받음)
+    try { localStorage.setItem('site-logout', String(Date.now())); localStorage.removeItem('site-logout'); } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
   }
   // 다른 탭에서 로그아웃함 → 이 탭도 임시 저장을 끄고 남은 임시 저장본을 지움.
   // 이 탭의 글은 화면에 그대로 두고 "저장되지 않음" 상태도 남김 → 창을 닫으려 하면 경고가 뜨고, 필요하면 내용을 복사해 둘 수 있음
   window.addEventListener('storage', function (e) {
-    if (e.key !== 'site-logout' || !e.newValue) return;
+    if (e.key === 'site-logout' && e.newValue) otherTabLoggedOut();
+  });
+  // 다른 탭이 "로그아웃하는 중"이라고 알려 오면, 서버의 로그아웃 표시(site_bye 쿠키)가 생기는지 15초 동안 지켜봄
+  // (그 탭이 다음 화면을 띄우기 전에 닫혀도 이 탭이 알아채게. 로그아웃이 실패하면 표시가 생기지 않으므로 아무것도 하지 않음)
+  if (bc) {
+    bc.onmessage = function (e) {
+      if (e.data !== 'logout-pending') return;
+      var until = Date.now() + 15000;
+      var watch = setInterval(function () {
+        if (/(?:^|;\s*)site_bye=1(?:;|$)/.test(document.cookie)) { clearInterval(watch); otherTabLoggedOut(); }
+        else if (Date.now() > until) clearInterval(watch);
+      }, 300);
+    };
+  }
+  function otherTabLoggedOut() {
+    if (window.siteDraftsOff) return; // (이미 함)
     var hadEditor = !!(window.tinymce && tinymce.get().length) || !!document.querySelector('#profile-form, #settings-form, #series-form');
     resume(); // (이 탭에서 로그아웃을 눌렀다 취소한 직후라면 글을 다시 "저장 안 됨"으로: 창을 닫을 때 경고가 뜨게)
     draftsOff();
@@ -191,7 +223,7 @@
       var main = document.querySelector('main');
       if (main) main.insertBefore(note, main.firstChild);
     }
-  });
+  }
   // 다른 탭에서 로그아웃한 뒤 이 탭의 편집 화면에서 저장을 누르면: 보내지 않고 알림
   // (보내면 로그인 화면으로 가거나 "화면이 오래됨" 오류가 나는데, 임시 저장도 꺼져 있어 쓰던 내용을 되살릴 수 없음)
   document.addEventListener('submit', function (e) {

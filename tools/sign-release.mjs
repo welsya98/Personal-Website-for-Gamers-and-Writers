@@ -1,5 +1,5 @@
 // 릴리스 서명하기 (제작자 PC 에서, 릴리스마다)
-// 사용: node tools/sign-release.mjs <update.json 경로> [비밀 열쇠 경로] [--no-rebuild] [--allow-old-commit]
+// 사용: node tools/sign-release.mjs <update.json 경로> [비밀 열쇠 경로] [--allow-old-commit] [--skip-worker-hash] [--no-rebuild]
 //   비밀 열쇠 기본 경로: 내 사용자 폴더의 site-release-key.pem
 // 결과: update.json 옆에 update.json.sig 파일이 생김 → GitHub 의 초안 릴리스에 올리면 됨
 //
@@ -11,7 +11,9 @@
 //   1. update.json 에 적힌 커밋의 소스를 GitHub 에서 받아
 //   2. 서버 코드를 이 PC 에서 다시 묶어(wrangler) 지문이 update.json 과 같은지
 //   3. 정적 파일(지문·Cloudflare 구분값)·캐시 규칙·호환 날짜가 그 커밋의 파일과 같은지
-// 인터넷 연결과 1~3분이 필요함. 확인을 건너뛰려면 --no-rebuild (권장하지 않음)
+// 인터넷 연결과 1~3분이 필요함.
+//   --skip-worker-hash: 2번(서버 코드 지문 비교)만 건너뜀. 이 PC(Windows 등)에서만 묶은 결과가 다르게 나오고 그 이유를 확인한 경우에만
+//   --no-rebuild: 1~3번을 모두 건너뜀 (버전·캐시 규칙·호환 날짜도 확인하지 않음). 쓰지 말 것
 //
 // 서명 열쇠가 있는 PC 이므로, 받은 커밋 안의 코드·도구는 실행하지 않음:
 //   - 서버 코드는 이 tools 폴더에 고정해 둔 wrangler 로 묶음 (커밋의 package-lock.json·node_modules 는 쓰지 않음).
@@ -32,10 +34,11 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { prepareBuildDir, safeText, commitInMain, cutWidth, compareBuild, manifestShape } from './sign-config.mjs';
+import { prepareBuildDir, safeText, commitInMain, cutWidth, compareBuild, manifestShape, assetIgnore } from './sign-config.mjs';
 
 const args = process.argv.slice(2);
 const noRebuild = args.includes('--no-rebuild');
+const skipWorker = args.includes('--skip-worker-hash');
 const allowOld = args.includes('--allow-old-commit');
 const [manifestPath, keyArg] = args.filter((a) => !a.startsWith('--'));
 let workDir = null; // 확인용 임시 폴더 (서명하지 않고 멈출 때도 지움)
@@ -137,7 +140,7 @@ if (!/^\d+\.\d+\.\d+$/.test(manifest.version || '')) fail('❌ 서명하지 않�
 }
 
 if (noRebuild) {
-  console.log('⚠️ --no-rebuild: 서버 코드를 다시 만들어 확인하지 않고 서명합니다.');
+  console.log('⚠️ --no-rebuild: 소스를 받아 확인하는 단계를 모두 건너뜁니다 (서버 코드·정적 파일·캐시 규칙·호환 날짜·버전 모두 확인하지 않음).');
 } else {
   console.log(`버전 ${manifest.version} (커밋 ${String(manifest.commit).slice(0, 7)}) 의 파일을 이 PC 에서 직접 확인합니다. 1~3분 걸립니다.`);
   const work = mkdtempSync(join(tmpdir(), 'site-sign-'));
@@ -152,21 +155,28 @@ if (noRebuild) {
     const tops = readdirSync(work).filter((n) => n !== 'src.tar.gz' && lstatSync(join(work, n)).isDirectory());
     if (tops.length !== 1) fail('❌ 서명하지 않았습니다: 받은 소스의 모양이 예상과 다릅니다.');
     // 2. 서버 코드 다시 묶기 (필요한 파일만 새 폴더로 복사해, 이 tools 폴더에 고정해 둔 wrangler 로. 커밋의 도구는 쓰지 않음)
-    console.log('  2/3 서버 코드를 다시 묶는 중… (wrangler)');
     const site = join(work, 'build');
     const { config, compat } = prepareBuild(join(work, tops[0]), site);
-    const wrangler = toolsWrangler();
-    try {
-      runFile(process.execPath, [wrangler, 'deploy', '--dry-run', '--config', config, '--outdir', join(work, 'bundle')], site);
-    } catch (e) {
-      fail(`서버 코드를 묶지 못했습니다.\n${String(e.stderr || e.message).slice(-1500)}`);
+    const wrangler = toolsWrangler(); // (지문 비교를 건너뛰어도 정적 파일 구분값 계산에 쓰는 도구는 설치)
+    let mine = manifest.worker.sha256;
+    if (skipWorker) {
+      console.log('  2/3 ⚠️ --skip-worker-hash: 서버 코드 지문 비교를 건너뜁니다 (정적 파일·캐시 규칙·호환 날짜·버전은 확인).');
+    } else {
+      console.log('  2/3 서버 코드를 다시 묶는 중… (wrangler)');
+      try {
+        runFile(process.execPath, [wrangler, 'deploy', '--dry-run', '--config', config, '--outdir', join(work, 'bundle')], site);
+      } catch (e) {
+        fail(`서버 코드를 묶지 못했습니다.\n${String(e.stderr || e.message).slice(-1500)}`);
+      }
+      mine = sha(readFileSync(join(work, 'bundle', 'worker.js')));
     }
-    const mine = sha(readFileSync(join(work, 'bundle', 'worker.js')));
     // 3. 정적 파일·캐시 규칙·호환 날짜
     console.log('  3/3 정적 파일 확인 중…');
     const pub = join(site, 'public');
     if (!existsSync(join(pub, '.assetsignore'))) fail('❌ 서명하지 않았습니다: 커밋에 site/public/.assetsignore 가 없습니다.');
-    const ignore = new Set(readFileSync(join(pub, '.assetsignore'), 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')));
+    const ai = assetIgnore(readFileSync(join(pub, '.assetsignore'), 'utf8'));
+    if (ai.bad.length) fail(`❌ 서명하지 않았습니다: 커밋의 site/public/.assetsignore 에 패턴이 있습니다 (파일 이름만 가능): ${ai.bad.join(', ')}`);
+    const ignore = ai.names;
     const walk = (d) => readdirSync(d).flatMap((n) => (lstatSync(join(d, n)).isDirectory() ? walk(join(d, n)) : ignore.has(n) ? [] : [join(d, n)]));
     // Cloudflare 구분값(cf)은 wrangler 와 같은 방식(BLAKE3(base64 내용 + 확장자) 앞 32자리)인지도 확인 — 다른 파일의 구분값을 적어 바꿔치기하지 못하게
     // (구분값이 없는 예전 update.json 이면 건너뜀)
@@ -182,9 +192,10 @@ if (noRebuild) {
     const why = compareBuild({ manifest, worker: mine, files, headers, compat, versionJs: readFileSync(join(site, 'src', 'version.js'), 'utf8') });
     if (why) {
       fail(`❌ 서명하지 않았습니다: ${why}` + (why.startsWith('서버 코드') ? '\n초안의 worker.js 가 저장소 코드로 만든 것이 아닐 수 있습니다. 초안을 지우고 Actions 기록을 확인하세요.\n' +
-        '(Windows 에서만 결과가 다르게 나오는 경우라면, 그 이유를 확인한 뒤에만 --no-rebuild 를 쓰세요)' : ''));
+        '(Windows 에서만 결과가 다르게 나오는 경우라면, 그 이유를 확인한 뒤에만 --skip-worker-hash 를 쓰세요. 나머지 확인은 그대로 합니다)' : ''));
     }
-    say(`  ✓ 서버 코드·정적 파일 ${manifest.assets.length}개(지문·구분값)·캐시 규칙·호환 날짜 모두 일치`);
+    say(skipWorker ? `  ✓ 정적 파일 ${manifest.assets.length}개(지문·구분값)·캐시 규칙·호환 날짜·버전 일치 (⚠️ 서버 코드는 비교하지 않음)`
+      : `  ✓ 서버 코드·정적 파일 ${manifest.assets.length}개(지문·구분값)·캐시 규칙·호환 날짜 모두 일치`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

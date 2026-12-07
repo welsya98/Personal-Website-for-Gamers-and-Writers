@@ -150,6 +150,10 @@ test('서명 도구(tools)의 wrangler·esbuild·hash-wasm 등 묶는 도구 버
     assert.ok(site[`node_modules/${name}`]?.version, name + ' (사이트에 없음)');
     assert.equal(tools[`node_modules/${name}`]?.version, site[`node_modules/${name}`]?.version, name);
   }
+  // 그 밖에 두 쪽에 다 있는 패키지도 모두 같은 버전 (묶을 때 쓰일 수 있는 것: path-to-regexp 등)
+  const shared = Object.keys(tools).filter((k) => k.startsWith('node_modules/') && site[k]);
+  assert.ok(shared.length > 20, String(shared.length));
+  for (const k of shared) assert.equal(tools[k].version, site[k].version, k);
 });
 
 test('서명 도구: 필요한 일반 파일만 새 폴더로 복사하고 최소 설정을 만듦 — build 가 어떤 모양이든 들어가지 않음, 바로가기는 거부', async () => {
@@ -584,6 +588,31 @@ test('JPEG: 깨진 EXIF 의 값 위치가 머리말·IFD0 을 가리켜도 지�
   assert.equal(out.readUInt16LE(b + 8), 2); assert.equal(out.readUInt16LE(b + 10), 0x0112); assert.equal(out.readUInt16LE(b + 18), 6);
 });
 
+test('JPEG: 미리보기 길이가 2바이트(SHORT)로 적힌 빅 엔디언 EXIF 도 미리보기를 지움', () => {
+  const thumb = Buffer.from('BE-THUMB-ORIGINAL', 'latin1');
+  const t = Buffer.alloc(8 + 6 + 2 + 24 + 4 + thumb.length);
+  t.write('MM', 0, 'latin1'); t.writeUInt16BE(42, 2); t.writeUInt32BE(8, 4);
+  t.writeUInt16BE(0, 8); t.writeUInt32BE(14, 10);
+  t.writeUInt16BE(2, 14);
+  t.writeUInt16BE(0x0201, 16); t.writeUInt16BE(4, 18); t.writeUInt32BE(1, 20); t.writeUInt32BE(44, 24);
+  t.writeUInt16BE(0x0202, 28); t.writeUInt16BE(3, 30); t.writeUInt32BE(1, 32); t.writeUInt16BE(thumb.length, 36); // SHORT: 값이 앞 2바이트에
+  thumb.copy(t, 44);
+  const out = Buffer.from(stripMetadata(new Uint8Array(jpegWithExif(t)), 'jpg'));
+  assert.ok(!out.includes(thumb));
+});
+
+test('JPEG: 지울 수 없는 자리(IFD0)를 가리키는 미리보기·위치 정보면 EXIF 를 통째로 버림 (남기지 않음)', () => {
+  for (const tag of [0x0201, 0x8825]) {
+    const t = Buffer.alloc(80);
+    t.write('II', 0, 'latin1'); t.writeUInt16LE(42, 2); t.writeUInt32LE(8, 4);
+    t.writeUInt16LE(2, 8); ent(t, 10, 0x0112, 3, 1, 6);
+    if (tag === 0x8825) { ent(t, 22, 0x8825, 4, 1, 38); t.writeUInt32LE(0, 34); t.writeUInt16LE(1, 38); ent(t, 40, 0x0002, 5, 3, 8); } // GPS 값 자리 = IFD0
+    else { ent(t, 22, 0x0000, 3, 1, 0); t.writeUInt32LE(38, 34); t.writeUInt16LE(2, 38); ent(t, 40, 0x0201, 4, 1, 8); t.writeUInt32LE(0, 52); } // 미리보기 자리 = IFD0, 길이 없음
+    const out = Buffer.from(stripMetadata(new Uint8Array(jpegWithExif(t)), 'jpg'));
+    assert.equal(out.indexOf(Buffer.from('Exif\0\0', 'latin1')), -1, tag.toString(16));
+  }
+});
+
 test('방문자 요청 횟수 제한(tooOften): 1분에 한도까지, 넘은 뒤의 요청은 기억하지 않음', async () => {
   const { tooOften } = await import('../site/src/lib.js');
   const req = (ip) => new Request('https://a.example/', { headers: { 'CF-Connecting-IP': ip } });
@@ -639,8 +668,26 @@ test('서명 도구의 update.json 모양 확인 = 사이트의 확인과 같은
   const cases = [ok, null, 'x', { ...ok, version: '1.2' }, { ...ok, commit: 'zz' }, { ...ok, worker: { file: 'w.js', sha256: 'b'.repeat(64) } },
     { ...ok, assets: [] }, { ...ok, assets: 'x' }, { ...ok, assets: [{ ...ok.assets[0], path: '/../x' }] }, { ...ok, assets: [{ ...ok.assets[0], cf: 'zz' }] },
     { ...ok, assets: [ok.assets[0], ok.assets[0]] }, { ...ok, assets: [{ ...ok.assets[0], size: -1 }] }];
-  for (const m of cases) assert.equal(manifestShape(m), checkManifest(m), JSON.stringify(m));
+  // 설치 도우미(installer/installer.js)의 같은 확인도 (한 파일에 따로 두므로 본문을 꺼내 돌려 봄)
+  const inst = readFileSync(new URL('../installer/installer.js', import.meta.url), 'utf8');
+  const pre = ['PATH_RE', 'HEX64'].map((k) => (new RegExp(`^const ${k} = .+;$`, 'm').exec(inst) || [''])[0]).join('\n');
+  const body = (/^function checkManifest\(m\) \{[\s\S]*?^\}$/m.exec(inst) || [''])[0];
+  assert.ok(pre.includes('PATH_RE') && pre.includes('HEX64') && body, '설치 도우미에서 checkManifest 를 찾지 못함');
+  const instCheck = new Function(`${pre}\n${body}\nreturn checkManifest;`)();
+  for (const m of cases) {
+    assert.equal(manifestShape(m), checkManifest(m), JSON.stringify(m));
+    assert.equal(instCheck(m), checkManifest(m), '설치 도우미: ' + JSON.stringify(m));
+  }
   assert.equal(manifestShape(ok), '');
+});
+
+test('서명 도구: .assetsignore 는 파일 이름만 (패턴은 wrangler 와 결과가 달라지므로 거부)', async () => {
+  const { assetIgnore } = await import('../tools/sign-config.mjs');
+  const a = assetIgnore('# 설명\n_headers\n .assetsignore \n\n');
+  assert.deepEqual([...a.names], ['_headers', '.assetsignore']); assert.deepEqual(a.bad, []);
+  assert.deepEqual(assetIgnore('*.map\nsub/x\n!keep\na?b\n[x]\nok.txt').bad, ['*.map', 'sub/x', '!keep', 'a?b', '[x]']);
+  // 저장소의 실제 파일은 통과
+  assert.deepEqual(assetIgnore(readFileSync(new URL('../site/public/.assetsignore', import.meta.url), 'utf8')).bad, []);
 });
 
 test('서명 도구: main 의 기록에 든 커밋인지 (GitHub compare/<커밋>...main 결과 읽기)', async () => {

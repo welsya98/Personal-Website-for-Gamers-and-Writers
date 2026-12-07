@@ -201,54 +201,47 @@ function removeExifGps(t) {
   if (ifd0 + 2 + n0 * 12 > t.length) return -1;
 
   const SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8 }; // 값 종류별 크기
-  let found = 0;
-  for (let k = 0; k < n0; k++) {
-    const e = ifd0 + 2 + k * 12;
-    if (u16(e) !== 0x8825) continue; // GPSInfo 포인터
-    const gps = u32(e + 8);
-    if (gps + 2 > t.length) return -1;
-    const n = u16(gps);
-    if (gps + 2 + n * 12 + 4 > t.length) return -1;
-    for (let j = 0; j < n; j++) {
-      const g = gps + 2 + j * 12;
-      const total = (SIZE[u16(g + 2)] || 1) * u32(g + 4);
-      if (total > 4) {
-        const off = u32(g + 8);
-        if (off + total <= t.length) t.fill(0, off, off + total); // 값이 다른 곳에 있으면 그 자리도 지움
-      }
-    }
-    t.fill(0, gps, gps + 2 + n * 12 + 4); // 항목 수 0 + 항목 + 다음 IFD 위치 모두 0
-    found = 1;
-    break; // (GPS 포인터는 하나: 같은 항목을 수없이 되풀이한 파일에서 같은 일을 반복하지 않게)
-  }
   // 항목 e 의 값이 있는 자리 [시작, 길이] (4바이트 이하는 항목 안에, 넘으면 다른 곳에)
   const where = (e) => { const len = (SIZE[u16(e + 2)] || 1) * u32(e + 4); return [len > 4 ? u32(e + 8) : e + 8, len]; };
-  // 지워도 되는 자리만 지움: 머리말(0~8)·IFD0 표와 겹치는 자리는 건드리지 않음 (깨진 파일이 사진 방향 등을 지우게 하지 않게)
+  // 숫자 목록 값(SHORT·LONG)의 i 번째
+  const num = (e, i) => { const [base] = where(e); return u16(e + 2) === 3 ? u16(base + i * 2) : u32(base + i * 4); };
+  // 지워도 되는 자리만 지움: 머리말(0~8)·IFD0 표·Exif 표와 겹치는 자리는 건드리지 않음 (깨진 파일이 사진 방향·촬영 정보를 지우게 하지 않게).
+  // 지우지 못했으면 false → 위치 정보·미리보기처럼 꼭 지워야 하는 것이면 EXIF 블록을 통째로 버림(-1)
   const keep = [[0, 8], [ifd0, ifd0 + 2 + n0 * 12 + 4]];
   const wipe = (off, len) => {
     if (!(len > 0 && off + len <= t.length) || keep.some(([a, b]) => off < b && off + len > a)) return false;
     t.fill(0, off, off + len); return true;
   };
-  // 숫자 목록 값(SHORT·LONG)의 i 번째
-  const num = (e, i) => { const [base] = where(e); return u16(e + 2) === 3 ? u16(base + i * 2) : u32(base + i * 4); };
-  // 카메라 회사별 정보(MakerNote, Exif 안의 0x927C): 회사마다 미리보기 사진·기기 일련번호 등이 들어 있을 수 있어 내용을 지움
-  // (Exif 포인터·MakerNote 는 하나씩: 같은 항목을 수없이 되풀이한 파일에서 같은 일을 반복하지 않게)
-  for (let k = 0; k < n0; k++) {
-    const e = ifd0 + 2 + k * 12;
-    if (u16(e) !== 0x8769) continue; // Exif 포인터
-    const ex = u32(e + 8);
-    if (ex < 8 || ex + 2 > t.length) break;
-    const nx = u16(ex);
-    if (ex + 2 + nx * 12 > t.length) break;
-    keep.push([ex, ex + 2 + nx * 12 + 4]); // Exif 표 자체도 지키기 (촬영 정보는 그대로)
-    for (let j = 0; j < nx; j++) {
-      const g = ex + 2 + j * 12;
-      if (u16(g) !== 0x927c) continue;
-      const [mo, ml] = where(g);
-      if (wipe(mo, ml)) found = 1;
-      break;
+  // (Exif·GPS 포인터, MakerNote 는 하나씩만: 같은 항목을 수없이 되풀이한 파일에서 같은 일을 반복하지 않게)
+  const tagIn = (at, n, tag) => { for (let k = 0; k < n; k++) if (u16(at + 2 + k * 12) === tag) return at + 2 + k * 12; return 0; };
+  // Exif 표 자리 (촬영 정보: 지키기)
+  const exPtr = tagIn(ifd0, n0, 0x8769);
+  const ex = exPtr ? u32(exPtr + 8) : 0;
+  const nx = ex >= 8 && ex + 2 <= t.length ? u16(ex) : 0;
+  const exOk = nx > 0 && ex + 2 + nx * 12 <= t.length;
+  if (exOk) keep.push([ex, ex + 2 + nx * 12 + 4]);
+
+  let found = 0;
+  // 위치 정보(GPS)
+  const gpsPtr = tagIn(ifd0, n0, 0x8825);
+  if (gpsPtr) {
+    const gps = u32(gpsPtr + 8);
+    if (gps + 2 > t.length) return -1;
+    const n = u16(gps);
+    if (gps + 2 + n * 12 + 4 > t.length) return -1;
+    for (let j = 0; j < n; j++) {
+      const [vo, vl] = where(gps + 2 + j * 12);
+      if (vl > 4 && !wipe(vo, vl)) return -1; // 값이 다른 곳에 있으면 그 자리도 지움
     }
-    break;
+    if (!wipe(gps, 2 + n * 12 + 4)) return -1; // 항목 수 0 + 항목 + 다음 IFD 위치 모두 0
+    found = 1;
+  }
+  // 카메라 회사별 정보(MakerNote, Exif 안의 0x927C): 회사마다 미리보기 사진·기기 일련번호 등이 들어 있을 수 있어 내용을 지움
+  const mn = exOk ? tagIn(ex, nx, 0x927c) : 0;
+  if (mn) {
+    const [mo, ml] = where(mn);
+    if (ml > 4) wipe(mo, ml); // (자리가 머리말·IFD0 을 가리키는 깨진 값이면 그 자리는 미리보기가 아니므로 그대로)
+    found = 1;
   }
   // 미리보기 사진(IFD1): 편집 프로그램이 새로 만들지 않았으면 잘라 내거나 흐리게 하기 전 원본 모습이 남아 있을 수 있어 지움
   //  - JPEG 미리보기(0x0201 위치·0x0202 길이)와 압축하지 않은 미리보기(0x0111 조각 위치들·0x0117 조각 길이들) 모두
@@ -257,25 +250,20 @@ function removeExifGps(t) {
   if (ifd1) {
     const n1 = ifd1 >= 8 && ifd1 + 2 <= t.length ? u16(ifd1) : 0;
     const end1 = ifd1 + 2 + n1 * 12 + 4;
-    // (깨진 파일: IFD1 이 머리말·IFD0 와 겹치면 그 자리는 지우지 않고 연결만 끊음 — 사진 방향 등 IFD0 이 지워지지 않게)
-    if (n1 && end1 <= t.length && (ifd1 >= nextAt + 4 || end1 <= ifd0)) {
-      let off = 0, len = 0, strips = null, counts = null;
-      for (let k = 0; k < n1; k++) {
-        const e = ifd1 + 2 + k * 12;
-        const tag = u16(e);
-        if (tag === 0x0201) off = u32(e + 8);
-        if (tag === 0x0202) len = u32(e + 8);
-        if (tag === 0x0111) strips = e;
-        if (tag === 0x0117) counts = e;
-      }
-      wipe(off, len);
-      if (strips && counts) {
+    // (깨진 파일: IFD1 이 머리말·IFD0·Exif 표와 겹치면 미리보기가 아님 → 그 자리는 지우지 않고 연결만 끊음)
+    if (n1 && end1 <= t.length && !keep.some(([a, b]) => ifd1 < b && end1 > a)) {
+      const jpg = tagIn(ifd1, n1, 0x0201), jlen = tagIn(ifd1, n1, 0x0202);
+      if (jpg && !(jlen && wipe(u32(jpg + 8), num(jlen, 0)))) return -1; // 길이를 모르거나 지울 수 없으면 EXIF 를 통째로 버림
+      const strips = tagIn(ifd1, n1, 0x0111), counts = tagIn(ifd1, n1, 0x0117);
+      if (strips || counts) {
+        if (!strips || !counts) return -1;
         const n = Math.min(u32(strips + 4), u32(counts + 4), 4096);
         const [sb, sl] = where(strips), [cb, cl] = where(counts);
-        if (sb + sl <= t.length && cb + cl <= t.length) for (let k = 0; k < n; k++) wipe(num(strips, k), num(counts, k));
+        if (!(sb + sl <= t.length && cb + cl <= t.length)) return -1;
+        for (let k = 0; k < n; k++) if (!wipe(num(strips, k), num(counts, k))) return -1;
       }
       for (let k = 0; k < n1; k++) { const [vo, vl] = where(ifd1 + 2 + k * 12); if (vl > 4) wipe(vo, vl); } // 다른 곳에 있는 값들
-      t.fill(0, ifd1, end1);
+      wipe(ifd1, end1 - ifd1);
     }
     t.fill(0, nextAt, nextAt + 4); // IFD0 → IFD1 연결도 끊음
     found = 1;

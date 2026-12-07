@@ -257,6 +257,8 @@
     menubar: false,
     toolbar_mode: 'sliding',
     toolbar_sticky: true,
+    // (1200px 미만에서는 화면 맨 위에 메뉴 줄(56px)이 붙어 있으므로 도구 막대는 그 아래에 붙음)
+    toolbar_sticky_offset: window.matchMedia && window.matchMedia('(max-width: 1199px)').matches ? 56 : 0,
     toolbar: 'undo redo | blocks fontfamily fontsize fontweight lineheight | bold italic underline strikethrough forecolor backcolor | ' +
              'alignjustify alignleft aligncenter alignright | bullist numlist blockquote hr fold | multiupload image media link table | ' +
              'removeformat searchreplace restoredraft | fullscreen',
@@ -338,9 +340,7 @@
         if (window.siteSyncCategory) window.siteSyncCategory();
       });
       // 본문을 다 지우면 임시 저장본도 지움 (편집기는 빈 내용을 저장하지 않아, 예전 임시 저장본이 계속 되살아나므로)
-      editor.on('change', function () {
-        try { if (editor.plugins.autosave && editor.dom.isEmpty(editor.getBody())) editor.plugins.autosave.removeDraft(false); } catch (err) { /* 무시 */ }
-      });
+      editor.on('change', function () { dropIfEmpty(editor); });
       // 메모장 등에서 복사한 긴 일반 텍스트를 붙여 넣으면 줄마다 <div>로 들어옴.
       // <div>는 문단(<p>)이 아니라 소설 들여쓰기·문단 간격이 안 먹으므로, 에디터에 들어가기 직전에 맨 바깥 <div>를 <p>로 바꿈
       editor.on('PastePostProcess', function (e) {
@@ -455,6 +455,7 @@
       htmlMode = true;
     } else if (mode === 'visual' && htmlMode) {
       editor.setContent(htmlArea.value);
+      dropIfEmpty(editor); // (HTML 탭에서 본문을 다 지웠으면)
       htmlArea.hidden = true;
       editor.getContainer().style.display = '';
       htmlMode = false;
@@ -472,8 +473,12 @@
     if (!editor) return;
     editor.setDirty(true);
     clearTimeout(htmlSync);
-    htmlSync = setTimeout(function () { htmlSync = 0; if (htmlMode) { editor.setContent(htmlArea.value); editor.setDirty(true); } }, 1500);
+    htmlSync = setTimeout(function () { htmlSync = 0; if (htmlMode) { editor.setContent(htmlArea.value); editor.setDirty(true); dropIfEmpty(editor); } }, 1500);
   });
+  /** 본문을 다 지웠으면 임시 저장본도 지움 (편집기는 빈 내용을 저장하지 않아, 예전 임시 저장본이 계속 되살아나므로). 보이는 편집기·HTML 탭 모두 */
+  function dropIfEmpty(editor) {
+    try { if (editor.plugins.autosave && editor.dom.isEmpty(editor.getBody())) editor.plugins.autosave.removeDraft(false); } catch (err) { /* 무시 */ }
+  }
   // 옮겨 넣기를 기다리는 중에 창을 닫으면 지금 바로 넣음 → 편집기가 떠날 때 남기는 임시 저장본에 마지막 입력까지 들어감
   // (편집기의 "떠날 때 저장"보다 먼저 돌도록 편집기가 뜨기 전에 등록)
   window.addEventListener('beforeunload', function () {

@@ -213,7 +213,9 @@ async function startSite() {
 
     // 새 버전 알림 팝업: 처음 연 화면은 그대로 보내고 그 뒤에 GitHub 에 물어봄 → 다음 화면부터 팝업
     await A.goto(B + '/');
-    await A.waitForTimeout(1500);
+    // (처음 연 화면 뒤에 서버가 GitHub 에 물어 결과를 적어 둘 때까지 기다림: 정해진 시간 대신 실제로 물어본 뒤 조금 더)
+    for (let k = 0; k < 100 && !mock.calls.some((x) => x.endsWith('/releases/latest')); k++) await A.waitForTimeout(100);
+    await A.waitForTimeout(300);
     await A.goto(B + '/');
     check('새 버전 알림 팝업', (await A.locator('#notify-update').count()) === 1 && (await A.locator('#notify-update').innerText()).includes(NEW));
     await A.goto(B + '/list');
@@ -222,8 +224,7 @@ async function startSite() {
     await A.goto(B + '/settings/update');
     check('업데이트 화면에서는 알림 없음', (await A.locator('#notify-update').count()) === 0);
     await A.goto(B + '/');
-    await A.click('[data-update-dismiss]');
-    await A.waitForTimeout(800);
+    await Promise.all([A.waitForResponse((res) => /\/settings\/update\/dismiss/.test(res.url())), A.click('[data-update-dismiss]')]);
     await A.goto(B + '/');
     check('닫은 버전은 다시 알리지 않음', (await A.locator('#notify-update').count()) === 0);
 
