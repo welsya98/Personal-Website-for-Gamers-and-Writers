@@ -220,5 +220,5 @@ export async function profileSave(c) {
     upsertStmt(c.env, 'profile_data', JSON.stringify(p)),
     upsertStmt(c.env, 'profile_has_content', hasContent(p) ? '1' : '0'),
   ]);
-  return redirect('/about');
+  return redirect('/about#saved'); // #saved: 저장이 끝났다는 표시 → 되살리기용으로 남겨 둔 입력을 지움 (site.js)
 }

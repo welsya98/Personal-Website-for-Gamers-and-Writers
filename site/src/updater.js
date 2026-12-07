@@ -129,18 +129,18 @@ async function latestManifest(s) {
  */
 const notesOf = (body, url) => { const html = notesToHtml(body); return html ? { body, html, url } : null; };
 async function latestNotes(s) {
-  const page = `https://github.com/${RELEASE_REPO}/releases/latest`;
+  const releaseUrl = `https://github.com/${RELEASE_REPO}/releases/latest`;
   try {
     const file = await ghGet(`${s.github}/${RELEASE_REPO}/releases/latest/download/notes.md`, '바뀐 점');
     if (file) {
-      return notesOf(new TextDecoder().decode(file), page);
+      return notesOf(new TextDecoder().decode(file), releaseUrl);
     }
   } catch { /* 아래 API 로 */ }
   try {
     const r = await fetch(`${s.githubApi}/repos/${RELEASE_REPO}/releases/latest`, { headers: { 'User-Agent': 'site-updater', Accept: 'application/vnd.github+json' } });
     if (!r.ok) { console.error(`릴리스 설명을 받지 못함 (GitHub API 응답 ${r.status})`); return null; }
     const j = await r.json();
-    return notesOf(String(j.body || ''), String(j.html_url || page));
+    return notesOf(String(j.body || ''), String(j.html_url || releaseUrl));
   } catch {
     return null;
   }
@@ -267,7 +267,7 @@ async function doStart(c, s, body = {}) {
     jwt: r.jwt, completion: chunks.length ? null : r.jwt, chunks, next: 0,
   };
   await saveJob(c.env, job);
-  return { version: m.version, chunks: chunks.length, files: need.length, bytes: need.reduce((x, a) => x + a.size, 0) };
+  return { version: m.version, chunks: chunks.length, files: need.length };
 }
 
 async function doUpload(c, s, body) {
@@ -384,13 +384,16 @@ export async function noteVersionChange(env, prevVersion) {
   const rolling = rb && Date.now() - rb.at < 10 * 60e3;
   // 배포가 전 세계로 퍼지는 동안에는 예전 코드와 새 코드가 번갈아 요청을 받음 → 서로 "내 버전"을 적으며 기록이 꼬이지 않게
   //  - 되돌리는 중이면: 되돌아갈 그 버전만 적음
-  //  - 버전이 내려가면: 방금(10분 안) 버튼 업데이트·되돌리기가 있었다면 아직 퍼지는 중인 예전 코드이므로 적지 않음.
+  //  - 버전이 내려가면: 방금(10분 안) 버튼 업데이트·되돌리기가 있었거나 버튼이 지금 배포하는 중이라면 아직 퍼지는 중인 예전 코드이므로 적지 않음.
+  //    (업데이트 기록이 아직 없는 첫 업데이트에서도 배포 중 표시(deployingAt)로 알아챔)
   //    그보다 오래됐으면 대시보드·wrangler 등으로 직접 예전 버전을 배포한 것이므로 적음 (안 적으면 매 요청마다 이 확인을 되풀이)
   if (rolling) {
     if (rb.to !== VERSION) return;
   } else if (prevVersion && compareVersions(VERSION, prevVersion) <= 0) {
     const last = (await history(env))[0];
     if (last && Date.now() - last.at < 10 * 60e3) return;
+    const j = await loadJob(env);
+    if (j && j.deployingAt && Date.now() - j.deployingAt < 10 * 60e3) return;
   }
   // 먼저 지금 버전을 적으면서 "내가 처음인지" 확인: 새 버전으로 처음 들어온 요청 여러 개가 동시에 와도
   // 실제로 값을 바꾼 요청 하나만 아래 기록을 남김 (그러지 않으면 "직접 배포" 기록이 두 줄 생길 수 있음)

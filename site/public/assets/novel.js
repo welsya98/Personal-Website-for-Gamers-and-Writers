@@ -88,5 +88,14 @@
         fileIn.value = '';
       }
     });
+    // 저장하지 못한 내용 되살리기 (로그인이 끊겨 저장되지 않았을 때. site.js 의 siteUnsaved). 작품마다 따로
+    if (window.siteUnsaved) {
+      window.siteUnsaved(form, 'series' + location.search, '/', function () {
+        return window.siteUnsaved.fields(form, ['csrf']);
+      }, function (v) {
+        window.siteUnsaved.fill(form, v);
+        showCover(hidden.value);
+      });
+    }
   }
 })();

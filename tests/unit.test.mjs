@@ -1,5 +1,5 @@
 // 단위 시험: 사진 메타데이터 지우기(strip.js), 설정 값(config.js), 글자 처리(lib.js), 릴리스 서명·파일 목록·설명(release.js),
-//           업데이트 설정·오류 기록·설치 SQL, 서명 도구의 커밋 검사(tools/sign-config.mjs)
+//           업데이트 설정·오류 기록·설치 SQL, 서명 도구의 커밋 준비(tools/sign-config.mjs)
 // 실행: tests 폴더에서 `node --test`
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -145,32 +145,65 @@ test('서명 도구(tools)의 wrangler·esbuild·hash-wasm 버전이 사이트(s
   }
 });
 
-test('서명 도구: 커밋의 wrangler.toml 대신 최소 설정을 만들어 씀 — build 가 어떤 모양이든 들어가지 않음, 위험한 파일은 거부', async () => {
-  const { prepareBuildConfig, BUILD_CONFIG } = await import('../tools/sign-config.mjs');
-  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync: rf } = await import('node:fs');
+test('서명 도구: 필요한 일반 파일만 새 폴더로 복사하고 최소 설정을 만듦 — build 가 어떤 모양이든 들어가지 않음, 바로가기는 거부', async () => {
+  const { prepareBuildDir, BUILD_CONFIG, safeText } = await import('../tools/sign-config.mjs');
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync: rf, existsSync, symlinkSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const make = (toml, extra = {}) => {
-    const top = mkdtempSync(join(tmpdir(), 'sign-')); const site = join(top, 'site'); mkdirSync(site);
+    const top = mkdtempSync(join(tmpdir(), 'sign-')); const site = join(top, 'site');
+    mkdirSync(join(site, 'src', 'sub'), { recursive: true }); mkdirSync(join(site, 'public', 'assets'), { recursive: true });
     writeFileSync(join(site, 'wrangler.toml'), toml);
+    writeFileSync(join(site, 'src', 'worker.js'), 'export default {}'); writeFileSync(join(site, 'src', 'sub', 'a.js'), '1');
+    writeFileSync(join(site, 'public', 'assets', 'x.css'), 'a{}');
     for (const [n, v] of Object.entries(extra)) writeFileSync(join(n.startsWith('top/') ? top : site, n.replace(/^top\//, '')), v);
-    return { top, site };
+    return { top, site, dest: join(top, 'build') };
   };
   const base = 'name = "site"\nmain = "src/worker.js"\ncompatibility_date = "2026-11-01"\n';
   for (const evil of ["['build']\ncommand = 'x'", '[build]\ncommand = "x"', 'build.command = "x"', '[ "build" ]\ncommand="x"', "[env.a.'build']\ncommand='x'"]) {
-    const { top, site } = make(base + evil + '\n');
-    assert.equal(prepareBuildConfig(top, site), BUILD_CONFIG);
-    const made = rf(join(site, BUILD_CONFIG), 'utf8');
+    const { top, dest } = make(base + evil + '\n');
+    assert.deepEqual(prepareBuildDir(top, dest), { config: BUILD_CONFIG, compat: '2026-11-01' });
+    const made = rf(join(dest, BUILD_CONFIG), 'utf8');
     assert.ok(!/build/i.test(made) && made.includes('main = "src/worker.js"') && made.includes('compatibility_date = "2026-11-01"'), evil);
+    assert.equal(rf(join(dest, 'src', 'sub', 'a.js'), 'utf8'), '1');
+    assert.equal(rf(join(dest, 'public', 'assets', 'x.css'), 'utf8'), 'a{}');
   }
-  for (const [n, v] of [['wrangler.json', '{}'], ['wrangler.jsonc', '{}'], ['.env', 'X=1'], ['.dev.vars', 'X=1'], ['top/wrangler.json', '{}']]) {
-    const { top, site } = make(base, { [n]: v });
-    assert.throws(() => prepareBuildConfig(top, site), /파일이 있습니다/, n);
+  // 다른 설정·환경 변수 파일은 복사되지 않음 (새 폴더에는 src·public·최소 설정만)
+  {
+    const { top, dest } = make(base, { 'wrangler.json': '{}', '.env': 'X=1', '.dev.vars': 'X=1', 'package.json': '{}', 'top/wrangler.json': '{}' });
+    prepareBuildDir(top, dest);
+    for (const n of ['wrangler.json', 'wrangler.toml', '.env', '.dev.vars', 'package.json']) assert.ok(!existsSync(join(dest, n)), n);
   }
   for (const bad of ['main = "../evil.js"', 'main = "src/a b.js"', 'main = "/etc/x.js"']) {
-    const { top, site } = make(bad + '\ncompatibility_date = "2026-11-01"\n');
-    assert.throws(() => prepareBuildConfig(top, site), /시작 파일/, bad);
+    const { top, dest } = make(bad + '\ncompatibility_date = "2026-11-01"\n');
+    assert.throws(() => prepareBuildDir(top, dest), /시작 파일/, bad);
   }
+  // 바로가기: 어디에 있든(파일·폴더·wrangler.toml·src 자체) 거부하고, 가리키는 곳은 건드리지 않음
+  const outside = mkdtempSync(join(tmpdir(), 'victim-')); writeFileSync(join(outside, 'key.pem'), 'SECRET');
+  const links = [
+    [(s) => symlinkSync(join(outside, 'key.pem'), join(s, 'public', 'assets', 'k.pem')), /바로가기/],
+    [(s) => symlinkSync(outside, join(s, 'src', 'dir')), /바로가기/],
+    [(s) => symlinkSync(outside, join(s, 'public', '.wrangler')), /바로가기/],
+  ];
+  for (const [i, [mk, re]] of links.entries()) {
+    const { top, site, dest } = make(base); mk(site);
+    assert.throws(() => prepareBuildDir(top, dest), re, String(i));
+  }
+  {
+    const { top, site, dest } = make(base);
+    const { rmSync } = await import('node:fs');
+    rmSync(join(site, 'wrangler.toml')); writeFileSync(join(outside, 'w.toml'), base); symlinkSync(join(outside, 'w.toml'), join(site, 'wrangler.toml'));
+    assert.throws(() => prepareBuildDir(top, dest), /일반 파일이 아닙니다/);
+    const t2 = make(base); rmSync(join(t2.site, 'src'), { recursive: true }); symlinkSync(outside, join(t2.site, 'src'));
+    assert.throws(() => prepareBuildDir(t2.top, t2.dest), /일반 폴더가 아닙니다/);
+    // 설정 파일 이름의 바로가기가 미리 있어도 따라가 덮어쓰지 않음 (wx)
+    const t3 = make(base); mkdirSync(t3.dest); symlinkSync(join(outside, 'key.pem'), join(t3.dest, BUILD_CONFIG));
+    assert.throws(() => prepareBuildDir(t3.top, t3.dest));
+  }
+  assert.equal(rf(join(outside, 'key.pem'), 'utf8'), 'SECRET');
+  // 화면에 찍는 글자: 터미널 제어 문자·글자 방향 문자를 지움
+  assert.equal(safeText('a\x1b[2K\r✓ b‮c\n'), 'a?[2K?✓ b?c?');
+  assert.equal(safeText('a\nb\x1b', true), 'a\nb?');
 });
 
 test('파일 목록: 같은 파일이 두 번 있으면 거부', async () => {
@@ -393,6 +426,36 @@ test('AVIF: 위치 정보 등(Exif·XMP)이 들어 있으면 null(업로드 거�
   const far = new Uint8Array(400 * 1024); const head = avif('infemimeapplication/rdf+xml'); far.set(head);
   far.set(Buffer.from('http://ns.adobe.com/xap/1.0/'), 300 * 1024);
   assert.equal(stripMetadata(far, 'avif'), null);
+});
+
+test('AVIF: 실제 파일 — 상자 구조를 따라 사진 데이터(mdat)는 건너뛰고, meta 가 사진 데이터 뒤에 있어도 찾음', () => {
+  const plain = fixture('plain.avif');
+  assert.equal(stripMetadata(plain, 'avif'), plain);
+  assert.equal(stripMetadata(fixture('exif.avif'), 'avif'), null);
+  assert.equal(stripMetadata(fixture('xmp.avif'), 'avif'), null);
+  // ftyp · mdat · meta 순서(항목 목록이 사진 데이터 뒤)로 바꿔도 거절
+  const box = (b) => { const out = []; for (let i = 0; i < b.length;) { const n = Buffer.from(b).readUInt32BE(i); out.push(Buffer.from(b.subarray(i, i + n))); i += n; } return out; };
+  const [ftyp, meta, mdat] = box(fixture('exif.avif'));
+  assert.equal(stripMetadata(new Uint8Array(Buffer.concat([ftyp, mdat, meta])), 'avif'), null);
+  // 사진 데이터 속 우연한 글자(application/rdf+xml)는 상자 구조가 맞으면 보지 않음
+  const [pf, pm, pd] = box(plain);
+  const noisy = Buffer.concat([pd.subarray(0, 8), Buffer.from('application/rdf+xml'), pd.subarray(8)]); noisy.writeUInt32BE(noisy.length, 0);
+  const n2 = new Uint8Array(Buffer.concat([pf, pm, noisy]));
+  assert.equal(stripMetadata(n2, 'avif'), n2);
+});
+
+test('일부러 잘게 쪼갠 파일은 처리 시간·메모리를 쓰지 않고 거절 (보통 사진은 그대로)', () => {
+  const N = 4e6;
+  const tiny = new Uint8Array(N); tiny.set([0xff, 0xd8]); for (let i = 2; i + 4 <= N; i += 4) tiny.set([0xff, 0xe0, 0, 2], i);
+  let t = performance.now();
+  assert.equal(stripMetadata(tiny, 'jpg'), null);
+  const sos = new Uint8Array(N); sos.set([0xff, 0xd8, 0xff, 0xda, 0, 2]); for (let i = 6; i + 2 <= N; i += 2) sos.set([0xff, 0x00], i);
+  assert.equal(stripMetadata(sos, 'jpg'), null);
+  const png = new Uint8Array(N); png.set([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]); for (let i = 8; i + 12 <= N; i += 12) png.set([0, 0, 0, 0, 0x49, 0x44, 0x41, 0x54], i);
+  assert.equal(stripMetadata(png, 'png'), null);
+  assert.ok(performance.now() - t < 500, String(performance.now() - t));
+  // 보통 사진·점진적 JPEG 은 그대로
+  for (const f of ['clean.jpg', 'progressive.jpg', 'clean.png', 'clean.webp']) { const b = fixture(f); assert.equal(stripMetadata(b, f.split('.')[1]), b, f); }
 });
 
 test('릴리스 설명: 번호 목록은 번호로, 점·번호가 섞여도 단계대로', async () => {

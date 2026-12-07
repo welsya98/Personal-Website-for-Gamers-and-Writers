@@ -36,17 +36,19 @@
       var k = raw.trim().replace(/^#+/, '').trim();
       if (!k) return;
       var exists = Array.prototype.some.call(tags.children, function (li) { return li.dataset.k === k; });
-      if (exists) return;
-      var li = document.createElement('li');
-      li.dataset.k = k;
-      li.textContent = '#' + k;
-      var x = document.createElement('button');
-      x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', k + ' 빼기');
-      li.appendChild(x);
-      tags.appendChild(li);
+      if (!exists) tags.appendChild(tagItem(k));
     });
     tagInput.value = '';
     tagInput.focus();
+  }
+  function tagItem(k) {
+    var li = document.createElement('li');
+    li.dataset.k = k;
+    li.textContent = '#' + k;
+    var x = document.createElement('button');
+    x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', k + ' 빼기');
+    li.appendChild(x);
+    return li;
   }
   tagInput.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addTag(); }
@@ -123,4 +125,36 @@
     };
     document.getElementById('profile-json').value = JSON.stringify(data);
   });
+
+  // ---------- 저장하지 못한 내용 되살리기 (로그인이 끊겨 저장되지 않았을 때. site.js 의 siteUnsaved) ----------
+  function setVal(root, sel, v) {
+    root.querySelectorAll(sel).forEach(function (el) {
+      el.value = v == null ? '' : v;
+      el.dispatchEvent(new Event('input', { bubbles: true })); // 색 고르기 칸·미리보기도 따라 바뀌게
+    });
+  }
+  function fillRows(name, items, keys) {
+    var list = form.querySelector('[data-list="' + name + '"]');
+    var tpl = form.querySelector('template[data-tpl="' + name + '"]');
+    list.innerHTML = '';
+    (items && items.length ? items : [{}]).forEach(function (x) {
+      var row = tpl.content.firstElementChild.cloneNode(true);
+      keys.forEach(function (k) { setVal(row, '[data-f="' + k + '"]', x[k]); });
+      list.appendChild(row);
+    });
+  }
+  if (window.siteUnsaved) {
+    window.siteUnsaved(form, 'profile', '/about', function () {
+      return JSON.parse(document.getElementById('profile-json').value || '{}');
+    }, function (d) {
+      showPhoto(d.photo || '');
+      ['soft', 'ink'].forEach(function (k) { if (d.colors && d.colors[k]) setVal(form, '[data-pf-color="' + k + '"]', d.colors[k]); });
+      ['eyebrow', 'nickname', 'tagline', 'intro'].forEach(function (k) { setVal(form, '[data-f="' + k + '"]', d[k]); });
+      Object.keys(d.titles || {}).forEach(function (k) { setVal(form, '[data-title="' + k + '"]', d.titles[k]); });
+      fillRows('likes', d.likes, ['label', 'text']);
+      fillRows('records', d.records, ['year', 'title', 'desc']);
+      tags.innerHTML = '';
+      (d.keywords || []).forEach(function (k) { tags.appendChild(tagItem(k)); });
+    });
+  }
 })();

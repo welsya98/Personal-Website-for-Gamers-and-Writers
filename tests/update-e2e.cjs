@@ -404,6 +404,18 @@ async function startSite() {
     await A.goto(B + '/settings/update');
     check('예전 코드는 더 새 버전 기록을 덮어쓰지 않음', cv === '99.0.0' && (await A.locator('.update-history li', { hasText: '(직접 배포)' }).count()) === 1, cv);
     d1(`UPDATE settings SET v = '${CUR}' WHERE k = 'code_version'`);
+    // 업데이트 기록이 오래됐거나(첫 업데이트면 아예 없음) 버튼이 지금 더 새 버전을 배포하는 중이면, 예전 코드는 버전 기록·작업 기록을 건드리지 않음
+    {
+      const stale = JSON.stringify({ from: '97.0.0', to: '98.0.0', at: Date.now() - 3600e3, prev: 'v-w' });
+      d1(`UPDATE settings SET v = '[${stale},' || substr(v, 2) WHERE k = 'update_history'`);
+      d1(`UPDATE settings SET v = '99.0.0' WHERE k = 'code_version'`);
+      d1(`INSERT INTO settings (k, v) VALUES ('update_job', '{"version":"99.0.0","chunks":[],"next":0,"deployingAt":${Date.now()}}') ON CONFLICT(k) DO UPDATE SET v = excluded.v`);
+      await fetch(B + '/');
+      const cvJob = JSON.parse(d1(`SELECT v FROM settings WHERE k = 'code_version'`))[0].results[0].v;
+      const jobAfter = JSON.parse(d1(`SELECT v FROM settings WHERE k = 'update_job'`))[0].results[0].v;
+      check('더 새 버전으로 배포하는 중(업데이트 기록은 오래됨)에 예전 코드는 버전 기록·작업 기록을 건드리지 않음', cvJob === '99.0.0' && jobAfter.includes('"99.0.0"'), cvJob);
+      d1(`UPDATE settings SET v = '' WHERE k = 'update_job'`);
+    }
     // 버튼 업데이트·되돌리기가 10분 넘게 없었는데 버전이 내려갔으면(대시보드·wrangler 로 직접 예전 버전 배포) 기록함
     d1(`UPDATE settings SET v = '99.0.0' WHERE k = 'code_version'`);
     const oldBtn = JSON.stringify({ from: '98.0.0', to: '99.0.0', at: Date.now() - 3600e3, prev: 'v-z' });

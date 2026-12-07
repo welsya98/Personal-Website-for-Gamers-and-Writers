@@ -493,11 +493,12 @@
     }
   }
 
-  // 저장 버튼을 빠르게 두 번 눌러 새 글이 두 개 생기지 않게: 한 번 보내면 다음 화면이 뜰 때까지 다시 보내지 않음
-  var submitting = false;
-  window.addEventListener('pageshow', function () { submitting = false; }); // 뒤로 가기로 돌아오면 다시 저장할 수 있게
+  // 저장 버튼을 빠르게 두 번 눌러 새 글이 두 개 생기지 않게: 한 번 보내면 잠시(15초) 다시 보내지 않음
+  // (Esc·중지 버튼으로 보내기를 멈췄거나 연결이 끊겨 다음 화면이 뜨지 않아도, 15초 뒤에는 다시 저장할 수 있음)
+  var submittedAt = 0;
+  window.addEventListener('pageshow', function () { submittedAt = 0; }); // 뒤로 가기로 돌아오면 바로 다시 저장할 수 있게
   form.addEventListener('submit', function (e) {
-    if (submitting) { e.preventDefault(); return; }
+    if (submittedAt && Date.now() - submittedAt < 15000) { e.preventDefault(); return; }
     var editor = tinymce.get('editor-area');
     if (pending > 0) {
       e.preventDefault();
@@ -530,6 +531,6 @@
       }));
     } catch (err) { /* 저장 공간을 못 쓰면 예전처럼 임시 저장본이 남아 있을 뿐 */ }
     editor.setDirty(false);
-    submitting = true;
+    submittedAt = Date.now();
   });
 })();

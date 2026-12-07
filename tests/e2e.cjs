@@ -196,6 +196,15 @@ async function startServer() {
     await A.evaluate(async (id) => { const fd = new FormData(); fd.append('csrf', document.querySelector('input[name=csrf]').value); fd.append('id', id); await fetch('/delete', { method: 'POST', body: fd }); }, String(ncId));
     const imgRows1 = d1(`SELECT COUNT(*) AS n FROM post_images WHERE post_id = ${ncId}`);
     check('글 삭제 → 그 글의 사진 기록도 함께 지워짐', !/"n": 0/.test(imgRows0) && /"n": 0/.test(imgRows1));
+    // 사진이 많은 글: 실제로 있을 수 있는 파일만 기록 (휴대폰용 _m 에서 _m_t 같은 없는 이름을 만들지 않음), 사진 수와 상관없이 글 저장과 한 묶음
+    {
+      const many = Array.from({ length: 40 }, (_, i) => { const k = `2026/12/07120000_m${String(i).padStart(4, '0')}`; return `<p><img src="/uploads/${k}.jpg" srcset="/uploads/${k}_m.webp 1280w, /uploads/${k}.jpg 2000w"></p>`; }).join('');
+      const manyId = await write(DIARY, { title: '사진 많은 글' }, many);
+      const rows = JSON.parse(d1(`SELECT key FROM post_images WHERE post_id = ${manyId}`))[0].results.map((x) => x.key);
+      check('사진 40장 글: 사진 기록 = 원본·썸네일 2종·중간 크기 (장당 4줄, 없는 _m_t 없음)', rows.length === 160 && !rows.some((k) => /_m_t\./.test(k)), String(rows.length));
+      await A.goto(B + '/settings');
+      await A.evaluate(async (id) => { const fd = new FormData(); fd.append('csrf', document.querySelector('input[name=csrf]').value); fd.append('id', id); await fetch('/delete', { method: 'POST', body: fd }); }, String(manyId));
+    }
     await A.goto(B + '/post?id=' + gameId);
   }
   check('게임 정보 카드', (await A.content()).includes('<dt>게임</dt>') && (await A.content()).includes('120시간'));
@@ -378,6 +387,35 @@ async function startServer() {
   await A.fill('[data-tag-input]', 'RPG'); await A.click('[data-tag-add]');
   await Promise.all([A.waitForNavigation(), A.click('#profile-form .actions button[type=submit]')]);
   check('프로필 저장 → 닉네임·키워드', (await text(A, '.pf-name')) === '시험관리자' && (await A.content()).includes('#RPG'));
+  check('프로필 저장 뒤 되살리기용 입력은 지워짐', await A.evaluate(() => localStorage.getItem('unsaved-profile') === null && sessionStorage.getItem('draft-pending') === null));
+  // 프로필·설정을 고치는 동안 로그인이 끊겨도, 다시 로그인하면 고치던 내용이 되살아남 (글쓰기와 같음)
+  {
+    const dc = await b.newContext({ userAgent: UA }); const D = await dc.newPage();
+    const relogin = async () => { await dc.clearCookies(); };
+    await D.goto(B + '/login'); await D.fill('input[name=password]', PW); await Promise.all([D.waitForNavigation(), D.click('button[type=submit]')]);
+    await D.goto(B + '/about/edit');
+    await D.fill('[data-f=nickname]', '끊긴닉'); await D.fill('[data-tag-input]', '되살린키워드'); await D.click('[data-tag-add]');
+    await D.click('[data-add=records]'); await D.locator('[data-list=records] .pe-row').last().locator('[data-f=title]').fill('되살린 기록');
+    await relogin();
+    await Promise.all([D.waitForNavigation(), D.click('#profile-form .actions button[type=submit]')]);
+    await D.fill('input[name=password]', PW); await Promise.all([D.waitForNavigation(), D.click('button[type=submit]')]);
+    const tagsNow = await D.locator('[data-tags] li').evaluateAll((l) => l.map((x) => x.dataset.k));
+    check('프로필: 로그인이 끊긴 채 저장 → 다시 로그인하면 고치던 내용이 되살아남', new URL(D.url()).pathname === '/about/edit' &&
+      (await D.inputValue('[data-f=nickname]')) === '끊긴닉' && tagsNow.includes('되살린키워드') && tagsNow.includes('RPG') &&
+      (await D.locator('[data-list=records] [data-f=title]').evaluateAll((l) => l.map((x) => x.value))).includes('되살린 기록') &&
+      (await D.locator('#profile-form .notice').count()) === 1, D.url());
+    await D.goto(B + '/settings');
+    await D.fill('input[name=site_desc]', '끊긴 사이에 고친 설명');
+    await D.click('#tab-category'); await D.click('#cat-add'); await D.locator('#cat-list .cat-row').last().locator('.cat-name').fill('되살린 카테고리');
+    const catsBefore = await D.locator('#cat-list .cat-row').count();
+    await relogin();
+    await Promise.all([D.waitForNavigation(), D.click('[data-save-actions] button[type=submit]')]);
+    await D.fill('input[name=password]', PW); await Promise.all([D.waitForNavigation(), D.click('button[type=submit]')]);
+    check('설정: 로그인이 끊긴 채 저장 → 다시 로그인하면 고치던 내용(카테고리 포함)이 되살아남', new URL(D.url()).pathname === '/settings' &&
+      (await D.inputValue('input[name=site_desc]')) === '끊긴 사이에 고친 설명' && (await D.locator('#cat-list .cat-row').count()) === catsBefore &&
+      (await D.locator('#cat-list .cat-name').evaluateAll((l) => l.map((x) => x.value))).includes('되살린 카테고리') && (await D.locator('#settings-form .notice').count()) === 1, D.url());
+    await dc.close();
+  }
   await V.goto(B + '/list');
   check('방문자: 프로필 메뉴 표시', await V.locator('.profile-link').count() === 1);
   await V.goto(B + '/about');
@@ -639,7 +677,14 @@ async function startServer() {
   const checked = tries.filter((t) => /번 더 틀리면|5번 틀렸습니다/.test(t)).length;
   const locked = tries.filter((t) => t.includes('로그인 시도가 너무 많습니다')).length;
   check('동시 로그인 시도: 5번까지만 확인, 나머지는 잠김', checked === 5 && locked === 7, `확인 ${checked} · 잠김 ${locked}`);
-  check('잠긴 시도는 기록에 남지 않음 (잠금이 늘어나지 않게)', /"n": 5\b/.test(d1('SELECT COUNT(*) AS n FROM login_fails')));
+  check('잠긴 시도는 기록에 남지 않음 (잠금이 늘어나지 않게)', /"n": 5\b/.test(d1("SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash NOT LIKE 'lock:%'")));
+  // 잠금은 5번째로 틀린 때부터 10분 (앞선 실패가 10분 넘게 지나도 잠금 표시가 남아 있는 동안은 잠김)
+  d1("UPDATE login_fails SET t = t - 660 WHERE ip_hash NOT LIKE 'lock:%'");
+  const stillLocked = await (await bruteCtx.request.post(B + '/login', { form: { password: 'wrong-x', next: '/' } })).text();
+  check('잠금: 처음 틀린 지 10분이 지나도 5번째로 틀린 때부터 10분 동안은 잠김', stillLocked.includes('로그인 시도가 너무 많습니다'));
+  d1('UPDATE login_fails SET t = t - 660');
+  const unlocked = await (await bruteCtx.request.post(B + '/login', { form: { password: 'wrong-y', next: '/' } })).text();
+  check('잠금: 5번째로 틀린 때부터 10분이 지나면 풀림', /4번 더 틀리면/.test(unlocked));
   await bruteCtx.close();
   d1('DELETE FROM login_fails');
 

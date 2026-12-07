@@ -20,7 +20,7 @@ import {
   isNovelCat, countChars, nextEpisode, novelCategoryPage, seriesPage, episodeParts, seriesEdit, seriesInfoCleanupStmt,
 } from './novel.js';
 import {
-  syncPostImages, postImagesStmts, forgetPostImagesStmt,
+  postImagesStmts, forgetPostImagesStmt,
 } from './images.js';
 import {
   renderComments, handleComment, deleteCommentsStmt,
@@ -289,6 +289,7 @@ function markQuery(text, q) {
 // 방문자 검색 횟수 제한: 검색은 글 전체를 훑어 D1 읽기 사용량이 많으므로, 같은 곳(IP)에서 1분에 30번까지.
 // 이 서버(Cloudflare 의 한 처리 단위)의 메모리에만 잠깐 셈 (DB 에 쓰지 않음 → 비용 없음. 서버가 여럿이면 각자 셈)
 const SEARCH_LIMIT = 30;
+const DEEP_ROWS = 300; // 목록에서 앞의 글을 이만큼 이상 건너뛰는 쪽(깊은 쪽)도 검색처럼 횟수를 셈
 const searchHits = new Map();
 function searchTooOften(request) {
   // 로그인·댓글 제한처럼 IPv6 는 같은 회선 묶음(/64)으로 셈 (주소를 바꿔 가며 피하지 못하게)
@@ -308,15 +309,16 @@ function searchTooOften(request) {
 
 async function listPage(c) {
   const p = c.url.searchParams;
-  if (p.get('q') && !c.session.admin && searchTooOften(c.request)) {
-    throw new HttpError(429, '검색을 너무 자주 했습니다. 1분쯤 뒤에 다시 시도하세요.');
-  }
   let cat = p.get('cat') || '';
   if (!findCat(c.site, cat)) cat = '';
   const q = mbSubstr((p.get('q') || '').trim(), 100); // 검색어는 100자까지 (너무 긴 검색어로 쿼리가 무거워지지 않게)
   const game = (p.get('game') || '').trim();
   // 쪽 번호는 1~10만 (엄청 큰 수를 넣으면 DB 가 숫자로 받지 못해 서버 오류가 나고, 깊은 쪽일수록 읽는 양이 많아짐)
   let pageNo = Math.min(100000, Math.max(1, parseInt(p.get('page'), 10) || 1));
+  // 검색과 아주 깊은 쪽은 한 번에 글을 많이 훑어 D1 무료 읽기 한도를 씀 → 방문자는 1분에 30번까지 (사람이 읽는 속도로는 걸리지 않음)
+  if (!c.session.admin && (q || (pageNo - 1) * c.cfg.postsPerPage >= DEEP_ROWS) && searchTooOften(c.request)) {
+    throw new HttpError(429, q ? '검색을 너무 자주 했습니다. 1분쯤 뒤에 다시 시도하세요.' : '목록을 너무 빨리 넘겼습니다. 1분쯤 뒤에 다시 시도하세요.');
+  }
   // 소설 연재 카테고리: 작품 목록 / 작품 목차 화면 (검색 중일 때는 일반 목록)
   if (cat && !q && !game && isNovelCat(c.site, cat)) {
     const series = (p.get('series') || '').trim();
@@ -456,12 +458,15 @@ async function postPage(c) {
     ? (novelKeys.length ? `AND category NOT IN (${novelKeys.map(() => '?').join(', ')})` : '')
     : 'AND category = ?';
   const scopeArgs = fromAll ? novelKeys : [post.category];
-  const prev = await c.env.DB.prepare(`SELECT id, title FROM posts
+  // (소설 회차 화면은 회차 목록으로 따로 이동하므로 이 조회는 아래 일반 글 화면에서만)
+  const adjacent = () => Promise.all([
+    c.env.DB.prepare(`SELECT id, title FROM posts
       WHERE (created_at < ? OR (created_at = ? AND id < ?)) ${vis} ${scope}
-      ORDER BY created_at DESC, id DESC LIMIT 1`).bind(post.created_at, post.created_at, post.id, ...scopeArgs).first();
-  const next = await c.env.DB.prepare(`SELECT id, title FROM posts
+      ORDER BY created_at DESC, id DESC LIMIT 1`).bind(post.created_at, post.created_at, post.id, ...scopeArgs).first(),
+    c.env.DB.prepare(`SELECT id, title FROM posts
       WHERE (created_at > ? OR (created_at = ? AND id > ?)) ${vis} ${scope}
-      ORDER BY created_at ASC, id ASC LIMIT 1`).bind(post.created_at, post.created_at, post.id, ...scopeArgs).first();
+      ORDER BY created_at ASC, id ASC LIMIT 1`).bind(post.created_at, post.created_at, post.id, ...scopeArgs).first(),
+  ]);
   const navSuffix = fromAll ? '&list=all' : '';
 
   // ---------- 조회수 ----------
@@ -523,6 +528,7 @@ ${await renderComments(c, post, `/post?id=${post.id}`)}`;
     }, nbody), 200, seenCookie ? { 'Set-Cookie': seenCookie } : {});
   }
 
+  const [prev, next] = await adjacent();
   let card = '';
   if (isGame) {
     card = '<dl class="game-card">';
@@ -796,11 +802,10 @@ async function writeSave(c) {
     : c.env.DB.prepare(`INSERT INTO posts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...vals);
   // 회차를 다른 작품·카테고리로 옮겼으면, 회차가 하나도 안 남은 원래 작품의 정보도 정리
   const leftSeries = old && old.series && (old.series !== data.series || old.category !== data.category);
-  // 이 글이 쓰는 이미지 기록 (비공개 글 사진 보호·안 쓰는 사진 정리용): 되도록 글 저장과 같은 묶음으로
+  // 이 글이 쓰는 이미지 기록 (비공개 글 사진 보호·안 쓰는 사진 정리용): 글 저장과 같은 묶음으로
   const imgs = postImagesStmts(c.env, id || null, data.content, data.thumb, data.is_private);
-  const [r] = await c.env.DB.batch([save, ...(imgs || []), countsStaleStmt(c.env), ...(leftSeries ? [seriesInfoCleanupStmt(c.env)] : [])]);
+  const [r] = await c.env.DB.batch([save, ...imgs, countsStaleStmt(c.env), ...(leftSeries ? [seriesInfoCleanupStmt(c.env)] : [])]);
   if (!id) newId = r.meta.last_row_id;
-  if (!imgs) await syncPostImages(c.env, newId, data.content, data.thumb, data.is_private); // 사진이 아주 많은 글
   return redirect(`/post?id=${newId}#saved`); // #saved: 저장이 끝났다는 표시 → 편집기의 임시 저장본을 지움 (site.js)
 }
 

@@ -7,7 +7,7 @@ const SCHEMA = [
 // 올린 지 이 기간이 안 된 사진은 정리 대상에서 뺌 (아직 저장 안 한 글쓰기·임시저장 중일 수 있음)
 export const CLEAN_MIN_AGE_DAYS = 3;
 
-/** 본문 HTML에서 /uploads/... 이미지 키 목록 (+ 같은 이름의 썸네일) */
+/** 본문 HTML에서 /uploads/... 이미지 키 목록 (+ 원본 사진의 목록용 썸네일 이름) */
 function extractKeys(html) {
   const keys = new Set();
   const re = /\/uploads\/(\d{4}\/\d{2}\/[\w-]+\.(?:jpg|png|gif|webp|avif))/gi;
@@ -15,7 +15,9 @@ function extractKeys(html) {
   while ((m = re.exec(String(html || '')))) {
     const k = m[1];
     keys.add(k);
-    if (!/_t\.\w+$/.test(k)) {
+    // 원본 사진에는 목록용 썸네일(_t.webp 또는 _t.jpg, 올릴 때 브라우저가 고름)이 함께 있음 → 나중에 첫 사진이 되면 쓰이므로 함께 기록.
+    // 휴대폰용 중간 크기(_m)·썸네일(_t) 자신에게는 썸네일이 없음
+    if (!/_[tm]\.\w+$/.test(k)) {
       keys.add(k.replace(/\.\w+$/, '_t.webp'));
       keys.add(k.replace(/\.\w+$/, '_t.jpg'));
     }
@@ -23,44 +25,32 @@ function extractKeys(html) {
   return [...keys];
 }
 
-// postId 가 null 이면 "방금 새로 넣은 글"(같은 묶음 안에서 바로 앞에 저장한 새 글 = 가장 큰 번호)
 function keysFor(html, thumb) {
   const keys = new Set(extractKeys(html));
   if (thumb && String(thumb).startsWith('/uploads/')) keys.add(String(thumb).slice('/uploads/'.length));
   return [...keys];
 }
-function rowsFor(env, postId, html, thumb, isPrivate) {
-  return keysFor(html, thumb).map((k) => (postId == null
-    ? env.DB.prepare('INSERT OR REPLACE INTO post_images (key, post_id, is_private) VALUES (?, (SELECT MAX(id) FROM posts), ?)').bind(k, isPrivate ? 1 : 0)
-    : env.DB.prepare('INSERT OR REPLACE INTO post_images (key, post_id, is_private) VALUES (?, ?, ?)').bind(k, postId, isPrivate ? 1 : 0)));
-}
 
 /**
- * 글 저장과 같은 묶음(한 번의 처리)에 넣을 이미지 기록 문장. 사진이 너무 많으면 null (→ 저장 뒤 syncPostImages 로 따로)
- * 한 묶음이면 글만 저장되고 이미지 기록이 빠지는 일이 없음 (빠지면 비공개 글 사진이 공개되거나 "사진 정리"에서 지워질 수 있음)
- * postId: 고치는 글의 번호. 새 글이면 null (새 글 INSERT 바로 뒤에 넣어야 함)
+ * 글 저장과 같은 묶음(한 번의 처리)에 넣을 이미지 기록 문장. 사진이 몇 장이든 문장 수는 같음 (키 목록을 JSON 하나로 넘김)
+ * 한 묶음이라 글만 저장되고 이미지 기록이 빠지는 일이 없음 (빠지면 비공개 글 사진이 공개되거나 "사진 정리"에서 지워질 수 있음)
+ * postId: 고치는 글의 번호. 새 글이면 null → "방금 새로 넣은 글"(같은 묶음 안에서 바로 앞에 저장한 새 글 = 가장 큰 번호). 새 글 INSERT 바로 뒤에 넣어야 함
  */
 export function postImagesStmts(env, postId, html, thumb, isPrivate) {
-  const rows = rowsFor(env, postId, html, thumb, isPrivate);
-  if (rows.length > 80) return null;
-  return postId == null ? rows : [env.DB.prepare('DELETE FROM post_images WHERE post_id = ?').bind(postId), ...rows];
+  const keys = JSON.stringify(keysFor(html, thumb));
+  const priv = isPrivate ? 1 : 0;
+  if (postId == null) {
+    return [env.DB.prepare('INSERT OR REPLACE INTO post_images (key, post_id, is_private) SELECT value, (SELECT MAX(id) FROM posts), ? FROM json_each(?)').bind(priv, keys)];
+  }
+  return [
+    env.DB.prepare('DELETE FROM post_images WHERE post_id = ?').bind(postId),
+    env.DB.prepare('INSERT OR REPLACE INTO post_images (key, post_id, is_private) SELECT value, ?, ? FROM json_each(?)').bind(postId, priv, keys),
+  ];
 }
 
 /** 설치(/install) 때 한 번 실행 */
 export async function ensurePostImages(env) {
   await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
-}
-
-/**
- * 글을 저장한 뒤 그 글의 이미지 기록을 새로 씀 (사진이 아주 많아 글 저장과 한 묶음에 넣지 못한 경우)
- * 새 기록을 먼저 넣고, 그다음에 이 글에서 빠진 사진의 기록만 지움
- *  → 쓰는 도중(또는 중간에 실패해도) 이 글의 사진이 잠깐이라도 "안 쓰는 사진"이 되어 방문자에게 안 보이거나 정리되는 일이 없음
- */
-export async function syncPostImages(env, postId, html, thumb, isPrivate) {
-  const rows = rowsFor(env, postId, html, thumb, isPrivate);
-  for (let i = 0; i < rows.length; i += 50) await env.DB.batch(rows.slice(i, i + 50));
-  await env.DB.prepare('DELETE FROM post_images WHERE post_id = ? AND key NOT IN (SELECT value FROM json_each(?))')
-    .bind(postId, JSON.stringify(keysFor(html, thumb))).run();
 }
 
 /** 글을 지울 때 그 글의 사진 기록도 지우는 문장 (글 삭제와 같은 묶음에 넣음) */

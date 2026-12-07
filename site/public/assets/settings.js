@@ -265,4 +265,29 @@
     if (twcSel) twcSel.addEventListener('change', tfUpdate);
     if (titleIn) titleIn.addEventListener('input', function () { (tfText || tfSample).textContent = titleIn.value || ' '; });
   }
+
+  // ---------- 저장하지 못한 내용 되살리기 (로그인이 끊겨 저장되지 않았을 때. site.js 의 siteUnsaved) ----------
+  if (window.siteUnsaved) {
+    window.siteUnsaved(form, 'settings', '/settings', function () {
+      return { f: window.siteUnsaved.fields(form, ['csrf', 'tab', 'categories_json']), cats: JSON.parse(jsonField.value || '[]') };
+    }, function (d) {
+      // 카테고리: 있던 줄은 그대로 쓰고(글 수 표시 유지), 새로 만든 줄은 새로, 지운 줄은 지움 → 남겨 둔 순서대로
+      var byKey = {};
+      rows().forEach(function (r) { if (r.dataset.key) byKey[r.dataset.key] = r; });
+      var order = (d.cats || []).map(function (x) {
+        var r = (x.key && byKey[x.key]) || newRow();
+        if (x.key) delete byKey[x.key];
+        r.querySelector('.cat-name').value = x.name || '';
+        r.querySelector('.cat-game').checked = !!x.game;
+        r.querySelector('.cat-novel').checked = !!x.novel;
+        return r;
+      });
+      if (!order.length) return; // 남겨 둔 내용이 이상함 → 카테고리는 그대로
+      Object.keys(byKey).forEach(function (k) { removedWithPosts += parseInt(byKey[k].dataset.count, 10) || 0; byKey[k].remove(); });
+      order.forEach(function (r) { list.appendChild(r); });
+      refreshMove();
+      window.siteUnsaved.fill(form, d.f || {});
+      if (favInput) favShow(favInput.value);
+    });
+  }
 })();

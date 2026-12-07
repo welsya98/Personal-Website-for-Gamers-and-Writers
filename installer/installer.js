@@ -226,11 +226,11 @@ async function doDb(s, b) {
     if (tables.length) {
       throw new InstallError(`이름이 같은 D1 데이터베이스(${name})에 이미 내용이 있습니다. 다른 사이트의 데이터일 수 있어 쓰지 않았습니다. 대시보드에서 다른 이름으로 Worker 를 새로 만들어 설치하세요.`);
     }
-    return { dbId: found.uuid, reused: true };
+    return { dbId: found.uuid };
   }
   const r = await cf(s, c.token, `/accounts/${c.account}/d1/database`, { method: 'POST', body: { name }, need: P_D1 });
   if (!r || !r.uuid) throw new InstallError('D1 데이터베이스를 만들었지만 ID 를 받지 못했습니다. 다시 시도하세요.');
-  return { dbId: r.uuid, reused: false };
+  return { dbId: r.uuid };
 }
 
 const DB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -251,12 +251,12 @@ async function doBucket(s, b) {
     if (!mine) {
       throw new InstallError(`이름이 같은 R2 사진 저장소(${bucket})가 이미 있습니다. 다른 사이트의 사진일 수 있어 쓰지 않았습니다. 대시보드에서 다른 이름으로 Worker 를 새로 만들어 설치하세요.`);
     }
-    return { bucket, reused: true };
+    return { bucket };
   }
   // 만들기 전에 먼저 적어 둠 → 만든 직후에 끊겨도 다음 시도에서 "내가 만든 것"으로 알아봄
   await d1Query(s, c, dbId, [{ sql: `INSERT OR REPLACE INTO ${STATE_TABLE} (k, v) VALUES ('bucket', ?)`, params: [bucket] }]);
   await cf(s, c.token, `/accounts/${c.account}/r2/buckets`, { method: 'POST', body: { name: bucket }, need: P_R2 });
-  return { bucket, reused: false };
+  return { bucket };
 }
 
 /** 3. 정적 파일 올리기 준비: 최신 릴리스(서명 확인) → Cloudflare 가 새로 받아야 한다는 파일만 작은 묶음으로 */

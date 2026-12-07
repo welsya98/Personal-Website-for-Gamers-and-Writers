@@ -304,11 +304,6 @@ export function baseHeaders(extra = {}) {
 
 // ---------- 접속한 사람 구분 (로그인 잠금·댓글 도배 방지용) ----------
 /**
- * IP 원문은 저장하지 않고 해시만. IPv6 는 앞 64비트(/64)로 묶어서 셈:
- * 집·휴대폰 하나가 보통 /64 묶음 전체를 받아 주소를 마음대로 바꿀 수 있어서, 주소 하나씩 세면 잠금을 쉽게 피해 감.
- * @param {string} purpose 'login' / 'comment' 처럼 용도별로 다른 값이 나오게 하는 구분자
- */
-/**
  * 방문자 IP 해시에 섞는 값. 처음 쓸 때 한 번 만들어 둠.
  * 로그인 서명 비밀값(secret)과 따로 둠 → "모든 기기에서 로그아웃"으로 비밀값을 바꿔도 방문자의 댓글 도배 제한·로그인 실패 횟수가 초기화되지 않음
  */
@@ -319,6 +314,12 @@ export async function ipSaltOf(c) {
   return c.site.ipSalt;
 }
 
+/**
+ * IP 원문은 저장하지 않고 해시만. IPv6 는 앞 64비트(/64)로 묶어서 셈:
+ * 집·휴대폰 하나가 보통 /64 묶음 전체를 받아 주소를 마음대로 바꿀 수 있어서, 주소 하나씩 세면 잠금을 쉽게 피해 감.
+ * @param {string} secret  섞는 값 (ipSaltOf)
+ * @param {string} purpose 'login' / 'comment' 처럼 용도별로 다른 값이 나오게 하는 구분자
+ */
 export async function ipHash(request, secret, purpose) {
   const d = await crypto.subtle.digest('SHA-256', enc.encode(`${purpose}|${secret || ''}|${ipGroup(request.headers.get('CF-Connecting-IP') || '')}`));
   return [...new Uint8Array(d)].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');

@@ -378,6 +378,5 @@ export async function markCommentsSeen(c) {
   return new Response(null, { status: 204, headers: baseHeaders({ 'Cache-Control': 'no-store' }) });
 }
 
-/** 글을 지울 때 그 글의 댓글도 정리 (글이 없으면 댓글을 볼 곳이 없으므로) */
-/** 글을 지울 때 그 글의 댓글도 지우는 문장 (글 삭제와 같은 묶음에 넣음) */
+/** 글을 지울 때 그 글의 댓글도 지우는 문장 (글이 없으면 댓글을 볼 곳이 없으므로. 글 삭제와 같은 묶음에 넣음) */
 export const deleteCommentsStmt = (env, postId) => env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(postId);

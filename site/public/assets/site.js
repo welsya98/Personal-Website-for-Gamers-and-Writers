@@ -27,17 +27,65 @@
   // ---------- 글 저장이 끝났으면 편집기의 임시 저장본 지우기 ----------
   // 편집기(editor.js)는 저장 버튼을 누를 때 임시 저장본을 남겨 두고 표시만 해 둠.
   // 서버가 저장을 마치고 보낸 화면(주소 끝 #saved)에 도착했을 때만 지움 → 로그인이 끊겨 저장되지 않았으면 그대로 남음
-  var justSaved = location.hash === '#saved';
-  if (justSaved) history.replaceState(null, '', location.pathname + location.search); // 주소 끝 표시는 감춤
+  // (설정 화면은 주소 끝이 고르던 탭이라, 저장이 끝났다는 표시가 ?saved=1)
+  var justSaved = location.hash === '#saved' || (location.pathname === '/settings' && /[?&]saved=1/.test(location.search));
+  if (location.hash === '#saved') history.replaceState(null, '', location.pathname + location.search); // 주소 끝 표시는 감춤
   try {
     var pend = JSON.parse(sessionStorage.getItem('draft-pending') || 'null');
     if (pend && justSaved && location.pathname === pend.done) {
+      localStorage.removeItem(pend.prefix); // 프로필·설정·작품 정보 편집 (아래 siteUnsaved)
       localStorage.removeItem(pend.prefix + 'draft');
       localStorage.removeItem(pend.prefix + 'time');
       localStorage.removeItem(pend.prefix + 'fields'); // 제목·카테고리 등 (editor.js)
       sessionStorage.removeItem('draft-pending');
     } else if (pend && !(Date.now() - pend.at < 3600000)) sessionStorage.removeItem('draft-pending');
   } catch (e) { /* 저장 공간을 못 쓰는 브라우저 */ }
+
+  // ---------- 저장하지 못한 입력 되살리기 (프로필·설정·작품 정보 편집. 글쓰기는 editor.js) ----------
+  // 저장을 누를 때 입력한 내용(collect)을 이 브라우저에 남겨 두고, 저장이 끝난 화면(done)에 도착하면 위에서 지움.
+  // 로그인이 끊겨 저장되지 못했으면, 같은 편집 화면을 다시 열 때(1시간 안) 되살리고(apply) 알려 줌
+  window.siteUnsaved = function (form, key, done, collect, apply) {
+    var store = 'unsaved-' + key;
+    try {
+      var p = JSON.parse(sessionStorage.getItem('draft-pending') || 'null');
+      var saved = JSON.parse(localStorage.getItem(store) || 'null');
+      if (p && p.prefix === store && Date.now() - p.at < 3600000 && saved) {
+        apply(saved);
+        var note = document.createElement('p');
+        note.className = 'notice';
+        note.textContent = '저장하지 못한 내용(로그인이 끊겼거나 화면이 오래된 경우 등)을 되살렸습니다. 확인한 뒤 다시 저장하세요.';
+        form.insertBefore(note, form.firstChild);
+      }
+    } catch (e) { /* 저장 공간을 못 쓰거나 남겨 둔 내용이 깨짐 → 되살리지 않음 */ }
+    form.addEventListener('submit', function (e) {
+      if (e.defaultPrevented) return;
+      try {
+        localStorage.setItem(store, JSON.stringify(collect()));
+        sessionStorage.setItem('draft-pending', JSON.stringify({ prefix: store, done: done, at: Date.now() }));
+      } catch (err) { /* 저장 공간을 못 쓰면 되살리기만 안 됨 */ }
+    });
+  };
+  /** 이름이 붙은 입력 칸 값 모으기·되살리기 (except: 빼 둘 이름들) */
+  window.siteUnsaved.fields = function (form, except) {
+    var v = {};
+    Array.prototype.forEach.call(form.elements, function (el) {
+      if (!el.name || except.indexOf(el.name) >= 0 || el.type === 'file' || el.type === 'password' || el.type === 'submit' || el.type === 'button') return;
+      if (el.type === 'checkbox') v[el.name] = el.checked;
+      else if (el.type === 'radio') { if (el.checked) v[el.name] = el.value; }
+      else v[el.name] = el.value;
+    });
+    return v;
+  };
+  window.siteUnsaved.fill = function (form, v) {
+    Array.prototype.forEach.call(form.elements, function (el) {
+      if (!el.name || !(el.name in v) || el.type === 'file' || el.type === 'password') return;
+      if (el.type === 'checkbox') el.checked = !!v[el.name];
+      else if (el.type === 'radio') el.checked = el.value === v[el.name];
+      else el.value = v[el.name];
+      el.dispatchEvent(new Event('input', { bubbles: true })); // 미리보기·색 고르기 칸 등이 따라 바뀌게
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  };
 
   // ---------- 관리자 톱니바퀴 ----------
   // 처음 누르면 아래로 문 아이콘(이 브라우저에서 로그아웃)이 펼쳐지고, 펼친 상태에서 한 번 더 누르면 관리자 페이지로.

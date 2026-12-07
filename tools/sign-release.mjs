@@ -1,10 +1,12 @@
 // 릴리스 서명하기 (제작자 PC 에서, 릴리스마다)
-// 사용: node tools/sign-release.mjs <update.json 경로> [비밀 열쇠 경로] [--no-rebuild]
+// 사용: node tools/sign-release.mjs <update.json 경로> [비밀 열쇠 경로] [--no-rebuild] [--allow-old-commit]
 //   비밀 열쇠 기본 경로: 내 사용자 폴더의 site-release-key.pem
 // 결과: update.json 옆에 update.json.sig 파일이 생김 → GitHub 의 초안 릴리스에 올리면 됨
 //
 // 서명하기 전에 이 PC 에서 직접 확인함 (GitHub 계정이나 Actions 가 털려 가짜 파일이 초안에 올라와도 서명하지 않게):
 //   0. 정식 저장소의 릴리스인지, 그 커밋이 main 의 최신 커밋인지 보여 주고 제작자가 직접 확인 (y/N)
+//      main 의 최신 커밋이 아니면 서명하지 않음 (일부러 예전 커밋으로 릴리스할 때만 --allow-old-commit)
+//      커밋 메시지 등 밖에서 온 글자는 터미널 제어 문자를 지운 뒤 보여 줌 (경고를 가리거나 가짜 ✓ 줄을 그리지 못하게)
 //      (저장소에 악성 커밋이 먼저 올라온 경우는 다시 만들어 봐도 똑같으므로, 커밋을 사람이 확인하는 게 마지막 방어선)
 //   1. update.json 에 적힌 커밋의 소스를 GitHub 에서 받아
 //   2. 서버 코드를 이 PC 에서 다시 묶어(wrangler) 지문이 update.json 과 같은지
@@ -14,25 +16,30 @@
 // 서명 열쇠가 있는 PC 이므로, 받은 커밋 안의 코드·도구는 실행하지 않음:
 //   - 서버 코드는 이 tools 폴더에 고정해 둔 wrangler 로 묶음 (커밋의 package-lock.json·node_modules 는 쓰지 않음).
 //     처음 실행할 때(또는 tools/package-lock.json 이 바뀌었을 때) 이 폴더에 한 번 설치함 (설치 스크립트는 돌리지 않음)
+//   - 받은 커밋에서 필요한 일반 파일(site/src, site/public)만 새 빈 폴더로 복사해 그 폴더에서 묶음.
+//     바로가기(심볼릭 링크)가 하나라도 있으면 서명하지 않음 (바로가기를 따라가 PC 의 다른 파일을 덮어쓰거나 지우지 않게)
 //   - 커밋의 설정 파일(wrangler.toml)은 그대로 쓰지 않음: 거기서 시작 파일·호환 날짜만 읽어, 이 도구가 최소 설정 파일을 새로 만들어 묶음
-//     → 커밋에 묶기 전에 명령을 실행하는 설정(build)이 어떤 모양으로 들어 있어도 쓰이지 않음
-//     (커밋의 설정에 묶음 결과를 바꾸는 다른 값이 있으면 지문이 달라져 서명하지 않음 — 안전한 쪽으로 멈춤)
-//   - 다른 설정 파일(wrangler.json·.jsonc), 환경 변수 파일(.env·.dev.vars)이 커밋에 있으면 서명하지 않음
+//     → 커밋에 묶기 전에 명령을 실행하는 설정(build)이 어떤 모양으로 들어 있어도 쓰이지 않고, 다른 설정 파일(.env 등)도 복사되지 않음
+//     (커밋의 설정에 묶음 결과를 바꾸는 다른 값(compatibility_flags 등)이 있으면 지문이 달라져 서명하지 않음 — 안전한 쪽으로 멈춤.
+//      그런 설정을 쓰게 되면 이 도구도 함께 고쳐야 함)
+//   자세한 규칙은 sign-config.mjs
 //   - 비밀 열쇠는 확인이 모두 끝난 뒤, 서명하기 직전에 읽음
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline/promises';
 import { execSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { prepareBuildConfig } from './sign-config.mjs';
+import { prepareBuildDir, safeText } from './sign-config.mjs';
 
 const args = process.argv.slice(2);
 const noRebuild = args.includes('--no-rebuild');
+const allowOld = args.includes('--allow-old-commit');
 const [manifestPath, keyArg] = args.filter((a) => !a.startsWith('--'));
-const fail = (msg) => { console.error('\n' + msg); process.exit(1); };
+const fail = (msg) => { console.error('\n' + safeText(msg, true)); process.exit(1); };
+const say = (msg) => console.log(safeText(msg, true));
 if (!manifestPath) fail('사용법: node tools/sign-release.mjs <update.json 경로> [비밀 열쇠 경로]');
 
 const mPath = resolve(manifestPath);
@@ -65,16 +72,17 @@ function toolsWrangler() {
   return bin;
 }
 
-/** 커밋에 위험한 파일이 있으면 서명하지 않고, 묶을 때 쓸 최소 설정 파일을 만듦 (자세한 규칙은 sign-config.mjs) */
-function checkCommitConfig(top, site) {
-  try { return prepareBuildConfig(top, site); } catch (e) {
-    fail(`❌ 서명하지 않았습니다: ${e.message}\n(묶는 도중에 커밋 안의 명령·설정이 이 PC 에서 실행될 수 있어 거부합니다. 일부러 넣은 것이 아니라면 저장소를 확인하세요)`);
+/** 커밋의 필요한 일반 파일만 새 폴더로 복사하고 묶을 때 쓸 최소 설정 파일을 만듦. 위험한 항목이 있으면 서명하지 않음 (자세한 규칙은 sign-config.mjs) */
+function prepareBuild(top, dest) {
+  try { return prepareBuildDir(top, dest); } catch (e) {
+    fail(`❌ 서명하지 않았습니다: ${e.message}\n(커밋 안의 명령·설정이 이 PC 에서 실행되거나 다른 파일을 건드릴 수 있어 거부합니다. 일부러 넣은 것이 아니라면 저장소를 확인하세요)`);
   }
 }
 
 // 0. 저장소·커밋 확인 (제작자가 직접)
 if (manifest.repo !== REPO) fail(`❌ 서명하지 않았습니다: 다른 저장소(${manifest.repo})의 릴리스입니다.`);
 if (!/^[0-9a-f]{40}$/.test(manifest.commit || '')) fail('❌ 서명하지 않았습니다: update.json 의 커밋 정보가 올바르지 않습니다.');
+if (!/^\d+\.\d+\.\d+$/.test(manifest.version || '')) fail('❌ 서명하지 않았습니다: update.json 의 버전 정보가 올바르지 않습니다.');
 {
   const gh = async (path) => {
     const r = await fetch(`https://api.github.com/repos/${REPO}/${path}`, { headers: { 'User-Agent': 'site-sign-release', Accept: 'application/vnd.github+json' } });
@@ -83,11 +91,15 @@ if (!/^[0-9a-f]{40}$/.test(manifest.commit || '')) fail('❌ 서명하지 않았
   };
   const [c, head] = [await gh(`commits/${manifest.commit}`), await gh('commits/main')];
   const isHead = head.sha === manifest.commit;
-  console.log(`\n이번 릴리스: 버전 ${manifest.version}`);
-  console.log(`  커밋   ${manifest.commit.slice(0, 7)}  (${String(c.commit?.author?.date || '').replace('T', ' ').slice(0, 16)})`);
-  console.log(`  메시지 ${String(c.commit?.message || '').split('\n')[0]}`);
-  console.log(isHead ? '  ✓ main 의 최신 커밋입니다.' : `  ⚠️ main 의 최신 커밋이 아닙니다 (main 최신: ${head.sha.slice(0, 7)}). 의도한 것인지 꼭 확인하세요.`);
-  console.log('  내가 올린(또는 올리라고 한) 커밋이 맞는지, 저장소의 커밋 기록에서 확인하세요.');
+  if (!isHead && !allowOld) {
+    fail(`❌ 서명하지 않았습니다: 이 릴리스의 커밋(${manifest.commit.slice(0, 7)})이 main 의 최신 커밋(${String(head.sha).slice(0, 7)})이 아닙니다.\n` +
+      '릴리스를 만든 뒤 main 에 커밋이 더 올라갔다면 릴리스를 다시 만드세요. 일부러 예전 커밋으로 릴리스하는 경우에만 명령 끝에 --allow-old-commit 을 붙이세요.');
+  }
+  say(`\n이번 릴리스: 버전 ${manifest.version}`);
+  say(`  커밋   ${manifest.commit.slice(0, 7)}  (${safeText(String(c.commit?.author?.date || '').replace('T', ' ').slice(0, 16))})`);
+  say(`  메시지 ${safeText(String(c.commit?.message || '').split('\n')[0]).slice(0, 200)}`);
+  say(isHead ? '  ✓ main 의 최신 커밋입니다.' : `  ⚠️ main 의 최신 커밋이 아닙니다 (main 최신: ${String(head.sha).slice(0, 7)}). --allow-old-commit 으로 일부러 허용했습니다.`);
+  say('  내가 올린(또는 올리라고 한) 커밋이 맞는지, 저장소의 커밋 기록에서 확인하세요.');
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const ans = (await rl.question('\n이 커밋으로 만든 릴리스가 맞습니까? (y/N) ')).trim().toLowerCase();
   rl.close();
@@ -106,11 +118,12 @@ if (noRebuild) {
     if (!res.ok) fail(`소스를 받지 못했습니다 (응답 ${res.status}). 인터넷 연결을 확인하세요.`);
     writeFileSync(join(work, 'src.tar.gz'), Buffer.from(await res.arrayBuffer()));
     run('tar -xzf src.tar.gz', work);
-    const top = readdirSync(work).find((n) => n !== 'src.tar.gz' && statSync(join(work, n)).isDirectory());
-    const site = join(work, top, 'site');
-    // 2. 서버 코드 다시 묶기 (이 tools 폴더에 고정해 둔 wrangler 로. 커밋의 도구는 쓰지 않음)
+    const tops = readdirSync(work).filter((n) => n !== 'src.tar.gz' && lstatSync(join(work, n)).isDirectory());
+    if (tops.length !== 1) fail('❌ 서명하지 않았습니다: 받은 소스의 모양이 예상과 다릅니다.');
+    // 2. 서버 코드 다시 묶기 (필요한 파일만 새 폴더로 복사해, 이 tools 폴더에 고정해 둔 wrangler 로. 커밋의 도구는 쓰지 않음)
     console.log('  2/3 서버 코드를 다시 묶는 중… (wrangler)');
-    const config = checkCommitConfig(join(work, top), site);
+    const site = join(work, 'build');
+    const { config, compat } = prepareBuild(join(work, tops[0]), site);
     const wrangler = toolsWrangler();
     try {
       run(`node "${wrangler}" deploy --dry-run --config ${config} --outdir "${join(work, 'bundle')}"`, site);
@@ -127,7 +140,7 @@ if (noRebuild) {
     console.log('  3/3 정적 파일 확인 중…');
     const pub = join(site, 'public');
     const ignore = new Set(readFileSync(join(pub, '.assetsignore'), 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')));
-    const walk = (d) => readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : ignore.has(n) ? [] : [join(d, n)]));
+    const walk = (d) => readdirSync(d).flatMap((n) => (lstatSync(join(d, n)).isDirectory() ? walk(join(d, n)) : ignore.has(n) ? [] : [join(d, n)]));
     // Cloudflare 구분값(cf)은 wrangler 와 같은 방식(BLAKE3(base64 내용 + 확장자) 앞 32자리)인지도 확인 — 다른 파일의 구분값을 적어 바꿔치기하지 못하게
     // (구분값이 없는 예전 update.json 이면 건너뜀)
     const withCf = manifest.assets.some((a) => a.cf !== undefined);
@@ -145,11 +158,10 @@ if (noRebuild) {
     if (bad.length || files.size !== listed.size || [...files.keys()].some((p) => !listed.has(p))) fail(`❌ 서명하지 않았습니다: 정적 파일 목록이 커밋의 파일과 다릅니다. ${bad.slice(0, 5).join(', ')}`);
     const headers = existsSync(join(pub, '_headers')) ? readFileSync(join(pub, '_headers'), 'utf8') : '';
     if (headers !== (manifest.headers || '')) fail('❌ 서명하지 않았습니다: 캐시 규칙(_headers)이 커밋의 파일과 다릅니다.');
-    const compat = (/^compatibility_date\s*=\s*"([^"]+)"/m.exec(readFileSync(join(site, 'wrangler.toml'), 'utf8')) || [])[1];
     if (compat !== manifest.compatibility_date) fail('❌ 서명하지 않았습니다: 호환 날짜가 커밋의 wrangler.toml 과 다릅니다.');
     const ver = (/VERSION = '([^']+)'/.exec(readFileSync(join(site, 'src', 'version.js'), 'utf8')) || [])[1];
     if (ver !== manifest.version) fail(`❌ 서명하지 않았습니다: 커밋의 version.js(${ver})와 update.json 의 버전(${manifest.version})이 다릅니다.`);
-    console.log(`  ✓ 서버 코드·정적 파일 ${manifest.assets.length}개(지문·구분값)·캐시 규칙·호환 날짜 모두 일치`);
+    say(`  ✓ 서버 코드·정적 파일 ${manifest.assets.length}개(지문·구분값)·캐시 규칙·호환 날짜 모두 일치`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -163,6 +175,6 @@ if (!verify(null, data, createPublicKey(privateKey), sig)) fail('서명 확인�
 const out = mPath + '.sig';
 writeFileSync(out, sig.toString('base64') + '\n');
 const pubKey = createPublicKey(privateKey).export({ type: 'spki', format: 'der' }).subarray(-32);
-console.log(`\n버전 ${manifest.version} (커밋 ${String(manifest.commit).slice(0, 7)}) 에 서명했습니다: ${out}`);
+say(`\n버전 ${manifest.version} (커밋 ${String(manifest.commit).slice(0, 7)}) 에 서명했습니다: ${out}`);
 console.log(`이 서명을 확인할 공개 열쇠: ${Buffer.from(pubKey).toString('base64')}`);
 console.log('site/src/version.js 의 RELEASE_PUBLIC_KEY 와 같은지 확인하세요.');

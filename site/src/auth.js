@@ -55,22 +55,26 @@ const PW_CHANGE_BUCKET = 'pwchange';
  * 순서: ① 이번 시도를 먼저 기록하고 ② 그 기록까지 포함해 세고 ③ 5번 안쪽일 때만 비밀번호를 확인 (맞으면 기록 지움).
  *   → 같은 곳에서 수십 개를 동시에 보내도 각 요청이 앞선 요청의 기록을 보게 되어(D1 은 쓰기를 차례로 처리), 5번까지만 확인함.
  *     (먼저 세고 나중에 기록하면, 동시에 들어온 요청이 모두 "아직 0번"을 읽고 통과해 버림)
- *   이미 잠겨 있으면 이번 기록은 지움 → 잠긴 동안 계속 시도해도 잠금이 늘어나지 않고, 5번째로 틀린 때부터 10분 뒤에 풀림
+ *   5번째로 틀리면 잠금 표시('lock:' + bucket)를 남김 → 5번째로 틀린 때부터 10분 동안 잠김 (안내 문구 그대로.
+ *   틀린 기록만 세면 첫 번째로 틀린 때부터 10분이 되어, 9분에 걸쳐 5번 틀리면 1분 만에 풀려 버림)
+ *   이미 잠겨 있으면 이번 기록은 지움 → 잠긴 동안 계속 시도해도 잠금이 늘어나지 않음
  * → { ok } / { ok: false, wasLocked(이미 잠겨 있었음), left(남은 기회) }
  */
 async function checkAdminPassword(c, password, bucket) {
   const db = c.env.DB;
   const now = Math.floor(Date.now() / 1000);
   const since = now - LOGIN_LOCK_SEC;
-  const [mine, , counted, all] = await db.batch([
+  const lockKey = 'lock:' + bucket;
+  const [mine, , counted, all, lock] = await db.batch([
     db.prepare('INSERT INTO login_fails (ip_hash, t) VALUES (?, ?) RETURNING rowid AS id').bind(bucket, now),
     db.prepare('DELETE FROM login_fails WHERE t < ?').bind(since - 3600), // 오래된 기록 정리
     db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(bucket, since),
-    db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash != ? AND t >= ?').bind(PW_CHANGE_BUCKET, since), // 사이트 전체 (로그인만)
+    db.prepare("SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash != ? AND ip_hash NOT LIKE 'lock:%' AND t >= ?").bind(PW_CHANGE_BUCKET, since), // 사이트 전체 (로그인만)
+    db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(lockKey, since),
   ]);
   const n = counted.results[0].n; // 이번 시도 포함
   const global = bucket !== PW_CHANGE_BUCKET && all.results[0].n > LOGIN_GLOBAL_MAX;
-  if (n > LOGIN_MAX_FAILS || global) {
+  if (lock.results[0].n > 0 || n > LOGIN_MAX_FAILS || global) {
     await db.prepare('DELETE FROM login_fails WHERE rowid = ?').bind(mine.results[0].id).run();
     return { ok: false, wasLocked: true, left: 0 };
   }
@@ -78,6 +82,7 @@ async function checkAdminPassword(c, password, bucket) {
     await db.prepare('DELETE FROM login_fails WHERE ip_hash = ?').bind(bucket).run();
     return { ok: true };
   }
+  if (n >= LOGIN_MAX_FAILS) await db.prepare('INSERT INTO login_fails (ip_hash, t) VALUES (?, ?)').bind(lockKey, now).run(); // 지금부터 10분 잠금
   await new Promise((r) => setTimeout(r, 1000));
   return { ok: false, wasLocked: false, left: LOGIN_MAX_FAILS - n };
 }

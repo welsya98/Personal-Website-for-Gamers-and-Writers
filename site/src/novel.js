@@ -219,7 +219,7 @@ export async function seriesEdit(c) {
           .bind(cat, newName, synopsis, cover, status));
       }
       await db.batch(stmts);
-      return redirect(seriesUrl(cat, newName));
+      return redirect(seriesUrl(cat, newName) + '#saved'); // #saved: 저장이 끝났다는 표시 → 되살리기용으로 남겨 둔 입력을 지움 (site.js)
     }
   }
 

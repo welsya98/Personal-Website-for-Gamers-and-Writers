@@ -8,6 +8,8 @@
 // 파일 구조를 끝까지 읽지 못하면(구조가 이상하거나 잘린 파일): 파일 전체에서 메타데이터 표시(Exif·XMP 등)를 찾아,
 // 보이면 null → 업로드를 거절 (위치 정보가 남은 채 저장되지 않게), 없으면 원본 그대로
 // 지울 것이 없으면 사본을 만들지 않고 원본을 그대로 돌려줌 (큰 사진을 올릴 때 메모리를 아낌: Workers 메모리 한도 128MB)
+// 가볍게: 파일은 앞에서부터 한 번만 읽고, 남길 부분은 이어 붙은 구간끼리 합쳐 기록함.
+//   조각이 비정상적으로 많은 파일(일부러 만든 파일)은 처리 시간·메모리를 쓰지 않도록 null (업로드 거절)
 
 export function stripMetadata(buf, ext) {
   try {
@@ -17,7 +19,7 @@ export function stripMetadata(buf, ext) {
     // AVIF 는 위치 정보 등이 따로 붙은 항목(Exif·XMP)으로 들어 있음. 지우는 기능이 없으므로, 들어 있으면 받지 않음
     // (항목 목록은 파일 앞부분 meta 상자에 있음. 'Exif' 항목 종류 이름, XMP 항목의 종류 이름(application/rdf+xml)이나
     //  XMP 내용 표시가 보이면 있는 것으로 봄. XMP 내용은 사진 데이터 뒤에 있을 수 있어 종류 이름으로 먼저 잡음)
-    if (ext === 'avif') return avifHasMeta(buf) ? null : buf; // meta 상자가 사진 데이터 뒤에 있을 수도 있어 전체를 봄
+    if (ext === 'avif') return avifHasMeta(buf) ? null : buf;
     if (ext === 'gif') return stripGif(buf);
   } catch {
     return unsafe(buf); // 읽다가 실패: 메타데이터가 있을 수 있으면 거절, 없으면 원본 그대로
@@ -31,9 +33,38 @@ const AVIF_SIGNS = ['application/rdf+xml', 'http://ns.adobe.com/xap/1.0/'].map((
 const INFE = Uint8Array.from('infe', (ch) => ch.charCodeAt(0));
 /**
  * AVIF 에 위치 정보 등(Exif·XMP 항목)이 들었는지.
- * Exif 항목은 항목 목록(infe 상자) 안의 종류 이름 'Exif' 로 찾음 → 사진 데이터 속에 우연히 'Exif' 네 글자가 있어도 오인하지 않음
+ * 파일은 상자(크기 + 이름)를 이어 붙인 구조 → 맨 위 상자들만 크기로 건너뛰며 읽고, 사진 데이터 상자(mdat)를 뺀 상자 안만 봄
+ * (항목 목록이 든 meta 상자가 사진 데이터 뒤에 있어도 찾음. 큰 사진 데이터를 훑지 않아 가벼움)
+ * 상자 구조를 읽지 못하면 파일 전체를 봄
  */
 function avifHasMeta(b) {
+  const boxes = topBoxes(b);
+  if (!boxes) return avifMetaIn(b);
+  return boxes.some(([s, e, type]) => type !== 'mdat' && avifMetaIn(b.subarray(s, e)));
+}
+/** 맨 위 상자들의 [시작, 끝, 이름]. 구조가 이상하면 null */
+function topBoxes(b) {
+  const out = [];
+  for (let i = 0; i < b.length;) {
+    if (i + 8 > b.length || out.length >= 1000) return null;
+    let size = ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+    let head = 8;
+    if (size === 1) { // 64비트 크기
+      if (i + 16 > b.length) return null;
+      size = (((b[i + 8] << 24) | (b[i + 9] << 16) | (b[i + 10] << 8) | b[i + 11]) >>> 0) * 2 ** 32 + (((b[i + 12] << 24) | (b[i + 13] << 16) | (b[i + 14] << 8) | b[i + 15]) >>> 0);
+      head = 16;
+    } else if (size === 0) size = b.length - i; // 파일 끝까지
+    if (size < head || i + size > b.length) return null;
+    out.push([i, i + size, ascii(b, i + 4, i + 8)]);
+    i += size;
+  }
+  return out;
+}
+/**
+ * Exif 항목은 항목 목록(infe 상자) 안의 종류 이름 'Exif' 로 찾음 → 사진 데이터 속에 우연히 'Exif' 네 글자가 있어도 오인하지 않음.
+ * XMP 는 항목 종류 이름(application/rdf+xml)이나 XMP 내용 표시로 찾음
+ */
+function avifMetaIn(b) {
   for (let i = b.indexOf(INFE[0]); i >= 0; i = b.indexOf(INFE[0], i + 1)) {
     if (b[i + 1] !== INFE[1] || b[i + 2] !== INFE[2] || b[i + 3] !== INFE[3]) continue;
     // infe 상자: 'infe' 뒤 버전·표시(4) + 항목 번호(2~4) + 보호(2) 다음에 종류 이름(4글자)
@@ -41,14 +72,18 @@ function avifHasMeta(b) {
   }
   return hasMetaSign(b, AVIF_SIGNS);
 }
-function hasMetaSign(b, signs = META_SIGNS, limit = b.length) {
-  const n = Math.min(b.length, limit);
-  for (const sig of signs) {
-    // 첫 글자는 내장 indexOf 로 빠르게 찾고(큰 파일 전체를 볼 때도 가벼움), 나머지 글자를 비교
-    for (let i = b.indexOf(sig[0]); i >= 0 && i + sig.length <= n; i = b.indexOf(sig[0], i + 1)) {
-      let k = 1;
-      while (k < sig.length && b[i + k] === sig[k]) k++;
-      if (k === sig.length) return true;
+function hasMetaSign(b, signs = META_SIGNS) {
+  // 첫 글자가 같은 표시끼리 묶어, 첫 글자는 내장 indexOf 로 빠르게 찾고(큰 파일 전체를 볼 때도 가벼움) 나머지 글자를 비교
+  const groups = new Map();
+  for (const sig of signs) groups.set(sig[0], [...(groups.get(sig[0]) || []), sig]);
+  for (const [first, sigs] of groups) {
+    for (let i = b.indexOf(first); i >= 0; i = b.indexOf(first, i + 1)) {
+      for (const sig of sigs) {
+        if (i + sig.length > b.length) continue;
+        let k = 1;
+        while (k < sig.length && b[i + k] === sig[k]) k++;
+        if (k === sig.length) return true;
+      }
     }
   }
   return false;
@@ -58,41 +93,59 @@ const unsafe = (b) => (hasMetaSign(b) ? null : b);
 
 const ascii = (b, s, e) => String.fromCharCode(...b.subarray(s, e));
 
+// 남길 부분 모으기: 원본에서 이어 붙은 구간은 하나로 합쳐 기록 (조각마다 따로 기록하면 일부러 잘게 쪼갠 파일에서 메모리가 넘침)
+const MAX_PARTS = 5000;    // 남길 구간이 이보다 많이 끊긴 파일은 거절 (보통 사진은 수십 개)
+const MAX_STEPS = 50000;   // 읽는 조각(표식·청크·블록·채움 바이트) 수 한도 (보통 사진은 수백 개, 프레임이 아주 많은 GIF 도 수만 개 아래)
+function collector(b) {
+  const parts = [];
+  let s = -1, e = -1, steps = 0;
+  const flush = () => { if (s >= 0) parts.push(b.subarray(s, e)); s = e = -1; };
+  return {
+    keep(from, to) { if (from === e) e = to; else { flush(); s = from; e = to; } }, // 원본의 [from, to) 를 남김
+    put(arr) { flush(); parts.push(arr); },                                       // 고친 사본을 남김
+    tooMany: () => parts.length > MAX_PARTS || ++steps > MAX_STEPS,
+    done() { flush(); return concat(parts); },
+  };
+}
+
 // ---------- JPEG ----------
 // 표식(FF xx)을 처음부터 끝(EOI)까지 차례로 읽음. 점진적(progressive) JPEG 처럼 화상 데이터(SOS) 사이에 표식이 끼어 있어도
 // 같은 규칙으로 처리 → 그 사이에 넣어 둔 EXIF·XMP 도 지움. 끝(EOI) 뒤에 덧붙은 내용은 잘라 냄
 function stripJpeg(b) {
   if (b[0] !== 0xff || b[1] !== 0xd8) return b;
-  const out = [b.subarray(0, 2)];
+  const out = collector(b);
+  out.keep(0, 2);
   let changed = false;
   let i = 2;
+  const scan = { steps: 0 };
   while (i + 2 <= b.length) {
+    if (out.tooMany()) return null; // 표식이 비정상적으로 많음 (일부러 만든 파일)
     if (b[i] !== 0xff) return unsafe(b); // 구조가 이상함
     if (b[i + 1] === 0xff) { i++; continue; } // 표식 앞의 채움 바이트(FF FF …)는 건너뜀 (JPEG 규격에서 허용)
     const marker = b[i + 1];
     if (marker === 0xd9) { // EOI: 그림 끝. 뒤에 덧붙은 내용(모션 포토 영상·두 번째 사진 등)은 버림
-      out.push(b.subarray(i, i + 2));
-      return changed || i + 2 < b.length ? concat(out) : b;
+      out.keep(i, i + 2);
+      return changed || i + 2 < b.length ? out.done() : b;
     }
-    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { out.push(b.subarray(i, i + 2)); i += 2; continue; }
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { out.keep(i, i + 2); i += 2; continue; }
     if (i + 4 > b.length) return unsafe(b);
     const len = (b[i + 2] << 8) | b[i + 3];
     const end = i + 2 + len;
     if (len < 2 || end > b.length) return unsafe(b);
-    const seg = b.subarray(i, end);
     const payload = b.subarray(i + 4, end);
     if (marker === 0xda) { // SOS: 머리 + 이어지는 화상 데이터를 다음 표식 앞까지 그대로
-      const next = scanEnd(b, end);
-      if (next < 0) { out.push(b.subarray(i)); return changed ? concat(out) : b; } // 끝 표시 없이 끝남(잘린 사진): 덧붙은 내용도 없음
-      out.push(b.subarray(i, next));
+      const next = scanEnd(b, end, scan);
+      if (next === -2) return null; // 화상 데이터 속 표시가 비정상적으로 많음 (일부러 만든 파일)
+      if (next < 0) { out.keep(i, b.length); return changed ? out.done() : b; } // 끝 표시 없이 끝남(잘린 사진): 덧붙은 내용도 없음
+      out.keep(i, next);
       i = next;
       continue;
     }
     if (marker === 0xe1 && ascii(payload, 0, 6) === 'Exif\0\0') {
-      const clean = new Uint8Array(seg); // 복사본에서 GPS만 지움 (EXIF 블록은 최대 64KB 라 복사해도 가벼움)
+      const clean = b.slice(i, end); // 복사본에서 GPS만 지움 (EXIF 블록은 최대 64KB 라 복사해도 가벼움)
       const r = removeExifGps(clean.subarray(4 + 6));
       if (r !== 0) changed = true;
-      if (r >= 0) out.push(clean); // 실패(-1)하면 EXIF 블록을 버림
+      if (r >= 0) out.put(clean); // 실패(-1)하면 EXIF 블록을 버림
     } else if (marker === 0xe1 && ascii(payload, 0, 28) === 'http://ns.adobe.com/xap/1.0/') {
       changed = true; // XMP: 위치·기기 정보가 들어 있을 수 있어 제거
     } else if (marker === 0xe1 && ascii(payload, 0, 34) === 'http://ns.adobe.com/xmp/extension/') {
@@ -102,7 +155,7 @@ function stripJpeg(b) {
     } else if (marker === 0xeb) {
       changed = true; // APP11 (JUMBF·C2PA 콘텐츠 인증 정보): 촬영 위치 등이 들어 있을 수 있어 제거
     } else {
-      out.push(seg);
+      out.keep(i, end);
     }
     i = end;
   }
@@ -110,14 +163,15 @@ function stripJpeg(b) {
 }
 
 /**
- * 화상 데이터(SOS 머리 바로 뒤 j 부터)가 끝나는 곳 = 다음 표식의 위치. 못 찾으면 -1
+ * 화상 데이터(SOS 머리 바로 뒤 j 부터)가 끝나는 곳 = 다음 표식의 위치. 못 찾으면 -1, FF 가 비정상적으로 많으면 -2
  * 화상 데이터 안의 FF 는 뒤에 00(채움)이나 D0~D7(재시작 표식)만 오므로, 그 밖의 것이 오면 표식의 시작.
- * (FF 는 브라우저 내장 indexOf 로 빠르게 찾음)
+ * (FF 는 브라우저 내장 indexOf 로 빠르게 찾음. 보통 사진은 256바이트에 하나꼴)
  */
-function scanEnd(b, j) {
+function scanEnd(b, j, scan) {
   for (;;) {
     j = b.indexOf(0xff, j);
     if (j < 0 || j + 1 >= b.length) return -1;
+    if (++scan.steps > b.length / 64 + 50000) return -2;
     const m = b[j + 1];
     if (m === 0x00 || (m >= 0xd0 && m <= 0xd7)) { j += 2; continue; }
     return j; // FF FF(채움)·다른 표식 → 표식 읽기로 돌아감
@@ -162,44 +216,46 @@ function removeExifGps(t) {
 }
 
 // ---------- PNG ----------
+const PNG_DROP = new Set(['eXIf', 'exIf', 'zxIf', 'tEXt', 'zTXt', 'iTXt']);
 function stripPng(b) {
   if (ascii(b, 1, 4) !== 'PNG') return b;
-  const out = [b.subarray(0, 8)];
+  const out = collector(b);
+  out.keep(0, 8);
   let changed = false;
   let i = 8;
   while (i + 12 <= b.length) {
+    if (out.tooMany()) return null; // 청크가 비정상적으로 많음
     const len = ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
-    const type = ascii(b, i + 4, i + 8);
     const end = i + 12 + len;
     if (end > b.length) return unsafe(b);
+    const type = b[i + 4] === 0x49 && b[i + 5] === 0x44 ? (b[i + 6] === 0x41 ? 'IDAT' : 'ID??') : ascii(b, i + 4, i + 8); // 가장 흔한 IDAT 는 글자로 바꾸지 않고 바로
     // eXIf: EXIF, exIf·zxIf: 예전 프로그램(ImageMagick 등)이 쓰던 EXIF, tEXt·zTXt·iTXt: 글(XMP 포함)
-    if (!['eXIf', 'exIf', 'zxIf', 'tEXt', 'zTXt', 'iTXt'].includes(type)) out.push(b.subarray(i, end));
+    if (!PNG_DROP.has(type)) out.keep(i, end);
     else changed = true;
     i = end;
     if (type === 'IEND') break;
   }
   if (i < b.length) changed = true; // 그림 끝(IEND) 뒤에 덧붙은 내용은 버림
-  return changed ? concat(out) : b;
+  return changed ? out.done() : b;
 }
 
 // ---------- WebP ----------
 function stripWebp(b) {
   if (ascii(b, 0, 4) !== 'RIFF' || ascii(b, 8, 12) !== 'WEBP') return b;
-  const out = [new Uint8Array(12)];
-  out[0].set(b.subarray(0, 12));
+  const out = collector(b);
+  out.put(b.slice(0, 12)); // 전체 크기를 고쳐 써야 해서 사본
   let i = 12;
   let vp8x = null;
   let changed = false;
   while (i + 8 <= b.length) {
+    if (out.tooMany()) return null; // 청크가 비정상적으로 많음
     const fourcc = ascii(b, i, i + 4);
     const size = (b[i + 4] | (b[i + 5] << 8) | (b[i + 6] << 16) | (b[i + 7] << 24)) >>> 0;
     const end = i + 8 + size + (size & 1);
     if (i + 8 + size > b.length) return unsafe(b);
     if (fourcc !== 'EXIF' && fourcc !== 'XMP ') {
       // VP8X(플래그를 고쳐야 함)만 복사, 나머지는 원본 조각을 그대로 씀
-      const chunk = fourcc === 'VP8X' ? new Uint8Array(b.subarray(i, Math.min(end, b.length))) : b.subarray(i, Math.min(end, b.length));
-      if (fourcc === 'VP8X') vp8x = chunk;
-      out.push(chunk);
+      if (fourcc === 'VP8X') { vp8x = b.slice(i, Math.min(end, b.length)); out.put(vp8x); } else out.keep(i, Math.min(end, b.length));
     } else {
       changed = true;
     }
@@ -207,7 +263,7 @@ function stripWebp(b) {
   }
   if (!changed) return b;
   if (vp8x) vp8x[8] &= ~(0x08 | 0x04); // VP8X 플래그에서 EXIF·XMP 있음 표시 끄기
-  const res = concat(out);
+  const res = out.done();
   const riff = res.length - 8;
   res[4] = riff & 0xff; res[5] = (riff >> 8) & 0xff; res[6] = (riff >> 16) & 0xff; res[7] = (riff >>> 24) & 0xff;
   return res;
@@ -218,9 +274,11 @@ function stripWebp(b) {
 // 끝 표시(3B) 뒤에 덧붙은 내용도 버림. 구조가 이상하면 unsafe (전체에서 메타데이터 표시를 찾아 있으면 거절)
 function stripGif(b) {
   if (ascii(b, 0, 3) !== 'GIF' || b.length < 13) return unsafe(b);
-  const subBlocksEnd = (j) => { // 크기가 붙은 작은 블록들(0 크기 블록으로 끝남)의 끝 위치
+  let subSteps = 0;
+  const subBlocksEnd = (j) => { // 크기가 붙은 작은 블록들(0 크기 블록으로 끝남)의 끝 위치. 못 찾으면 -1, 비정상적으로 잘게 쪼개졌으면 -2
     for (;;) {
       if (j >= b.length) return -1;
+      if (++subSteps > b.length / 64 + 100000) return -2; // 보통은 255바이트씩
       const n = b[j];
       j += 1 + n;
       if (n === 0) return j;
@@ -228,29 +286,34 @@ function stripGif(b) {
   };
   let i = 13;
   if (b[10] & 0x80) i += 3 * (1 << ((b[10] & 0x07) + 1)); // 전체 색 목록
-  const out = [b.subarray(0, i)];
+  if (i > b.length) return unsafe(b);
+  const out = collector(b);
+  out.keep(0, i);
   let changed = false;
   while (i < b.length) {
+    if (out.tooMany()) return null; // 블록이 비정상적으로 많음
     const t = b[i];
     if (t === 0x3b) { // 끝
-      out.push(b.subarray(i, i + 1));
-      return changed || i + 1 < b.length ? concat(out) : b;
+      out.keep(i, i + 1);
+      return changed || i + 1 < b.length ? out.done() : b;
     }
     if (t === 0x2c) { // 그림 한 장: 머리 10바이트 (+ 그 그림의 색 목록) + LZW 최소 크기 1바이트 + 데이터 블록들
       let j = i + 10;
       if (j > b.length) return unsafe(b);
       if (b[i + 9] & 0x80) j += 3 * (1 << ((b[i + 9] & 0x07) + 1));
       const end = subBlocksEnd(j + 1);
+      if (end === -2) return null;
       if (end < 0) return unsafe(b);
-      out.push(b.subarray(i, end));
+      out.keep(i, end);
       i = end;
     } else if (t === 0x21) { // 확장
       const label = b[i + 1];
       const end = subBlocksEnd(i + 2);
+      if (end === -2) return null;
       if (end < 0) return unsafe(b);
       const app = label === 0xff ? ascii(b, i + 3, i + 3 + Math.min(11, b[i + 2] || 0)) : '';
       const keep = label === 0xf9 || label === 0x01 || (label === 0xff && (app === 'NETSCAPE2.0' || app === 'ANIMEXTS1.0'));
-      if (keep) out.push(b.subarray(i, end)); else changed = true;
+      if (keep) out.keep(i, end); else changed = true;
       i = end;
     } else {
       return unsafe(b);
