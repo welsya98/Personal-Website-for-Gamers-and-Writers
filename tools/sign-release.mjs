@@ -32,7 +32,7 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { prepareBuildDir, safeText, commitInMain, cutWidth, compareBuild } from './sign-config.mjs';
+import { prepareBuildDir, safeText, commitInMain, cutWidth, compareBuild, manifestShape } from './sign-config.mjs';
 
 const args = process.argv.slice(2);
 const noRebuild = args.includes('--no-rebuild');
@@ -56,6 +56,7 @@ if (!existsSync(keyPath)) {
 const data = readFileSync(mPath);
 let manifest;
 try { manifest = JSON.parse(data.toString('utf8')); } catch { fail('update.json 을 읽지 못했습니다. 릴리스에서 받은 파일이 맞는지 확인하세요.'); }
+{ const bad = manifestShape(manifest); if (bad) fail(`❌ 서명하지 않았습니다: update.json 의 ${bad} 릴리스에서 받은 파일이 맞는지 확인하세요.`); }
 
 // 이 도구가 서명해도 되는 저장소 (site/src/version.js 의 RELEASE_REPO 와 같아야 함)
 const REPO = 'welsya98/Personal-Website-for-Gamers-and-Writers';
@@ -122,7 +123,9 @@ if (!/^\d+\.\d+\.\d+$/.test(manifest.version || '')) fail('❌ 서명하지 않�
   // 이름도 공백을 하나로 줄여서 (긴 공백으로 줄을 넘겨 가짜 ✓ 줄처럼 보이게 하지 못하게)
   const who = (p) => cutWidth(safeText(`${p?.name || '?'} <${p?.email || '?'}>`).replace(/\s+/g, ' '), 60);
   say(`  커밋   ${manifest.commit.slice(0, 7)}  (${safeText(String(c.commit?.committer?.date || '').replace('T', ' ').slice(0, 16))})`);
-  say(`  작성자 ${who(c.commit?.author)} · 올린 사람 ${who(c.commit?.committer)}  (커밋에 적힌 이름이라 누구나 꾸밀 수 있음: 참고만)`);
+  say(`  작성자   ${who(c.commit?.author)}`);
+  say(`  올린 사람 ${who(c.commit?.committer)}`);
+  say('  (작성자·올린 사람은 커밋에 적힌 이름이라 누구나 꾸밀 수 있음: 참고만)');
   // 메시지는 첫 줄만, 공백을 하나로 줄여서 (긴 공백으로 줄을 넘겨 가짜 ✓ 줄처럼 보이게 하지 못하게)
   say(`  메시지 ${cutWidth(safeText(String(c.commit?.message || '').split('\n')[0]).replace(/\s+/g, ' '), 60)}`);
   say(isHead ? '  ✓ main 의 최신 커밋입니다.' : `  ⚠️ main 의 최신 커밋이 아닙니다 (main 최신: ${String(head.sha).slice(0, 7)}). --allow-old-commit 으로 일부러 허용했습니다.`);

@@ -329,12 +329,17 @@
             var note = document.createElement('p');
             note.className = 'notice';
             note.setAttribute('role', 'status');
-            editor.setDirty(true); // 되살린 본문은 아직 저장 안 됨 (로그아웃할 때 묻게)
-            note.textContent = '예전에 쓰던 글의 본문(임시 저장본)을 되살렸습니다. 제목·카테고리 등은 다시 입력해 주세요. 필요 없으면 본문을 지우세요.';
+            // (임시 저장본이 이 브라우저에 남아 있으므로 로그아웃할 때 "남은 임시 저장본"으로 알림. "저장 안 됨"으로 두면 열 때마다 떠날 때 묻고
+            //  다시 저장되어 24시간이 지나도 사라지지 않음)
             form.insertBefore(note, form.firstChild);
+            setTimeout(function () { note.textContent = '예전에 쓰던 글의 본문(임시 저장본)을 되살렸습니다. 제목·카테고리 등은 다시 입력해 주세요. 필요 없으면 본문을 지우세요.'; }, 100);
           }
         }, 0);
         if (window.siteSyncCategory) window.siteSyncCategory();
+      });
+      // 본문을 다 지우면 임시 저장본도 지움 (편집기는 빈 내용을 저장하지 않아, 예전 임시 저장본이 계속 되살아나므로)
+      editor.on('change', function () {
+        try { if (editor.plugins.autosave && editor.dom.isEmpty(editor.getBody())) editor.plugins.autosave.removeDraft(false); } catch (err) { /* 무시 */ }
       });
       // 메모장 등에서 복사한 긴 일반 텍스트를 붙여 넣으면 줄마다 <div>로 들어옴.
       // <div>는 문단(<p>)이 아니라 소설 들여쓰기·문단 간격이 안 먹으므로, 에디터에 들어가기 직전에 맨 바깥 <div>를 <p>로 바꿈
@@ -494,8 +499,10 @@
   var fieldsKey = form.dataset.draftKey + '-fields';
   // 제목·카테고리 등 본문 밖의 칸을 고쳤는지 (로그아웃할 때 묻는 데 씀: site.js 의 siteChanged)
   var fieldsChanged = false;
-  form.addEventListener('input', function (e) { if (e.target !== htmlArea) fieldsChanged = true; });
-  form.addEventListener('change', function (e) { if (e.target !== htmlArea) fieldsChanged = true; });
+  // (HTML 칸은 편집기 쪽에서 따로 봄. 사진 넣기 방식(img-mode)은 화면 설정일 뿐이고, 사진 고르기 칸은 올리기만 함)
+  var notField = function (el) { return el === htmlArea || el.id === 'img-mode' || el.type === 'file'; };
+  form.addEventListener('input', function (e) { if (!notField(e.target)) fieldsChanged = true; });
+  form.addEventListener('change', function (e) { if (!notField(e.target)) fieldsChanged = true; });
   if (window.siteChanged) window.siteChanged.push(function () { return fieldsChanged; });
   window.addEventListener('pageshow', function (e) { if (e.persisted) fieldsChanged = false; });
   function saveFields() {
@@ -530,8 +537,8 @@
       var note = document.createElement('p');
       note.className = 'notice';
       note.setAttribute('role', 'status');
-      note.textContent = '저장하지 못한 글(로그인이 끊겼거나 화면이 오래된 경우 등)을 되살렸습니다. 확인한 뒤 다시 저장하세요.';
       form.insertBefore(note, form.firstChild);
+      setTimeout(function () { note.textContent = '저장하지 못한 글(로그인이 끊겼거나 화면이 오래된 경우 등)을 되살렸습니다. 확인한 뒤 다시 저장하세요.'; }, 100); // (화면 읽기 프로그램이 읽어 주게)
       fieldsChanged = true;
     }
     return restored;

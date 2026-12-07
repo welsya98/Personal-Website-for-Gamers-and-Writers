@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { stripMetadata } from '../site/src/strip.js';
 import { siteConfig, POSTS_PER_PAGE, MAX_UPLOAD_MB, SESSION_DAYS } from '../site/src/config.js';
 import { plainText, excerpt, h, normColor } from '../site/src/lib.js';
@@ -146,6 +147,7 @@ test('서명 도구(tools)의 wrangler·esbuild·hash-wasm 등 묶는 도구 버
   const lock = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8')).packages;
   const site = lock('../site/package-lock.json'), tools = lock('../tools/package-lock.json');
   for (const name of ['wrangler', 'esbuild', 'hash-wasm', 'unenv', '@cloudflare/unenv-preset', 'workerd']) {
+    assert.ok(site[`node_modules/${name}`]?.version, name + ' (사이트에 없음)');
     assert.equal(tools[`node_modules/${name}`]?.version, site[`node_modules/${name}`]?.version, name);
   }
 });
@@ -288,7 +290,7 @@ test('버전 비교', () => {
 test('업데이트 파일 목록: 만들기 → 형식 확인 → 지문 일치', async () => {
   const out = tempDir(join(tmpdir(), 'manifest-'));
   const worker = join(out, 'bundle.js'); wf(worker, 'export default { fetch() { return new Response("ok"); } };');
-  execFileSync(process.execPath, [new URL('../tools/build-manifest.mjs', import.meta.url).pathname, '--version', '2.0.0',
+  execFileSync(process.execPath, [fileURLToPath(new URL('../tools/build-manifest.mjs', import.meta.url)), '--version', '2.0.0',
     '--commit', 'a'.repeat(40), '--repo', 'o/r', '--worker', worker, '--out', out], { stdio: 'ignore' });
   const m = JSON.parse(rf(join(out, 'update.json'), 'utf8'));
   assert.equal(checkManifest(m), '');
@@ -570,6 +572,18 @@ test('JPEG: 깨진 EXIF(미리보기 자리가 IFD0 과 겹침)여도 사진 방
   assert.equal(out.readUInt32LE(b + 22), 0); // 연결만 끊음
 });
 
+test('JPEG: 깨진 EXIF 의 값 위치가 머리말·IFD0 을 가리켜도 지우지 않음 (미리보기 값·MakerNote)', () => {
+  const t = Buffer.alloc(80);
+  t.write('II', 0, 'latin1'); t.writeUInt16LE(42, 2); t.writeUInt32LE(8, 4);
+  t.writeUInt16LE(2, 8); ent(t, 10, 0x0112, 3, 1, 6); ent(t, 22, 0x8769, 4, 1, 38); t.writeUInt32LE(56, 34);
+  t.writeUInt16LE(1, 38); ent(t, 40, 0x927c, 7, 16, 0);                // MakerNote 위치 = 0 (머리말)
+  t.writeUInt16LE(1, 56); ent(t, 58, 0x011a, 5, 1, 8);                 // IFD1 의 값 위치 = 8 (IFD0)
+  const out = Buffer.from(stripMetadata(new Uint8Array(jpegWithExif(t)), 'jpg'));
+  const b = out.indexOf(Buffer.from('Exif\0\0', 'latin1')) + 6;
+  assert.equal(out.toString('latin1', b, b + 2), 'II'); assert.equal(out.readUInt16LE(b + 2), 42);
+  assert.equal(out.readUInt16LE(b + 8), 2); assert.equal(out.readUInt16LE(b + 10), 0x0112); assert.equal(out.readUInt16LE(b + 18), 6);
+});
+
 test('방문자 요청 횟수 제한(tooOften): 1분에 한도까지, 넘은 뒤의 요청은 기억하지 않음', async () => {
   const { tooOften } = await import('../site/src/lib.js');
   const req = (ip) => new Request('https://a.example/', { headers: { 'CF-Connecting-IP': ip } });
@@ -609,9 +623,24 @@ test('서명 도구: 다시 만든 결과와 update.json 비교 (compareBuild)',
 test('서명 도구: 터미널 칸 수로 자르기 (한글은 2칸)', async () => {
   const { cutWidth } = await import('../tools/sign-config.mjs');
   assert.equal(cutWidth('abc', 5), 'abc');
-  assert.equal(cutWidth('abcdef', 5), 'abcde…');
-  assert.equal(cutWidth('가나다라', 5), '가나…');
-  assert.equal(cutWidth('가'.repeat(100), 60).length, 31);
+  assert.equal(cutWidth('abcde', 5), 'abcde');
+  assert.equal(cutWidth('abcdef', 5), 'abc…');          // (… 도 2칸)
+  assert.equal(cutWidth('가나다라', 5), '가…');
+  assert.equal(cutWidth('가'.repeat(100), 60).length, 30);
+  assert.equal(cutWidth('✅'.repeat(100), 60).length, 30); // 그림 문자·기호도 2칸
+  assert.equal(cutWidth('①⌚❌'.repeat(40), 20).length, 10);
+});
+
+test('서명 도구의 update.json 모양 확인 = 사이트의 확인과 같은 결과 (서명했는데 사이트가 거부하는 일이 없게)', async () => {
+  const { manifestShape } = await import('../tools/sign-config.mjs');
+  const { checkManifest } = await import('../site/src/release.js');
+  const ok = { version: '1.2.3', commit: 'a'.repeat(40), worker: { file: 'worker.js', sha256: 'b'.repeat(64) },
+    assets: [{ path: '/assets/a.js', size: 3, sha256: 'c'.repeat(64), cf: 'd'.repeat(32) }] };
+  const cases = [ok, null, 'x', { ...ok, version: '1.2' }, { ...ok, commit: 'zz' }, { ...ok, worker: { file: 'w.js', sha256: 'b'.repeat(64) } },
+    { ...ok, assets: [] }, { ...ok, assets: 'x' }, { ...ok, assets: [{ ...ok.assets[0], path: '/../x' }] }, { ...ok, assets: [{ ...ok.assets[0], cf: 'zz' }] },
+    { ...ok, assets: [ok.assets[0], ok.assets[0]] }, { ...ok, assets: [{ ...ok.assets[0], size: -1 }] }];
+  for (const m of cases) assert.equal(manifestShape(m), checkManifest(m), JSON.stringify(m));
+  assert.equal(manifestShape(ok), '');
 });
 
 test('서명 도구: main 의 기록에 든 커밋인지 (GitHub compare/<커밋>...main 결과 읽기)', async () => {
@@ -632,15 +661,18 @@ test('서명 도구: 버전·저장소·커밋 정보가 이상한 update.json �
   writeFileSync(join(dir, 'k.pem'), 'not a key');
   const runWith = (m) => {
     writeFileSync(join(dir, 'u.json'), JSON.stringify(m));
-    return spawnSync(process.execPath, [new URL('../tools/sign-release.mjs', import.meta.url).pathname, join(dir, 'u.json'), join(dir, 'k.pem')], { encoding: 'utf8', input: '' });
+    return spawnSync(process.execPath, [fileURLToPath(new URL('../tools/sign-release.mjs', import.meta.url)), join(dir, 'u.json'), join(dir, 'k.pem')], { encoding: 'utf8', input: '' });
   };
-  const good = { repo: 'welsya98/Personal-Website-for-Gamers-and-Writers', commit: 'a'.repeat(40), version: '1.2.3' };
+  const good = { repo: 'welsya98/Personal-Website-for-Gamers-and-Writers', commit: 'a'.repeat(40), version: '1.2.3',
+    worker: { file: 'worker.js', sha256: 'b'.repeat(64) }, assets: [{ path: '/a.js', size: 1, sha256: 'c'.repeat(64) }] };
   let r = runWith({ ...good, repo: 'evil/repo' });
   assert.ok(r.status === 1 && /다른 저장소/.test(r.stderr), r.stderr);
   r = runWith({ ...good, commit: 'main' });
   assert.ok(r.status === 1 && /커밋 정보가 올바르지 않습니다/.test(r.stderr), r.stderr);
   r = runWith({ ...good, version: '1.2.3\u001b[2K' });
-  assert.ok(r.status === 1 && /버전 정보가 올바르지 않습니다/.test(r.stderr) && !r.stderr.includes('\u001b'), r.stderr);
+  assert.ok(r.status === 1 && /버전 (형식이|정보가) 올바르지 않습니다/.test(r.stderr) && !r.stderr.includes('\u001b'), r.stderr);
+  r = runWith({ ...good, assets: undefined }); // 파일 목록이 없으면 오래 걸리는 확인 전에 거부
+  assert.ok(r.status === 1 && /파일 목록이 비어 있습니다/.test(r.stderr), r.stderr);
 });
 
 test('릴리스 설명: 번호 목록은 번호로, 점·번호가 섞여도 단계대로', async () => {

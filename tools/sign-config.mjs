@@ -83,18 +83,40 @@ export function commitInMain(cmp) {
   return !!cmp && (cmp.status === 'identical' || cmp.status === 'ahead') && cmp.behind_by === 0;
 }
 
-/** 터미널에서 cols 칸까지만 (한글·한자·그림 문자 등 넓은 글자는 2칸으로 셈: 긴 한글로 줄을 넘겨 가짜 줄처럼 보이게 하지 못하게) */
+/**
+ * 터미널에서 cols 칸까지만. 넓게 그려질 수 있는 글자(U+1100 이상: 한글·한자·그림 문자·기호 등)는 모두 2칸으로 셈 — 넉넉하게 잡아
+ * 긴 글자로 줄을 넘겨 가짜 줄처럼 보이게 하지 못하게. 잘랐으면 끝에 … (이것도 2칸으로 셈)
+ */
 export function cutWidth(s, cols) {
+  const chars = [...String(s)];
+  const wide = (ch) => ch.codePointAt(0) >= 0x1100;
+  const total = chars.reduce((w, ch) => w + (wide(ch) ? 2 : 1), 0);
+  if (total <= cols) return chars.join('');
   let w = 0, out = '';
-  for (const ch of String(s)) {
-    const cp = ch.codePointAt(0);
-    const wide = (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xf900 && cp <= 0xfaff) ||
-      (cp >= 0xfe30 && cp <= 0xfe4f) || (cp >= 0xff00 && cp <= 0xff60) || (cp >= 0xffe0 && cp <= 0xffe6) || (cp >= 0x1f300 && cp <= 0x1faff) || (cp >= 0x20000 && cp <= 0x3fffd);
-    w += wide ? 2 : 1;
-    if (w > cols) return out + '…';
+  for (const ch of chars) {
+    w += wide(ch) ? 2 : 1;
+    if (w > cols - 2) break;
     out += ch;
   }
-  return out;
+  return out + '…';
+}
+
+/** update.json 모양 확인: 사이트(site/src/release.js 의 checkManifest)가 받아 줄 모양인지 (서명하기 전에, 오래 걸리는 확인보다 먼저) */
+export function manifestShape(m) {
+  const hex64 = /^[0-9a-f]{64}$/;
+  if (!m || typeof m !== 'object') return '형식이 올바르지 않습니다.';
+  if (!/^\d+\.\d+\.\d+$/.test(m.version || '')) return '버전 형식이 올바르지 않습니다.';
+  if (!/^[0-9a-f]{40}$/.test(m.commit || '')) return '커밋 정보가 올바르지 않습니다.';
+  if (!m.worker || !hex64.test(m.worker.sha256 || '') || m.worker.file !== 'worker.js') return '서버 코드 정보가 올바르지 않습니다.';
+  if (!Array.isArray(m.assets) || !m.assets.length) return '파일 목록이 비어 있습니다.';
+  for (const a of m.assets) {
+    if (!a || typeof a.path !== 'string' || !/^\/[\w./@-]+$/.test(a.path) || a.path.includes('..') || !hex64.test(a.sha256 || '') || !(a.size >= 0)
+      || (a.cf !== undefined && !/^[0-9a-f]{32}$/.test(a.cf))) {
+      return '파일 목록에 올바르지 않은 항목이 있습니다.';
+    }
+  }
+  if (new Set(m.assets.map((a) => a.path)).size !== m.assets.length) return '파일 목록에 같은 파일이 두 번 들어 있습니다.';
+  return '';
 }
 
 /**

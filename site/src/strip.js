@@ -219,12 +219,37 @@ function removeExifGps(t) {
     }
     t.fill(0, gps, gps + 2 + n * 12 + 4); // 항목 수 0 + 항목 + 다음 IFD 위치 모두 0
     found = 1;
+    break; // (GPS 포인터는 하나: 같은 항목을 수없이 되풀이한 파일에서 같은 일을 반복하지 않게)
   }
   // 항목 e 의 값이 있는 자리 [시작, 길이] (4바이트 이하는 항목 안에, 넘으면 다른 곳에)
   const where = (e) => { const len = (SIZE[u16(e + 2)] || 1) * u32(e + 4); return [len > 4 ? u32(e + 8) : e + 8, len]; };
-  const wipe = (off, len) => { if (len > 0 && off >= 8 && off + len <= t.length) t.fill(0, off, off + len); };
+  // 지워도 되는 자리만 지움: 머리말(0~8)·IFD0 표와 겹치는 자리는 건드리지 않음 (깨진 파일이 사진 방향 등을 지우게 하지 않게)
+  const keep = [[0, 8], [ifd0, ifd0 + 2 + n0 * 12 + 4]];
+  const wipe = (off, len) => {
+    if (!(len > 0 && off + len <= t.length) || keep.some(([a, b]) => off < b && off + len > a)) return false;
+    t.fill(0, off, off + len); return true;
+  };
   // 숫자 목록 값(SHORT·LONG)의 i 번째
   const num = (e, i) => { const [base] = where(e); return u16(e + 2) === 3 ? u16(base + i * 2) : u32(base + i * 4); };
+  // 카메라 회사별 정보(MakerNote, Exif 안의 0x927C): 회사마다 미리보기 사진·기기 일련번호 등이 들어 있을 수 있어 내용을 지움
+  // (Exif 포인터·MakerNote 는 하나씩: 같은 항목을 수없이 되풀이한 파일에서 같은 일을 반복하지 않게)
+  for (let k = 0; k < n0; k++) {
+    const e = ifd0 + 2 + k * 12;
+    if (u16(e) !== 0x8769) continue; // Exif 포인터
+    const ex = u32(e + 8);
+    if (ex < 8 || ex + 2 > t.length) break;
+    const nx = u16(ex);
+    if (ex + 2 + nx * 12 > t.length) break;
+    keep.push([ex, ex + 2 + nx * 12 + 4]); // Exif 표 자체도 지키기 (촬영 정보는 그대로)
+    for (let j = 0; j < nx; j++) {
+      const g = ex + 2 + j * 12;
+      if (u16(g) !== 0x927c) continue;
+      const [mo, ml] = where(g);
+      if (wipe(mo, ml)) found = 1;
+      break;
+    }
+    break;
+  }
   // 미리보기 사진(IFD1): 편집 프로그램이 새로 만들지 않았으면 잘라 내거나 흐리게 하기 전 원본 모습이 남아 있을 수 있어 지움
   //  - JPEG 미리보기(0x0201 위치·0x0202 길이)와 압축하지 않은 미리보기(0x0111 조각 위치들·0x0117 조각 길이들) 모두
   const nextAt = ifd0 + 2 + n0 * 12;
@@ -254,21 +279,6 @@ function removeExifGps(t) {
     }
     t.fill(0, nextAt, nextAt + 4); // IFD0 → IFD1 연결도 끊음
     found = 1;
-  }
-  // 카메라 회사별 정보(MakerNote, Exif 안의 0x927C): 회사마다 미리보기 사진·기기 일련번호 등이 들어 있을 수 있어 내용을 지움
-  for (let k = 0; k < n0; k++) {
-    const e = ifd0 + 2 + k * 12;
-    if (u16(e) !== 0x8769) continue; // Exif 포인터
-    const ex = u32(e + 8);
-    if (ex < 8 || ex + 2 > t.length) continue;
-    const nx = u16(ex);
-    if (ex + 2 + nx * 12 > t.length) continue;
-    for (let j = 0; j < nx; j++) {
-      const g = ex + 2 + j * 12;
-      if (u16(g) !== 0x927c) continue;
-      const [mo, ml] = where(g);
-      if (mo + ml <= t.length) { t.fill(0, mo, mo + ml); found = 1; }
-    }
   }
   return found;
 }

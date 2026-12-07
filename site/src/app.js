@@ -813,13 +813,17 @@ async function writeSave(c) {
   } catch (e) {
     // 같은 화면에서 거의 동시에 두 번 보낸 저장: 먼저 들어간 쪽이 이 번호를 차지함(같은 번호는 한 글에만)
     // → 이번 내용으로 그 글을 고침 (늦게 온 쪽의 내용이 버려지지 않게)
-    const dup = tok && /UNIQUE/i.test(String(e && e.message)) && await c.env.DB.prepare('SELECT id FROM posts WHERE submit_tok = ?').bind(tok).first();
+    const dup = tok && /UNIQUE/i.test(String(e && e.message)) && await c.env.DB.prepare('SELECT id, category, series, episode FROM posts WHERE submit_tok = ?').bind(tok).first();
     if (!dup) throw e;
-    // (화수를 비워 자동으로 정했으면 먼저 들어간 쪽의 화수 그대로: 이쪽은 그 글이 생긴 뒤에 세어 한 화 뒤로 밀렸을 수 있음)
-    const upd = cols.filter((k) => k !== 'submit_tok' && !(autoEp && k === 'episode'));
+    // 화수를 비워 자동으로 정했으면: 같은 작품이면 먼저 들어간 쪽의 화수 그대로(이쪽은 그 글이 생긴 뒤에 세어 한 화 뒤로 밀렸을 수 있음),
+    // 작품·카테고리를 바꿨으면 바뀐 작품에서 다시 셈
+    if (autoEp) data.episode = dup.series === data.series && dup.category === data.category ? dup.episode : await nextEpisode(c.env, category, data.series, dup.id);
+    const upd = cols.filter((k) => k !== 'submit_tok');
+    const moved = dup.series && (dup.series !== data.series || dup.category !== data.category);
     await c.env.DB.batch([
       c.env.DB.prepare(`UPDATE posts SET ${upd.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...upd.map((k) => data[k]), dup.id),
       ...postImagesStmts(c.env, dup.id, data.content, data.thumb, data.is_private), countsStaleStmt(c.env),
+      ...(moved ? [seriesInfoCleanupStmt(c.env)] : []),
     ]);
     return redirect(`/post?id=${dup.id}#saved`);
   }

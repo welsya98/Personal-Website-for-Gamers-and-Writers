@@ -833,14 +833,14 @@ async function startServer() {
       let blocked = '';
       T2.once('dialog', (d) => { blocked = d.message(); d.accept(); });
       await T2.fill('input[name=title]', '다른 탭의 글'); // (빈 제목이면 브라우저가 보내기 전에 막음)
-      await T2.evaluate(() => document.getElementById('write-form').requestSubmit());
-      await T2.waitForTimeout(300);
+      await Promise.all([T2.waitForEvent('dialog'), T2.evaluate(() => { setTimeout(() => document.getElementById('write-form').requestSubmit(), 0); })]);
       check('다른 탭에서 로그아웃한 뒤 저장을 누르면 보내지 않고 알림 (쓰던 글은 화면에 그대로)', /다른 탭에서 로그아웃/.test(blocked) && new URL(T2.url()).pathname === '/write' && (await T2.evaluate(() => tinymce.get('editor-area').getContent())).includes('다른 탭의 비밀 본문'), `${blocked} ${T2.url()}`);
       await T2.close();
       T.removeAllListeners('dialog');
       await T.goto(B + '/login'); await T.fill('input[name=password]', PW2); await Promise.all([T.waitForNavigation(), T.click('button[type=submit]')]);
     }
-    // 되살린 글은 "저장 안 됨": 로그아웃하면 묻고, 취소하면 그대로
+    // 되살린 예전 본문: 이 브라우저에 남은 임시 저장본이므로 로그아웃하면 묻고, 취소하면 그대로
+    // (화면은 "저장 안 됨"으로 두지 않음: 열 때마다 "나가시겠습니까?"가 뜨고 다시 저장되어 사라지지 않으므로)
     {
       await T.evaluate(() => { localStorage.setItem('site-draft-new-draft', '<p>되살릴 본문</p>'); localStorage.setItem('site-draft-new-time', String(Date.now())); });
       await T.goto(B + '/write');
@@ -849,16 +849,30 @@ async function startServer() {
       const dirtyNow = await T.evaluate(() => tinymce.get('editor-area').isDirty());
       let msg = '';
       T.once('dialog', (d) => { msg = d.message(); d.dismiss(); });
-      await T.click('#admin-gear'); await T.click('#admin-drop button[type=submit]'); await T.waitForTimeout(300);
-      check('되살린 글은 "저장 안 됨"으로 봄 → 로그아웃 전에 물음 (취소하면 그대로)', dirtyNow && /저장하지 않은 내용/.test(msg) && new URL(T.url()).pathname === '/write' &&
-        (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) !== null, `${dirtyNow} ${msg}`);
-      await T.evaluate(() => { tinymce.get('editor-area').setDirty(false); localStorage.removeItem('site-draft-new-draft'); localStorage.removeItem('site-draft-new-time'); });
+      await T.click('#admin-gear'); await Promise.all([T.waitForEvent('dialog'), T.click('#admin-drop button[type=submit]')]);
+      check('되살린 예전 본문: 로그아웃 전에 남은 임시 저장본(1개)으로 물음 (취소하면 그대로, 화면은 "저장 안 됨"으로 두지 않음)', !dirtyNow && /남아 있는 글 임시 저장본.*\(1개\)/.test(msg) && !/이 화면에 저장하지 않은/.test(msg) &&
+        new URL(T.url()).pathname === '/write' && (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) !== null, `${dirtyNow} ${msg}`);
+      // 본문을 다 지우면 그 임시 저장본도 지움 (다음에 열 때 또 되살아나지 않게)
+      await T.evaluate(() => { const ed = tinymce.get('editor-area'); ed.setContent(''); ed.undoManager.add(); ed.fire('change'); });
+      check('본문을 다 지우면 임시 저장본도 지움', (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) === null);
+      await T.evaluate(() => { tinymce.get('editor-area').setDirty(false); localStorage.removeItem('site-draft-new-time'); });
+      // 사진 넣기 방식(화면 설정)만 바꾸면 "저장하지 않은 내용"이 아님
+      await T.selectOption('#img-mode', '1920');
+      msg = '';
+      const onImg = (d) => { msg = d.message(); d.accept(); };
+      T.on('dialog', onImg);
+      if (!(await T.locator('#admin-drop button[type=submit]').isVisible())) await T.click('#admin-gear');
+      await Promise.all([T.waitForNavigation(), T.click('#admin-drop button[type=submit]')]);
+      T.off('dialog', onImg);
+      check('사진 넣기 방식만 바꾸면 로그아웃할 때 "저장하지 않은 내용"으로 묻지 않음', !/저장하지 않은 내용/.test(msg), msg);
+      await T.goto(B + '/login'); await T.fill('input[name=password]', PW2); await Promise.all([T.waitForNavigation(), T.click('button[type=submit]')]);
+      await T.evaluate(() => localStorage.setItem('imgMode', 'webp'));
       // 누르기만 하는 편집(프로필 항목 지우기)도 "고친 것": 로그아웃 전에 물음
       await T.goto(B + '/about/edit');
       await T.click('[data-list="likes"] .pe-row .pe-btns button[data-act="del"]');
       msg = '';
       T.once('dialog', (d) => { msg = d.message(); d.dismiss(); });
-      await T.click('#admin-gear'); await T.click('#admin-drop button[type=submit]'); await T.waitForTimeout(300);
+      await T.click('#admin-gear'); await Promise.all([T.waitForEvent('dialog'), T.click('#admin-drop button[type=submit]')]);
       check('누르기만 하는 편집(프로필 항목 지우기)도 로그아웃 전에 물음', /저장하지 않은 내용/.test(msg) && new URL(T.url()).pathname === '/about/edit', msg);
       // 아무것도 안 고쳤으면 묻지 않음
       await T.goto(B + '/settings');
@@ -886,7 +900,9 @@ async function startServer() {
     // 이 브라우저에 남은 임시 저장본이 있으면 함께 지워진다고 먼저 알려 줌 (다른 글의 것이어도)
     let leftMsg = '';
     T.once('dialog', (d) => { leftMsg = d.message(); d.accept(); });
+    const byeRes = T.waitForResponse((res) => new URL(res.url()).pathname === '/logout');
     await Promise.all([T.waitForNavigation(), T.click('#admin-drop button[type=submit]')]);
+    check('로그아웃 응답이 브라우저 저장 공간 비우기를 지시 (다음 화면이 뜨기 전에 창을 닫아도 지워지게)', (await (await byeRes).allHeaders())['clear-site-data'] === '"storage"');
     check('남은 임시 저장본이 있으면 로그아웃 전에 개수와 함께 알림', /남아 있는 글 임시 저장본.*\(2개\)/.test(leftMsg), leftMsg);
     const left = await T.evaluate(() => [localStorage.getItem('site-draft-new-draft'), localStorage.getItem('unsaved-profile'), localStorage.getItem('theme')]);
     check('로그아웃: 이 브라우저의 글 임시 저장본·되살리기용 입력을 지움 (화면 설정은 그대로)', left[0] === null && left[1] === null && left[2] === 'dark', JSON.stringify(left));

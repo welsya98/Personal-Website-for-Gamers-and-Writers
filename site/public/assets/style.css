@@ -343,8 +343,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .error { background: #fdecea; color: #b3261e; padding: 10px 14px; border-radius: 6px; font-size: 14px; }
 .notice { background: var(--soft); padding: 14px 16px; border-radius: 6px; line-height: 1.7; }
 /* 다른 탭에서 로그아웃했다는 안내: 긴 글 아래쪽을 보고 있어도 보이게 화면 위에 붙여 둠 */
-.notice.logout-note { position: sticky; top: 0; z-index: 60; border: 1px solid var(--accent); }
-.logout-note-close { float: right; margin: -4px -6px 0 8px; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 1.3em; line-height: 1; cursor: pointer; }
+/* (메뉴 줄(.side, z-index 50)보다 아래: 스크롤해도 톱니바퀴·메뉴 서랍을 가리지 않음) */
+.notice.logout-note { position: sticky; top: 0; z-index: 40; border: 1px solid var(--accent); }
+.logout-note-close { float: right; min-width: 36px; min-height: 36px; margin: -10px -10px 0 8px; padding: 0; border: 0; background: none; color: inherit; font-size: 1.4em; line-height: 1; cursor: pointer; }
 @media (max-width: 1199px) { .notice.logout-note { top: 56px; } } /* 맨 위 메뉴 줄(56px) 아래에 붙음 */
 .checklist { padding: 0; list-style: none; display: grid; gap: 6px; font-size: 14px; margin: 0 0 24px; }
 .checklist li::before { content: "• "; color: var(--sub); }

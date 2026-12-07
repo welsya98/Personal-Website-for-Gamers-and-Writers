@@ -69,11 +69,12 @@
     return window.siteChanged.some(function (f) { try { return f(); } catch (err) { return false; } });
   }
   /** 이 브라우저에 남아 있는 글 임시 저장본·되살리기용 입력 수 (로그아웃하면 함께 지워짐) */
-  function leftDrafts() {
+  function leftDrafts(except) {
     var n = 0;
     try {
       for (var i = 0; i < localStorage.length; i++) {
         var k = localStorage.key(i);
+        if (k === except) continue;
         if (k && ((/^site-draft-.*-draft$/.test(k) && localStorage.getItem(k)) || /^unsaved-/.test(k))) n++;
       }
     } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
@@ -89,27 +90,52 @@
     var by = e.submitter && e.submitter.dataset.confirm ? e.submitter : e.target;
     var ask = [];
     if (by.dataset && by.dataset.confirm) ask.push(by.dataset.confirm);
-    if (pageChanged()) ask.push('이 화면에 저장하지 않은 내용이 있습니다. 로그아웃하면 이 내용은 사라집니다.');
-    var left = leftDrafts();
+    var changed = pageChanged();
+    if (changed) ask.push('이 화면에 저장하지 않은 내용이 있습니다. 로그아웃하면 이 내용은 사라집니다.');
+    // (이 화면 글의 임시 저장본은 바로 위 "저장하지 않은 내용"과 같은 글이므로 두 번 세지 않음)
+    var wf = document.getElementById('write-form');
+    var left = leftDrafts(changed && wf && wf.dataset.draftKey ? wf.dataset.draftKey + '-draft' : null);
     if (left) ask.push('이 브라우저에 남아 있는 글 임시 저장본·저장하지 못한 내용(' + left + '개)도 함께 지워집니다.');
     if (ask.length && !window.confirm(ask.join('\n\n') + (by.dataset && by.dataset.confirm ? '' : '\n\n로그아웃할까요?'))) { e.preventDefault(); return; }
     pause();
+    keepPrefs();
   });
+  // 로그아웃하면 서버가 이 사이트의 브라우저 저장 공간을 통째로 비움(Clear-Site-Data: 다음 화면이 뜨지 않아도 지워지게)
+  // → 화면 설정(다크 모드·사진 넣기 방식)만 잠깐 쿠키로 옮겨 두었다가 다음 화면에서 되돌림
+  var PREFS = ['theme', 'imgMode'];
+  function keepPrefs() {
+    try {
+      var v = {};
+      PREFS.forEach(function (k) { var x = localStorage.getItem(k); if (x) v[k] = x; });
+      document.cookie = 'site_keep=' + encodeURIComponent(JSON.stringify(v)) + '; Path=/; Max-Age=120; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
+    } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
+  }
+  var keep = /(?:^|;\s*)site_keep=([^;]*)/.exec(document.cookie);
+  if (keep) {
+    document.cookie = 'site_keep=; Path=/; Max-Age=0; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
+    try {
+      var kv = JSON.parse(decodeURIComponent(keep[1])) || {};
+      PREFS.forEach(function (k) { if (typeof kv[k] === 'string' && kv[k].length < 20 && !localStorage.getItem(k)) localStorage.setItem(k, kv[k]); });
+      if (kv.theme === 'dark' || kv.theme === 'light') root.setAttribute('data-theme', localStorage.getItem('theme') || kv.theme);
+    } catch (err) { /* 깨진 값 → 무시 */ }
+  }
   /**
    * 로그아웃하러 떠나는 동안: 편집기가 "저장 안 됨"으로 남아 떠날 때 다시 묻거나 임시 저장본을 새로 쓰지 않게 함
    * (편집기 자동 저장은 "저장 안 됨"일 때만 저장함). 로그아웃은 서버가 마친 뒤 다음 화면에서 정리(아래 site_bye).
    * Esc·중지 등으로 떠나지 못하고 이 화면에 남으면 15초 뒤 원래대로 (자동 저장·떠날 때 묻기가 다시 동작)
    */
+  var paused = [];
   function pause() {
-    var dirtyEds = [];
-    var was = formChanged;
     if (window.siteEditorStop) window.siteEditorStop();
-    if (window.tinymce) tinymce.get().forEach(function (ed) { try { if (ed.isDirty()) { dirtyEds.push(ed); ed.setDirty(false); } } catch (err) { /* 편집기가 이미 닫힘 */ } });
+    if (window.tinymce) tinymce.get().forEach(function (ed) { try { if (ed.isDirty()) { paused.push(ed); ed.setDirty(false); } } catch (err) { /* 편집기가 이미 닫힘 */ } });
     clearTimeout(resumeTimer);
-    resumeTimer = setTimeout(function () {
-      dirtyEds.forEach(function (ed) { try { if (!window.siteDraftsOff) ed.setDirty(true); } catch (err) { /* 편집기가 이미 닫힘 */ } });
-      formChanged = formChanged || was;
-    }, 15000);
+    resumeTimer = setTimeout(resume, 15000);
+  }
+  /** 멈춰 둔 편집기를 다시 "저장 안 됨"으로 (떠나지 않고 남았거나, 그사이 다른 탭에서 로그아웃해 이 탭의 글을 지켜야 할 때) */
+  function resume() {
+    clearTimeout(resumeTimer);
+    paused.forEach(function (ed) { try { ed.setDirty(true); } catch (err) { /* 편집기가 이미 닫힘 */ } });
+    paused = [];
   }
   window.addEventListener('pagehide', function () { clearTimeout(resumeTimer); });
   /**
@@ -147,7 +173,7 @@
   window.addEventListener('storage', function (e) {
     if (e.key !== 'site-logout' || !e.newValue) return;
     var hadEditor = !!(window.tinymce && tinymce.get().length) || !!document.querySelector('#profile-form, #settings-form, #series-form');
-    clearTimeout(resumeTimer);
+    resume(); // (이 탭에서 로그아웃을 눌렀다 취소한 직후라면 글을 다시 "저장 안 됨"으로: 창을 닫을 때 경고가 뜨게)
     draftsOff();
     clearDrafts();
     if (hadEditor && !document.querySelector('.logout-note')) {
@@ -199,8 +225,9 @@
         var note = document.createElement('p');
         note.className = 'notice';
         note.setAttribute('role', 'status');
-        note.textContent = '저장하지 못한 내용(로그인이 끊겼거나 화면이 오래된 경우 등)을 되살렸습니다. 확인한 뒤 다시 저장하세요.';
         form.insertBefore(note, form.firstChild);
+        // (빈 알림 칸을 먼저 넣고 조금 뒤 글을 채움: 화면 읽기 프로그램이 "바뀐 내용"으로 읽어 주게)
+        setTimeout(function () { note.textContent = '저장하지 못한 내용(로그인이 끊겼거나 화면이 오래된 경우 등)을 되살렸습니다. 확인한 뒤 다시 저장하세요.'; }, 100);
       }
     } catch (e) { /* 저장 공간을 못 쓰거나 남겨 둔 내용이 깨짐 → 되살리지 않음 */ }
     if (restoredNow) formChanged = true; // 되살린 내용은 아직 저장되지 않음

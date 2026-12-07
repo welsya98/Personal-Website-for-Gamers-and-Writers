@@ -179,5 +179,8 @@ export async function logout(c) {
 function loggedOut(c) {
   const res = redirect('/', { 'Set-Cookie': clearSessionCookie(isSecure(c.request)) });
   res.headers.append('Set-Cookie', `site_bye=1; Path=/; Max-Age=120; SameSite=Lax${isSecure(c.request) ? '; Secure' : ''}`);
+  // 이 사이트가 브라우저에 남긴 저장 공간(글 임시 저장본·되살리기용 입력·소설 읽던 곳)을 브라우저가 바로 비움
+  // → 로그아웃하고 다음 화면이 뜨기 전에 창을 닫아도 공용 PC 에 남지 않음 (지원하지 않는 브라우저는 위 site_bye 로 다음 화면에서 지움)
+  res.headers.set('Clear-Site-Data', '"storage"');
   return res;
 }
