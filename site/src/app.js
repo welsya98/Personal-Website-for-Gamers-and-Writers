@@ -658,6 +658,7 @@ async function writeForm(c, post = null, errors = []) {
       data-novel-cats="${h(JSON.stringify(novelCats))}">
   <input type="hidden" name="csrf" value="${h(c.csrf)}">
   ${id ? '' : `<input type="hidden" name="submit_id" value="${c.submitTok || randomHex(16)}">`}
+  ${id ? '' : `<input type="hidden" name="created_at_shown" value="${h(dtLocal)}">`}
   <input type="hidden" id="content-field" value="${h(post.content)}">
 
   ${errors.map((e) => `<p class="error">${h(e)}</p>`).join('')}
@@ -762,6 +763,9 @@ async function writeSave(c) {
   const isGame = !!(findCat(c.site, category) || {}).game;
   const rating = parseInt(f.get('rating'), 10) || 0;
   const dt = String(f.get('created_at') ?? '');
+  // 새 글의 작성일 칸에는 글쓰기 화면을 연 시각이 미리 채워져 있음 → 손대지 않았으면 저장하는 지금 시각으로 (오래 쓰다 저장해도 그 시각이 되게)
+  // (같은 새 글을 두 번 보내 이미 저장된 글을 고치게 된 경우엔 처음 저장한 시각 그대로. 고치는 글의 화면에는 이 칸이 없음)
+  const dtUntouched = f.has('created_at_shown') && dt === String(f.get('created_at_shown'));
   const data = {
     category,
     title: s('title', 255),
@@ -774,7 +778,8 @@ async function writeSave(c) {
     no_copy: f.get('no_copy') ? 1 : 0,
     // 작성일 칸을 비웠거나 잘못 적었으면: 새 글은 지금, 고치는 글은 원래 작성일 그대로
     // 작성일 칸은 분까지만 보이므로, 고치는 글에서 분까지 같으면 원래 값(초 포함)을 그대로 → 같은 분에 쓴 글끼리 순서가 바뀌지 않게
-    created_at: !validLocalDateTime(dt) ? (old ? old.created_at : nowKst())
+    // 새 글에서 작성일 칸을 손대지 않았어도 지금
+    created_at: !validLocalDateTime(dt) || dtUntouched ? (old ? old.created_at : nowKst())
       : old && String(old.created_at).slice(0, 16) === dt.replace('T', ' ') ? old.created_at
       : dt.replace('T', ' ') + ':00',
   };

@@ -165,9 +165,7 @@ test('서명 도구(tools)의 wrangler·esbuild·hash-wasm 등 묶는 도구 버
 
 test('서명 도구: 필요한 일반 파일만 새 폴더로 복사하고 최소 설정을 만듦 — build 가 어떤 모양이든 들어가지 않음, 바로가기는 거부', async () => {
   const { prepareBuildDir, BUILD_CONFIG, safeText } = await import('../tools/sign-config.mjs');
-  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync: rf, existsSync, symlinkSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
+  const { mkdirSync, writeFileSync, readFileSync: rf, existsSync, symlinkSync } = await import('node:fs');
   const make = (toml, extra = {}) => {
     const top = tempDir(join(tmpdir(), 'sign-')); const site = join(top, 'site');
     mkdirSync(join(site, 'src', 'sub'), { recursive: true }); mkdirSync(join(site, 'public', 'assets'), { recursive: true });
@@ -209,7 +207,6 @@ test('서명 도구: 필요한 일반 파일만 새 폴더로 복사하고 최�
   }
   {
     const { top, site, dest } = make(base);
-    const { rmSync } = await import('node:fs');
     rmSync(join(site, 'wrangler.toml')); writeFileSync(join(outside, 'w.toml'), base); symlinkSync(join(outside, 'w.toml'), join(site, 'wrangler.toml'));
     assert.throws(() => prepareBuildDir(top, dest), /일반 파일이 아닙니다/);
     const t2 = make(base); rmSync(join(t2.site, 'src'), { recursive: true }); symlinkSync(outside, join(t2.site, 'src'));
@@ -272,7 +269,7 @@ test('normColor: 색상 코드 정리', () => {
 // ---------- 릴리스 서명·파일 목록 (site/src/release.js, tools/) ----------
 import { generateKeyPairSync, sign as edSign } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync as wf, readFileSync as rf } from 'node:fs';
+import { writeFileSync as wf, readFileSync as rf } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { verifySignature, sha256Hex, compareVersions, checkManifest } from '../site/src/release.js';
@@ -698,11 +695,13 @@ test('PNG: 그림 청크의 길이가 망가져 뒤의 EXIF·끝 표시까지 �
   assert.ok(out === null || !Buffer.from(out).includes(Buffer.from('GPS-SECRET')));
 });
 
-test('PNG: 확인값이 틀린 글·EXIF 청크는 거절, 작은 남길 청크의 확인값이 틀리면 뒤에 메타데이터가 없을 때만 받음', () => {
+test('PNG: 확인값만 틀린 글·EXIF 청크는 (바로 뒤가 온전한 청크면) 지우고 받음, 경계가 어긋났으면 거절 / 작은 남길 청크의 확인값이 틀리면 뒤에 메타데이터가 없을 때만 받음', () => {
   const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const ihdr = pngChunk('IHDR', Buffer.alloc(13)), idat = pngChunk('IDAT', Buffer.alloc(50, 7)), iend = pngChunk('IEND', Buffer.alloc(0));
   const text = pngChunk('tEXt', Buffer.from('Comment\0hello', 'latin1')); text[text.length - 1] ^= 1;
-  assert.equal(stripMetadata(new Uint8Array(Buffer.concat([sig, ihdr, text, idat, iend])), 'png'), null);
+  assert.equal(sha(stripMetadata(new Uint8Array(Buffer.concat([sig, ihdr, text, idat, iend])), 'png')), sha(Buffer.concat([sig, ihdr, idat, iend])));
+  const shortText = Buffer.from(text); shortText.writeUInt32BE(10, 0); // 길이가 모자라게 망가짐 → 뒤가 청크 머리가 아님
+  assert.equal(stripMetadata(new Uint8Array(Buffer.concat([sig, ihdr, shortText, idat, iend])), 'png'), null);
   const phys = pngChunk('pHYs', Buffer.alloc(9, 1)); phys[phys.length - 1] ^= 1;
   const plain = new Uint8Array(Buffer.concat([sig, ihdr, phys, idat, iend]));
   assert.ok(stripMetadata(plain, 'png')); // 흔적이 없으면 받음
@@ -710,12 +709,41 @@ test('PNG: 확인값이 틀린 글·EXIF 청크는 거절, 작은 남길 청크�
   assert.equal(stripMetadata(new Uint8Array(withExif), 'png'), null);
 });
 
-test('JPEG: EXIF·XMP 가 아닌 APP1(이름이 살짝 다른 EXIF 등)도 지움', () => {
+test('JPEG: EXIF·XMP 가 아닌 APP1(이름이 다른 정보 블록)도 지움', () => {
   const jpg = Buffer.from(fixture('clean.jpg'));
-  const body = Buffer.from('EXIF\0\0MM\0*GPS-SECRET', 'latin1');
+  const body = Buffer.from('Exf1\0\0MM\0*GPS-SECRET', 'latin1');
   const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0, body.length + 2]), body]);
   const out = stripMetadata(new Uint8Array(Buffer.concat([jpg.subarray(0, 2), app1, jpg.subarray(2)])), 'jpg');
   assert.equal(sha(out), sha(jpg));
+});
+
+test('JPEG: EXIF 안에 따로 넣은 XMP·IPTC 값도 지우고, 미리보기 뒤에 이어진 칸(IFD2)이 있으면 EXIF 를 버림 / 대소문자만 다른 EXIF 이름은 EXIF 로 처리', () => {
+  const jpg = Buffer.from(fixture('clean.jpg'));
+  // TIFF(큰 끝): IFD0 = 방향(0x0112) + 지정한 태그 하나 → 값은 IFD0 뒤에
+  const tiff = (tag, val, ifd1 = null) => {
+    const ifd0 = 8, n = 2, valAt = ifd0 + 2 + n * 12 + 4;
+    const ifd1At = valAt + val.length;
+    const t = Buffer.alloc(ifd1At + (ifd1 ? ifd1.length : 0));
+    t.write('MM\0*', 0, 'latin1'); t.writeUInt32BE(ifd0, 4); t.writeUInt16BE(n, ifd0);
+    t.writeUInt16BE(0x0112, ifd0 + 2); t.writeUInt16BE(3, ifd0 + 4); t.writeUInt32BE(1, ifd0 + 6); t.writeUInt16BE(6, ifd0 + 10); // 방향: 90도
+    t.writeUInt16BE(tag, ifd0 + 14); t.writeUInt16BE(7, ifd0 + 16); t.writeUInt32BE(val.length, ifd0 + 18); t.writeUInt32BE(valAt, ifd0 + 22);
+    t.writeUInt32BE(ifd1 ? ifd1At : 0, ifd0 + 2 + n * 12);
+    val.copy(t, valAt); if (ifd1) ifd1.copy(t, ifd1At);
+    return t;
+  };
+  const withApp1 = (name, t) => { const body = Buffer.concat([Buffer.from(name, 'latin1'), t]); return Buffer.concat([jpg.subarray(0, 2), Buffer.from([0xff, 0xe1, body.length + 2 >> 8, (body.length + 2) & 255]), body, jpg.subarray(2)]); };
+  const xmp = Buffer.from('<x:xmpmeta><exif:GPSLatitude>37,30N</exif:GPSLatitude></x:xmpmeta>', 'latin1');
+  for (const tag of [0x02bc, 0x83bb, 0x8649]) {
+    const out = Buffer.from(stripMetadata(new Uint8Array(withApp1('Exif\0\0', tiff(tag, xmp))), 'jpg'));
+    assert.ok(!out.includes(Buffer.from('GPSLatitude')) && out.includes(Buffer.from('Exif\0\0MM')), tag.toString(16)); // EXIF(방향)은 남김
+  }
+  // IFD1(빈 칸) 뒤에 IFD2 가 이어지면 EXIF 를 통째로 버림
+  const ifd1 = Buffer.alloc(6); ifd1.writeUInt32BE(1, 2); // 항목 0개 + 다음 칸 위치(0 이 아님)
+  const out2 = Buffer.from(stripMetadata(new Uint8Array(withApp1('Exif\0\0', tiff(0x010e, Buffer.from('a photo title here'), ifd1))), 'jpg'));
+  assert.equal(sha(out2), sha(jpg));
+  // 'EXIF\0\0' 으로 적은 EXIF: 위치 정보만 지우고 남김
+  const out3 = Buffer.from(stripMetadata(new Uint8Array(withApp1('EXIF\0\0', tiff(0x02bc, xmp))), 'jpg'));
+  assert.ok(!out3.includes(Buffer.from('GPSLatitude')) && out3.includes(Buffer.from('EXIF\0\0MM')));
 });
 
 test('GIF: 끝이 잘린 파일의 주석 확장은 남기지 않고, 잘린 그림은 남김', () => {
@@ -840,8 +868,7 @@ test('서명 도구: .assetsignore 는 이름만 (패턴·줄 앞 공백은 wran
 test('서명 도구: 정적 파일 목록은 wrangler 와 같은 규칙 (이름이 같은 폴더는 그 안까지 빼고, 맨 위 _redirects 는 늘 뺌)', async () => {
   const { listAssets } = await import('../tools/sign-config.mjs');
   const { mkdirSync, writeFileSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join, relative, sep } = await import('node:path');
+  const { relative, sep } = await import('node:path');
   const pub = tempDir(join(tmpdir(), 'assets-'));
   mkdirSync(join(pub, 'vendor')); mkdirSync(join(pub, 'assets')); mkdirSync(join(pub, 'sub'));
   for (const p of ['a.js', '_headers', '_redirects', '.assetsignore', 'vendor/x.js', 'assets/b.css', 'sub/_redirects']) writeFileSync(join(pub, p), 'x');
@@ -871,7 +898,6 @@ test('서명 도구: 저장소의 실제 정적 파일 수가 update.json 을 �
   const n = listAssets(pub, ai.names).length;
   // 폴더 안의 모든 파일에서 .assetsignore 에 적힌 맨 위 파일(_headers·.assetsignore 등)만 뺀 수와 같아야 함
   const { readdirSync, lstatSync, existsSync } = await import('node:fs');
-  const { join } = await import('node:path');
   const all = (d) => readdirSync(d).reduce((sum, x) => sum + (lstatSync(join(d, x)).isDirectory() ? all(join(d, x)) : 1), 0);
   const ignored = [...ai.names].filter((x) => existsSync(join(pub, x)) && !lstatSync(join(pub, x)).isDirectory()).length;
   assert.ok(ignored >= 2); // (적어도 _headers·.assetsignore 둘)
@@ -889,9 +915,7 @@ test('서명 도구: main 의 기록에 든 커밋인지 (GitHub compare/<커밋
 
 test('서명 도구: 버전·저장소·커밋 정보가 이상한 update.json 은 인터넷에 묻기 전에 거부', async () => {
   const { spawnSync } = await import('node:child_process');
-  const { mkdtempSync, writeFileSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
+  const { writeFileSync } = await import('node:fs');
   const dir = tempDir(join(tmpdir(), 'signtool-'));
   writeFileSync(join(dir, 'k.pem'), 'not a key');
   const runWith = (m) => {

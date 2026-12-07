@@ -302,6 +302,10 @@ export async function handleComment(c) {
     const mine48 = cm.ip48 == null && cm.ip_hash === await ipHash(c.request, salt, 'comment', 48);
     const keys = [[ip, FAIL_LIMIT], [ip48, FAIL_LIMIT_48], ...(cm.ip_hash === ip || mine48 ? [] : [['c:' + id, FAIL_LIMIT_ONE]])];
     const since = minutesAgo(RATE_WINDOW_MIN);
+    // 먼저 읽기만 해서 이미 한도에 닿았으면 아무것도 쓰지 않고 거절
+    // (잠긴 뒤에도 계속 보내는 요청이 매번 기록을 쓰고 지워 D1 의 하루 쓰기 한도를 바닥내지 못하게. 읽기 한도는 훨씬 넉넉함)
+    const pre = await db.batch(keys.map(([k]) => db.prepare('SELECT COUNT(*) AS n FROM comment_fails WHERE ip_hash = ? AND created_at >= ?').bind(k, since)));
+    if (keys.some(([, limit], i) => pre[i].results[0].n >= limit)) return 'locked';
     const res = await db.batch([
       ...keys.map(([k]) => db.prepare('INSERT INTO comment_fails (ip_hash, created_at) VALUES (?, ?) RETURNING rowid AS id').bind(k, now)),
       db.prepare('DELETE FROM comment_fails WHERE created_at < ?').bind(minutesAgo(60)),

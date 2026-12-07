@@ -181,5 +181,5 @@ export function assetExt(path) {
 }
 
 /** 서명 도구가 아는 선택지 (잘못 친 선택지를 조용히 넘기지 않게) */
-export const SIGN_FLAGS = ['--no-rebuild', '--skip-worker-hash', '--check-only', '--allow-old-commit'];
+const SIGN_FLAGS = ['--no-rebuild', '--skip-worker-hash', '--check-only', '--allow-old-commit'];
 export const unknownFlags = (args) => args.filter((a) => a.startsWith('-') && !SIGN_FLAGS.includes(a));

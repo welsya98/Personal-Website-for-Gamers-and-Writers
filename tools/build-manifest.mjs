@@ -3,7 +3,7 @@
 // 정적 파일(site/public)마다 경로·크기·SHA-256 을, 묶은 서버 코드(worker.js)의 SHA-256 을 적음.
 // 이 파일에 배포자가 서명하면(sign-release.mjs), 사이트는 받아 온 파일의 지문이 여기 적힌 것과 같을 때만 씀
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync, existsSync } from 'node:fs';
 import { join, relative, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';

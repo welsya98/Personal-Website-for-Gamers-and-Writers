@@ -812,6 +812,22 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   }, DIARY);
   const dateRow = d1("SELECT created_at FROM posts WHERE title = '날짜 시험'");
   check('없는 날짜는 받지 않음', /\/post\?id=\d+/.test(badDate) && !dateRow.includes('2026-13') && /"created_at": "\d{4}-\d{2}-\d{2} /.test(dateRow), dateRow.replace(/\s+/g, ' ').slice(0, 120));
+  // 새 글: 작성일 칸에 미리 채워진 값(글쓰기 화면을 연 시각)을 그대로 두면 저장하는 지금 시각, 직접 바꾸면 그 값
+  {
+    const shownField = await A.locator('input[name=created_at_shown]').count();
+    await A.evaluate(async (cat) => {
+      for (const [title, dt] of [['날짜 그대로', '2020-01-01T09:00'], ['날짜 바꿈', '2020-01-02T09:00']]) {
+        const fd = new FormData();
+        fd.append('csrf', document.querySelector('input[name=csrf]').value);
+        fd.append('category', cat); fd.append('title', title); fd.append('content', '<p>x</p>');
+        fd.append('created_at', dt); fd.append('created_at_shown', '2020-01-01T09:00');
+        await fetch('/write', { method: 'POST', body: fd });
+      }
+    }, DIARY);
+    const kept = d1("SELECT created_at FROM posts WHERE title = '날짜 그대로'"), changed = d1("SELECT created_at FROM posts WHERE title = '날짜 바꿈'");
+    check('새 글 작성일: 손대지 않았으면 저장한 시각, 바꿨으면 그 값', shownField === 1 && !kept.includes('2020-') && /"created_at": "\d{4}-/.test(kept) && changed.includes('2020-01-02 09:00:00'),
+      (kept + changed).replace(/\s+/g, ' ').slice(0, 200));
+  }
 
   // ---------- 18. 휴대폰용 중간 크기 사진(srcset) ----------
   const midUp = await A.evaluate(async ([b64, token]) => {

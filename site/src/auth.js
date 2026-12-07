@@ -57,7 +57,7 @@ const PW_CHANGE_BUCKET = 'pwchange';
 /**
  * 관리자 비밀번호 확인 + 시도 제한 (로그인·비밀번호 변경 공통).
  * bucket(시도 횟수를 세는 칸)에서 10분 안에 5번 틀리면 10분 동안 맞혀 보지 못함. 틀리면 1초 쉼(무작위 대입을 느리게)
- * 순서: ① 이번 시도를 먼저 기록하고 ② 그 기록까지 포함해 세고 ③ 5번 안쪽일 때만 비밀번호를 확인 (맞으면 기록 지움).
+ * 순서: ⓪ 읽기만 해서 이미 잠겼거나 한도에 닿았으면 쓰지 않고 거절, ① 이번 시도를 먼저 기록하고 ② 그 기록까지 포함해 세고 ③ 5번 안쪽일 때만 비밀번호를 확인 (맞으면 기록 지움).
  *   → 같은 곳에서 수십 개를 동시에 보내도 각 요청이 앞선 요청의 기록을 보게 되어(D1 은 쓰기를 차례로 처리), 5번까지만 확인함.
  *     (먼저 세고 나중에 기록하면, 동시에 들어온 요청이 모두 "아직 0번"을 읽고 통과해 버림)
  *   5번째로 틀리면 잠금 표시('lock:' + bucket)를 남김 → 5번째로 틀린 때부터 10분 동안 잠김 (안내 문구 그대로.
@@ -70,6 +70,15 @@ async function checkAdminPassword(c, password, bucket, trusted = false) {
   const now = Math.floor(Date.now() / 1000);
   const since = now - LOGIN_LOCK_SEC;
   const lockKey = 'lock:' + bucket;
+  // 먼저 읽기만 해서 이미 잠겼거나 한도에 닿았으면 아무것도 쓰지 않고 거절
+  // (잠긴 뒤에도 계속 보내는 요청이 매번 기록을 쓰고 지워 D1 의 하루 쓰기 한도를 바닥내지 못하게. 그러면 관리자도 글을 저장하지 못함)
+  const [preCount, preAll, preLock] = await db.batch([
+    db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(bucket, since),
+    db.prepare("SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash != ? AND ip_hash NOT LIKE 'lock:%' AND t >= ?").bind(PW_CHANGE_BUCKET, since),
+    db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(lockKey, since),
+  ]);
+  if (preLock.results[0].n > 0 || preCount.results[0].n >= LOGIN_MAX_FAILS
+    || (bucket !== PW_CHANGE_BUCKET && !trusted && preAll.results[0].n >= LOGIN_GLOBAL_MAX)) return { ok: false, wasLocked: true, left: 0 };
   const [mine, , counted, all, lock] = await db.batch([
     db.prepare('INSERT INTO login_fails (ip_hash, t) VALUES (?, ?) RETURNING rowid AS id').bind(bucket, now),
     db.prepare('DELETE FROM login_fails WHERE t < ?').bind(since - 3600), // 오래된 기록 정리

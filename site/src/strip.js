@@ -6,7 +6,7 @@
 // - GIF : 덧붙은 정보 블록(XMP 등 응용 프로그램 확장·주석)을 지움. 움직이는 GIF 의 반복 설정(NETSCAPE2.0 등)·색 프로필은 남김
 // - JPEG·PNG 의 그림이 끝난 뒤에 덧붙은 내용(휴대폰의 모션 포토 영상·두 번째 사진 등)은 잘라 냄 (거기에 위치 정보가 따로 있을 수 있음)
 // 파일 구조를 끝까지 읽지 못하면(구조가 이상하거나 잘린 파일): 파일 전체에서 메타데이터 표시(Exif·XMP 등)를 찾아,
-// 보이면 null → 업로드를 거절 (위치 정보가 남은 채 저장되지 않게), 없으면 원본 그대로
+// 보이면 null → 업로드를 거절 (위치 정보가 남은 채 저장되지 않게), 없으면 원본 그대로 (또는 읽지 못한 뒤쪽만 잘라 냄)
 // 지울 것이 없으면 사본을 만들지 않고 원본을 그대로 돌려줌 (큰 사진을 올릴 때 메모리를 아낌: Workers 메모리 한도 128MB)
 // 가볍게: 파일은 앞에서부터 한 번만 읽고, 남길 부분은 이어 붙은 구간끼리 합쳐 기록함.
 //   조각이 비정상적으로 많은 파일(일부러 만든 파일)은 처리 시간·메모리를 쓰지 않도록 null (업로드 거절)
@@ -148,7 +148,10 @@ function stripJpeg(b) {
       i = next;
       continue;
     }
-    if (marker === 0xe1 && ascii(payload, 0, 5) === 'Exif\0') { // 보통 'Exif\0\0' (둘째 0 대신 FF 를 쓰는 드문 프로그램도 있음)
+    // 보통 'Exif\0\0' (둘째 0 대신 FF 를 쓰는 드문 프로그램도 있음). 대소문자만 다르게 적은 'EXIF\0\0'·'exif\0\0' 도 같은 EXIF 로 봄
+    // (뒤에 TIFF 머리(II*\0 / MM\0*)가 바로 이어질 때만. 이름이 아예 다른 APP1 은 아래에서 통째로 지움)
+    if (marker === 0xe1 && (ascii(payload, 0, 5) === 'Exif\0'
+      || (ascii(payload, 0, 4).toLowerCase() === 'exif' && payload[4] === 0 && payload[5] === 0 && /^(II\*\0|MM\0\*)$/.test(ascii(payload, 6, 10))))) {
       const clean = b.slice(i, end); // 복사본에서 GPS만 지움 (EXIF 블록은 최대 64KB 라 복사해도 가벼움)
       const r = removeExifGps(clean.subarray(4 + 6));
       if (r !== 0) changed = true;
@@ -195,7 +198,7 @@ function scanEnd(b, j, scan) {
   }
 }
 
-/** TIFF(EXIF) 안의 GPS IFD·미리보기 사진(IFD1)을 0으로 덮어씀. 지웠으면 1, 둘 다 없으면 0, 구조가 이상하면 -1 */
+/** TIFF(EXIF) 안의 GPS IFD·미리보기 사진(IFD1)·MakerNote·XMP/IPTC 값을 0으로 덮어씀. 지웠으면 1, 둘 다 없으면 0, 구조가 이상하면 -1 */
 function removeExifGps(t) {
   if (t.length < 8) return -1;
   const le = ascii(t, 0, 2) === 'II';
@@ -260,6 +263,17 @@ function removeExifGps(t) {
     }
     found = 1;
   }
+  // EXIF 안에 따로 넣어 둔 XMP(0x02BC)·IPTC(0x83BB)·Photoshop 정보(0x8649): 위치·작성자 정보가 들어 있을 수 있어 내용을 지움
+  // (포토샵·TIFF 계열 프로그램이 넣음. 4바이트 이하로 항목 안에 든 값은 정보가 될 수 없어 그대로)
+  for (const [at, n] of exOk ? [[ifd0, n0], [ex, nx]] : [[ifd0, n0]]) {
+    for (let k = 0; k < n; k++) {
+      const e = at + 2 + k * 12, tag = u16(e);
+      if (tag !== 0x02bc && tag !== 0x83bb && tag !== 0x8649) continue;
+      const [vo, vl] = where(e);
+      if (vl > 4 && !wipe(vo, vl)) return -1; // 지울 수 없는 자리(블록 밖 등)면 EXIF 를 통째로 버림
+      found = 1;
+    }
+  }
   // 미리보기 사진(IFD1): 편집 프로그램이 새로 만들지 않았으면 잘라 내거나 흐리게 하기 전 원본 모습이 남아 있을 수 있어 지움
   //  - JPEG 미리보기(0x0201 위치·0x0202 길이)와 압축하지 않은 미리보기(0x0111 조각 위치들·0x0117 조각 길이들) 모두
   const nextAt = ifd0 + 2 + n0 * 12;
@@ -271,6 +285,7 @@ function removeExifGps(t) {
     const end1 = ifd1 + 2 + n1 * 12 + 4;
     if (end1 > t.length || keep.some(([a, b]) => ifd1 < b && end1 > a)) return -1;
     if (tagIn(ifd1, n1, 0x8825) || tagIn(ifd1, n1, 0x8769)) return -1; // 미리보기 칸에 위치 정보·촬영 정보 포인터가 있는 이상한 파일
+    if (u32(end1 - 4) !== 0) return -1; // 미리보기 뒤에 또 다른 칸(IFD2: 두 번째 미리보기 등)이 이어짐: 따라가 지우지 않으므로 EXIF 를 버림
     if (n1) {
       const jpg = tagIn(ifd1, n1, 0x0201), jlen = tagIn(ifd1, n1, 0x0202);
       if (jpg && !(jlen && wipe(u32(jpg + 8), num(jlen, 0)))) return -1; // 길이를 모르거나 지울 수 없으면 EXIF 를 통째로 버림
@@ -294,8 +309,8 @@ function removeExifGps(t) {
 
 // ---------- PNG ----------
 const PNG_DROP = new Set(['eXIf', 'exIf', 'zxIf', 'tEXt', 'zTXt', 'iTXt', 'caBX', 'tIME']); // caBX: C2PA(콘텐츠 인증 정보, 촬영 위치 등이 들어 있을 수 있음), tIME: 저장한 시각
-/** from 뒤에 글·EXIF 청크의 머리가 있는지: 이름 앞 4바이트가 청크 길이로 그럴듯할 때만 (그림 데이터 속의 우연한 네 글자에 속지 않게) */
 const PNG_AHEAD = ['eXIf', 'exIf', 'zxIf', 'tEXt', 'zTXt', 'iTXt', 'caBX'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
+/** from 뒤에 글·EXIF 청크의 머리가 있는지: 이름 앞 4바이트가 청크 길이로 그럴듯할 때만 (그림 데이터 속의 우연한 네 글자에 속지 않게) */
 function pngDropAhead(b, from, to = b.length) {
   for (const sig of PNG_AHEAD) {
     for (let k = b.indexOf(sig[0], Math.max(from, 4)); k >= 0 && k < to; k = b.indexOf(sig[0], k + 1)) {
@@ -319,7 +334,16 @@ function crcOk(b, i, end) { // 청크 [i, end) 의 이름 + 데이터 확인값�
 }
 // 표준 청크 이름: 확인값을 따지지 않는 큰 그림 데이터 청크라도 이 이름이면 제자리에서 읽은 것으로 봄
 const PNG_KNOWN = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'cHRM', 'gAMA', 'iCCP', 'sBIT', 'sRGB', 'cICP', 'mDCV', 'cLLI', 'bKGD', 'hIST', 'pHYs', 'sPLT', 'acTL', 'fcTL', 'fdAT', 'oFFs', 'pCAL', 'sCAL', 'sTER', 'gIFg', 'dSIG']);
-const PNG_CRC_MAX = 256 * 1024; // 남기는 청크는 이보다 작을 때만 확인값을 계산 (큰 그림 데이터까지 계산하면 느림)
+const PNG_CRC_MAX = 256 * 1024; // 청크가 이보다 작을 때만 확인값을 계산 (큰 청크까지 계산하면 느림: 무료 요금제는 요청마다 CPU 10ms)
+// at 에서 온전한 청크가 시작하는지: 아는 이름 + 파일 안에서 끝남 + (작으면) 확인값까지 맞음. 파일 끝에 딱 닿아도 됨
+function pngChunkAt(b, at) {
+  if (at === b.length) return true;
+  if (at + 12 > b.length) return false;
+  const len = ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
+  const end = at + 12 + len, type = ascii(b, at + 4, at + 8);
+  if (end > b.length || !(PNG_KNOWN.has(type) || PNG_DROP.has(type))) return false;
+  return len > PNG_CRC_MAX || crcOk(b, at, end);
+}
 function stripPng(b) {
   if (ascii(b, 1, 4) !== 'PNG') return b;
   const out = collector(b);
@@ -349,8 +373,9 @@ function stripPng(b) {
     // eXIf: EXIF, exIf·zxIf: 예전 프로그램(ImageMagick 등)이 쓰던 EXIF, tEXt·zTXt·iTXt: 글(XMP 포함), caBX: C2PA
     if (drop) {
       // 버리는 청크의 길이가 망가졌다면(모자라거나 넘치게) 그 뒤를 어긋나게 읽어, 남은 글·EXIF 내용을 그림 데이터로 착각해 남길 수 있음
-      // → 확인값이 맞지 않으면 거절 (정상 파일은 늘 맞음)
-      if (!crcOk(b, i, end)) return null;
+      // → 확인값이 맞으면 경계가 맞음. 확인값이 틀렸거나(값만 잘못 적은 프로그램도 있음) 너무 커서 계산하지 않았으면,
+      //   바로 뒤에서 온전한 청크가 시작할 때만 경계가 맞다고 봄. 아니면 거절
+      if (!(len <= PNG_CRC_MAX && crcOk(b, i, end)) && !pngChunkAt(b, end)) return null;
       changed = true;
       scanFrom = end;
     } else {
