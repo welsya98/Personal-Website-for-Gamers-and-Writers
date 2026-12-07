@@ -694,7 +694,8 @@ async function startServer() {
 
   // ---------- 20. 로그인 시도 제한: 동시에 여러 번 보내도 5번까지만 비밀번호를 확인 ----------
   d1('DELETE FROM login_fails');
-  const bruteCtx = await b.newContext({ userAgent: UA });
+  // (다른 곳에서 온 것처럼: 앞의 시험들이 같은 곳에서 로그인을 많이 해, 빠른 PC 에서는 1분 횟수 제한(20번)에 걸릴 수 있음)
+  const bruteCtx = await b.newContext({ userAgent: UA, extraHTTPHeaders: { 'CF-Connecting-IP': '198.51.100.20' } });
   const tries = await Promise.all(Array.from({ length: 12 }, (_, i) => bruteCtx.request.post(B + '/login', { form: { password: 'wrong-' + i, next: '/' } }).then((x) => x.text())));
   const checked = tries.filter((t) => /번 더 틀리면|5번 틀렸습니다/.test(t)).length;
   const locked = tries.filter((t) => t.includes('로그인 시도가 너무 많습니다')).length;
