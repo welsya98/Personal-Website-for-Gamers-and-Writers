@@ -327,12 +327,12 @@
         setTimeout(function () {
           if (!restoredNow && /-new$/.test(form.dataset.draftKey) && !form.querySelector('.error') && !contentField.value && editor.getContent() && !form.elements.title.value) {
             var note = document.createElement('p');
-            note.className = 'notice';
+            note.className = 'notice draft-note';
             note.setAttribute('role', 'status');
             // (임시 저장본이 이 브라우저에 남아 있으므로 로그아웃할 때 "남은 임시 저장본"으로 알림. "저장 안 됨"으로 두면 열 때마다 떠날 때 묻고
             //  다시 저장되어 24시간이 지나도 사라지지 않음)
             form.insertBefore(note, form.firstChild);
-            setTimeout(function () { note.textContent = '예전에 쓰던 글의 본문(임시 저장본)을 되살렸습니다. 제목·카테고리 등은 다시 입력해 주세요. 필요 없으면 본문을 지우세요.'; }, 100);
+            setTimeout(function () { note.textContent = '임시 저장글을 불러왔습니다.'; }, 100);
           }
         }, 0);
         if (window.siteSyncCategory) window.siteSyncCategory();

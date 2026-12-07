@@ -846,6 +846,8 @@ async function startServer() {
       await T.goto(B + '/write');
       await T.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized && tinymce.get('editor-area').getContent().includes('되살릴 본문'));
       await T.waitForSelector('#write-form .notice[role=status]');
+      const drNote = await T.waitForFunction(() => (document.querySelector('#write-form .notice.draft-note') || {}).textContent, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => '');
+      check('예전 본문을 불러오면 짧은 안내 ("임시 저장글을 불러왔습니다.")', drNote === '임시 저장글을 불러왔습니다.', drNote);
       const dirtyNow = await T.evaluate(() => tinymce.get('editor-area').isDirty());
       let msg = '';
       T.once('dialog', (d) => { msg = d.message(); d.dismiss(); });
