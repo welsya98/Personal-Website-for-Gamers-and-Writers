@@ -191,6 +191,20 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     });
     check('방문자: 우클릭 금지 글의 사진 크게 보기 창도 우클릭 막힘', lbBlocked);
     await V.keyboard.press('Escape');
+    // 키보드로도 사진을 크게 볼 수 있음: Tab 으로 사진에 초점 → Enter 로 열기 → Esc 로 닫으면 그 사진으로 초점이 돌아옴
+    {
+      const kb = await V.evaluate(() => { const i = document.querySelector('.entry img'); return [i.tabIndex, i.getAttribute('role'), /사진 크게 보기$/.test(i.getAttribute('aria-label') || '')]; });
+      await V.focus('.entry img');
+      await V.keyboard.press('Enter');
+      const opened = await V.evaluate(() => [document.querySelector('.lightbox').classList.contains('open'), document.activeElement.className]);
+      await V.keyboard.press('Escape');
+      const closedState = await V.evaluate(() => [document.querySelector('.lightbox').classList.contains('open'), document.activeElement === document.querySelector('.entry img')]);
+      await V.keyboard.press(' ');
+      const spaceOpen = await V.evaluate(() => document.querySelector('.lightbox').classList.contains('open'));
+      await V.keyboard.press('Escape');
+      check('키보드로 사진 크게 보기: 초점이 가고(Tab), Enter·Space 로 열리고, Esc 로 닫으면 그 사진으로 돌아옴',
+        kb[0] === 0 && kb[1] === 'button' && kb[2] && opened[0] && opened[1] === 'lb-close' && !closedState[0] && closedState[1] && spaceOpen, JSON.stringify([kb, opened, closedState, spaceOpen]));
+    }
     await V.goto(B + '/list?cat=' + DIARY);
     check('방문자: 우클릭 금지 글은 목록에 본문 요약이 나오지 않음', !(await V.content()).includes('퍼 가지 마세요'));
     await A.goto(B + '/post?id=' + ncId);
@@ -612,12 +626,12 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
 
   // ---------- 9. 작품 정보 편집 (이름 바꾸기) ----------
   // (이름을 바꾸면 회차들의 "같은 화면 다시 저장" 표시도 지움: 예전 새 글 화면에서 다시 저장해도 옛 작품명으로 덮어쓰지 않게)
-  d1(`UPDATE posts SET submit_tok = 'ab' || id WHERE category = '${NOVEL}' AND series = '은빛 도서관'`);
+  d1(`UPDATE posts SET submit_tok = 'zz-test-' || id WHERE category = '${NOVEL}' AND series = '은빛 도서관'`);
   await A.goto(B + `/series/edit?cat=${NOVEL}&series=` + encodeURIComponent('은빛 도서관'));
   await A.fill('input[name=name]', '은빛 도서관의 사서'); await A.selectOption('select[name=status]', '완결');
   await Promise.all([A.waitForNavigation(), A.click('#series-form button[type=submit]')]);
   check('작품명 바꾸기 → 모든 회차 반영·완결 표시', (await A.content()).includes('은빛 도서관의 사서') && (await A.content()).includes('완결') && await A.locator('.nv-toc li').count() === 2);
-  const leftTok = JSON.parse(d1(`SELECT COUNT(*) AS n FROM posts WHERE submit_tok LIKE 'ab%'`))[0].results[0].n;
+  const leftTok = JSON.parse(d1(`SELECT COUNT(*) AS n FROM posts WHERE submit_tok LIKE 'zz-test-%'`))[0].results[0].n;
   check('작품명 바꾸기 → 회차들의 "같은 화면 다시 저장" 표시도 지움', leftTok === 0, String(leftTok));
 
 

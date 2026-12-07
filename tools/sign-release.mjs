@@ -209,7 +209,9 @@ if (noRebuild) {
     const withCf = manifest.assets.some((a) => a.cf !== undefined);
     const blake3 = withCf ? createRequire(join(TOOLS, 'package.json'))('hash-wasm').blake3 : null; // 이 tools 폴더의 것
     const files = new Map();
-    for (const p of listAssets(pub, ai.names)) {
+    let assetFiles;
+    try { assetFiles = listAssets(pub, ai.names); } catch (e) { fail(`❌ 서명하지 않았습니다: ${e.message}`); }
+    for (const p of assetFiles) {
       const b = readFileSync(p);
       const path = '/' + relative(pub, p).split(sep).join('/');
       files.set(path, { size: b.length, sha: sha(b), cf: withCf ? (await blake3(b.toString('base64') + assetExt(path))).slice(0, 32) : undefined });

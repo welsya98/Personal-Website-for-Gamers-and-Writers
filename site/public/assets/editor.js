@@ -329,8 +329,7 @@
         // 편집기가 뜨기 전에 다른 탭에서 이미 로그아웃했으면, 이 편집기도 임시 저장을 남기지 않게 (site.js)
         if (window.siteDraftsOff && window.siteDraftsHook) window.siteDraftsHook(editor);
         bySelf = true;
-        restoreUnsaved(editor); // (저장하지 못한 글 되살리기: 안내는 그쪽에서)
-        bySelf = false;
+        try { restoreUnsaved(editor); } finally { bySelf = false; } // (저장하지 못한 글 되살리기: 안내는 그쪽에서)
         // 입력 오류로 되돌아온 화면: 보낸 내용이 화면에 있지만 아직 저장되지 않음 → 떠날 때·로그아웃할 때 묻게
         if (form.querySelector('.error')) { fieldsChanged = true; editor.setDirty(true); }
         // 창 크기·방향이 바뀌어 맨 위 메뉴 줄이 생기거나 없어지면 도구 막대가 붙는 자리도 따라 바꿈
@@ -599,6 +598,11 @@
     if (!window.siteDraftsOff) {
       // 지금 보내는 본문을 그대로 직접 써 둠. 편집기의 storeDraft 는 본문을 고쳤을 때만 쓰므로, 제목만 고쳐 저장하면
       // 예전에 버린 임시 저장본이 그대로 남아 "저장하지 못한 글"로 되살아나 진짜 글을 덮어쓸 수 있음
+      // (먼저 예전 것을 지움: 저장 공간이 가득 차 새로 쓰지 못해도 예전에 버린 본문이 남아 있지 않게)
+      try {
+        localStorage.removeItem(form.dataset.draftKey + '-draft');
+        localStorage.removeItem(form.dataset.draftKey + '-time');
+      } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
       try {
         if (contentField.value) {
           localStorage.setItem(form.dataset.draftKey + '-draft', contentField.value);

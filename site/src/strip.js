@@ -294,9 +294,9 @@ function removeExifGps(t) {
 const PNG_DROP = new Set(['eXIf', 'exIf', 'zxIf', 'tEXt', 'zTXt', 'iTXt', 'caBX', 'tIME']); // caBX: C2PA(콘텐츠 인증 정보, 촬영 위치 등이 들어 있을 수 있음), tIME: 저장한 시각
 /** from 뒤에 글·EXIF 청크의 머리가 있는지: 이름 앞 4바이트가 청크 길이로 그럴듯할 때만 (그림 데이터 속의 우연한 네 글자에 속지 않게) */
 const PNG_AHEAD = ['eXIf', 'exIf', 'zxIf', 'tEXt', 'zTXt', 'iTXt', 'caBX'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
-function pngDropAhead(b, from) {
+function pngDropAhead(b, from, to = b.length) {
   for (const sig of PNG_AHEAD) {
-    for (let k = b.indexOf(sig[0], from + 4); k >= 0; k = b.indexOf(sig[0], k + 1)) {
+    for (let k = b.indexOf(sig[0], Math.max(from, 4)); k >= 0 && k < to; k = b.indexOf(sig[0], k + 1)) {
       if (b[k + 1] !== sig[1] || b[k + 2] !== sig[2] || b[k + 3] !== sig[3]) continue;
       const len = ((b[k - 4] << 24) | (b[k - 3] << 16) | (b[k - 2] << 8) | b[k - 1]) >>> 0;
       if (len <= 0x1000000 && k + 4 + len <= b.length + 4) return true; // 길이가 파일 안에 들어감 (마지막 청크는 잘렸을 수 있어 조금 넉넉히)
@@ -310,6 +310,9 @@ function stripPng(b) {
   out.keep(0, 8);
   let changed = false;
   let i = 8;
+  // 길이가 망가진 청크가 있었다면 어디부터 어긋나게 읽었을 수 있는지: 마지막으로 "남긴" 청크의 데이터 시작
+  // (그 청크의 길이가 넘치게 망가져 뒤의 청크를 삼켰을 수 있음. 버린 청크가 삼킨 것은 함께 버려지므로 그 끝부터)
+  let scanFrom = 8;
   while (i + 12 <= b.length) {
     if (out.tooMany()) return null; // 청크가 비정상적으로 많음
     const len = ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
@@ -317,15 +320,20 @@ function stripPng(b) {
     const type = b[i + 4] === 0x49 && b[i + 5] === 0x44 ? (b[i + 6] === 0x41 ? 'IDAT' : 'ID??') : ascii(b, i + 4, i + 8); // 가장 흔한 IDAT 는 글자로 바꾸지 않고 바로
     if (end > b.length) {
       // 끝이 잘린 파일: 여기까지 걸러 낸 것(앞의 글·EXIF 청크는 이미 뺌)을 그대로 쓰고, 잘린 마지막 청크도 같은 규칙으로 (그림 데이터면 남기고 글·EXIF 면 버림)
-      // 단, 끝이 잘린 것이 아니라 중간 청크의 길이만 망가진 파일일 수 있음: 뒤쪽에 글·EXIF 청크의 머리(길이 + 이름)가 보이면
-      // 그것까지 통째로 남기게 되므로 거절
-      if (pngDropAhead(b, i + 8)) return null;
+      // 단, 끝이 잘린 것이 아니라 중간 청크의 길이만 망가진 파일일 수 있음(조금 모자라거나 넘치게): 그러면 여기부터는 어긋난 자리를
+      // 읽은 것이고, 뒤쪽의 글·EXIF 청크나 그림 끝 뒤에 덧붙은 내용까지 통째로 남기게 됨
+      // → 마지막으로 온전히 읽은 청크 뒤에 글·EXIF 청크의 머리(길이 + 이름)나 메타데이터 표시가 보이면 거절
+      // (지금 청크가 버릴 종류면 여기부터 끝까지는 어차피 버리므로, 그 앞부분만 봄)
+      const scanTo = PNG_DROP.has(type) ? i : b.length;
+      if (pngDropAhead(b, scanFrom, scanTo) || hasMetaSign(b.subarray(scanFrom, scanTo), TAIL_SIGNS)) return null;
       if (PNG_DROP.has(type)) changed = true; else out.keep(i, b.length);
       return changed ? out.done() : b;
     }
     // eXIf: EXIF, exIf·zxIf: 예전 프로그램(ImageMagick 등)이 쓰던 EXIF, tEXt·zTXt·iTXt: 글(XMP 포함), caBX: C2PA
-    if (!PNG_DROP.has(type)) out.keep(i, end);
-    else changed = true;
+    // (이름이 영문 네 글자가 아닌 청크는 이미 어긋난 자리를 읽은 것일 수 있으므로 scanFrom 을 옮기지 않음)
+    const named = [4, 5, 6, 7].every((d) => { const ch = b[i + d] | 0x20; return ch >= 0x61 && ch <= 0x7a; });
+    if (!PNG_DROP.has(type)) { out.keep(i, end); if (named) scanFrom = i + 8; }
+    else { changed = true; scanFrom = end; }
     i = end;
     if (type === 'IEND') break;
   }

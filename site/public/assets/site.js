@@ -111,7 +111,7 @@
     // (예전 Safari 는 버튼을 눌러도 초점을 주지 않으므로, 방금 누른 버튼을 따로 기억해 둔 것을 먼저 씀)
     if (lastBtn && lastBtn.form === e.target && Date.now() - lastBtnAt < 1500) return lastBtn;
     var a = document.activeElement;
-    return a && a.form === e.target && (a.type === 'submit' || a.tagName === 'BUTTON') ? a : null;
+    return a && a.form === e.target && a.type === 'submit' ? a : null;
   }
   var lastBtn = null, lastBtnAt = 0;
   document.addEventListener('click', function (e) {
@@ -548,8 +548,8 @@
     show();
     box.classList.add('open');
     document.body.style.overflow = 'hidden';
-    // 키보드·화면 읽기 프로그램: 창 안의 닫기 버튼으로 초점을 옮기고, 닫으면 원래 자리로
-    lastFocus = document.activeElement;
+    // 키보드·화면 읽기 프로그램: 창 안의 닫기 버튼으로 초점을 옮기고, 닫으면 보던 사진으로
+    lastFocus = img;
     var cb = box.querySelector('.lb-close');
     if (cb) cb.focus({ preventScroll: true });
   }
@@ -558,13 +558,31 @@
     box.classList.remove('open');
     document.body.style.overflow = '';
     boxImg.removeAttribute('src');
-    if (lastFocus && lastFocus.focus && document.contains(lastFocus)) lastFocus.focus({ preventScroll: true });
+    // 초점은 마지막으로 보던 사진으로 (←/→ 로 넘겼으면 그 사진. 접힌 영역 안이라 초점을 줄 수 없으면 처음 연 사진)
+    var back = list[idx] && list[idx].offsetParent !== null ? list[idx] : lastFocus;
+    if (back && back.focus && document.contains(back)) back.focus({ preventScroll: true });
+    if (document.activeElement && box.contains(document.activeElement)) document.activeElement.blur(); // (숨겨진 닫기 버튼에 초점이 남지 않게)
     lastFocus = null;
   }
 
   entry.addEventListener('click', function (e) {
     var img = e.target.closest('img');
     if (!img || img.closest('a')) return;
+    open(img);
+  });
+  // 키보드로도 열 수 있게: 본문 사진(링크가 걸린 것은 빼고)에 Tab 으로 초점이 가고, Enter·Space 로 크게 보기.
+  // (접힌 접기 영역 안의 사진은 화면에 없으므로 브라우저가 알아서 건너뜀. 연 뒤에는 ←/→ 로 넘기므로 사진마다 Tab 을 누를 필요 없음)
+  Array.prototype.forEach.call(entry.querySelectorAll('img'), function (img) {
+    if (img.closest('a')) return;
+    img.tabIndex = 0;
+    img.setAttribute('role', 'button');
+    img.setAttribute('aria-label', (img.alt ? img.alt + ' — ' : '') + '사진 크게 보기');
+  });
+  entry.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    var img = e.target;
+    if (!img || img.tagName !== 'IMG' || img.closest('a')) return;
+    e.preventDefault(); // (Space 로 화면이 내려가지 않게)
     open(img);
   });
   document.addEventListener('keydown', function (e) {

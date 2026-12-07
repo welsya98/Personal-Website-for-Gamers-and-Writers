@@ -634,6 +634,25 @@ test('PNG: 중간 청크의 길이만 망가진 파일(뒤에 글·EXIF 청크�
   }
 });
 
+test('PNG: 그림 데이터 청크의 길이가 조금 모자라거나 넘치게 망가진 파일도, 뒤에 EXIF·글·덧붙은 사진이 있으면 거절', () => {
+  const chunk = (type, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length, 0); b.write(type, 4, 'latin1'); data.copy(b, 8); return b; };
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const build = (delta, tail, after = Buffer.alloc(0)) => {
+    const idat = chunk('IDAT', Buffer.alloc(100, 7)); idat.writeUInt32BE(100 + delta, 0);
+    return Buffer.concat([sig, chunk('IHDR', Buffer.alloc(13)), idat, tail, chunk('IEND', Buffer.alloc(0)), after]);
+  };
+  const exif = chunk('eXIf', Buffer.from('MM\0*GPS-SECRET-DATA-0123456789', 'latin1'));
+  const xmp = chunk('iTXt', Buffer.from('XML:com.adobe.xmp\0\0\0\0\0<x:xmpmeta> exif:GPSLatitude="37,30N" </x:xmpmeta>', 'latin1'));
+  for (const delta of [-7, -3, -1, 1, 4, 10]) {
+    for (const tail of [exif, xmp]) assert.equal(stripMetadata(new Uint8Array(build(delta, tail)), 'png'), null, `delta ${delta}`);
+  }
+  // 길이가 망가진 데다 그림 끝 뒤에 EXIF 가 든 사진이 덧붙은 경우
+  const appended = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 30]), Buffer.from('Exif\0\0MM\0* GPSLatitude', 'latin1')]);
+  assert.equal(stripMetadata(new Uint8Array(build(-2, Buffer.alloc(0), appended)), 'png'), null);
+  // 길이가 망가졌어도 뒤에 아무 메타데이터가 없으면 받음
+  assert.ok(stripMetadata(new Uint8Array(build(-2, Buffer.alloc(0))), 'png'));
+});
+
 test('JPEG: 끝 표시가 없는 사진 뒤에 글로 된 위치 정보가 붙어 있으면 거절', () => {
   const jpg = Buffer.from(fixture('clean.jpg'));
   const noEnd = jpg.subarray(0, jpg.length - 2); // 끝 표시(FFD9)를 뗌
@@ -751,8 +770,9 @@ test('서명 도구: 정적 파일 목록은 wrangler 와 같은 규칙 (이름�
   assert.deepEqual(rel(listAssets(pub, new Set(['VENDOR', 'A.JS']))), ['/assets/b.css', '/sub/_redirects']);
   // 바로가기(심볼릭 링크)가 있으면 거부 (어디에 있는지 알려 줌)
   const { symlinkSync } = await import('node:fs');
-  symlinkSync(join(pub, 'a.js'), join(pub, 'assets', 'link.js'));
-  assert.throws(() => listAssets(pub, new Set()), /바로가기.*assets[\\/]link\.js/);
+  let linked = true;
+  try { symlinkSync(join(pub, 'a.js'), join(pub, 'assets', 'link.js')); } catch (e) { if (e.code !== 'EPERM') throw e; linked = false; } // (Windows 에서 바로가기를 못 만드는 설정이면 건너뜀)
+  if (linked) assert.throws(() => listAssets(pub, new Set()), /바로가기.*assets[\\/]link\.js/);
 });
 
 test('서명 도구: .assetsignore 맨 앞의 보이지 않는 표시(BOM)는 떼고 읽음', async () => {
