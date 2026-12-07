@@ -404,7 +404,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
   resize: vertical;
 }
 
-/* 글쓰기 아래 줄(이미지 처리·작성일·비공개·저장). 예전엔 화면 아래에 붙어 따라오게(sticky) 했는데,
+/* 글쓰기 아래 줄(이미지 처리·작성일·비공개·우클릭 금지·저장). 예전엔 화면 아래에 붙어 따라오게(sticky) 했는데,
    편집기 아래쪽(마지막 줄·글자 수 줄)을 덮고 휴대폰에선 화면의 1/4을 가려서 편집기 바로 밑 제자리에 둠 */
 .write-bar {
   display: flex;

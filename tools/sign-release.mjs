@@ -14,8 +14,10 @@
 // 서명 열쇠가 있는 PC 이므로, 받은 커밋 안의 코드·도구는 실행하지 않음:
 //   - 서버 코드는 이 tools 폴더에 고정해 둔 wrangler 로 묶음 (커밋의 package-lock.json·node_modules 는 쓰지 않음).
 //     처음 실행할 때(또는 tools/package-lock.json 이 바뀌었을 때) 이 폴더에 한 번 설치함 (설치 스크립트는 돌리지 않음)
-//   - 묶기 전에 명령을 실행하게 하는 설정(build), 다른 설정 파일(wrangler.json·.jsonc), 환경 변수 파일(.env·.dev.vars)이
-//     커밋에 있으면 서명하지 않음
+//   - 커밋의 설정 파일(wrangler.toml)은 그대로 쓰지 않음: 거기서 시작 파일·호환 날짜만 읽어, 이 도구가 최소 설정 파일을 새로 만들어 묶음
+//     → 커밋에 묶기 전에 명령을 실행하는 설정(build)이 어떤 모양으로 들어 있어도 쓰이지 않음
+//     (커밋의 설정에 묶음 결과를 바꾸는 다른 값이 있으면 지문이 달라져 서명하지 않음 — 안전한 쪽으로 멈춤)
+//   - 다른 설정 파일(wrangler.json·.jsonc), 환경 변수 파일(.env·.dev.vars)이 커밋에 있으면 서명하지 않음
 //   - 비밀 열쇠는 확인이 모두 끝난 뒤, 서명하기 직전에 읽음
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -25,6 +27,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, w
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prepareBuildConfig } from './sign-config.mjs';
 
 const args = process.argv.slice(2);
 const noRebuild = args.includes('--no-rebuild');
@@ -62,19 +65,10 @@ function toolsWrangler() {
   return bin;
 }
 
-/** 묶는 도중에 커밋의 내용이 명령으로 실행될 수 있는 설정이 있으면 서명하지 않음 */
+/** 커밋에 위험한 파일이 있으면 서명하지 않고, 묶을 때 쓸 최소 설정 파일을 만듦 (자세한 규칙은 sign-config.mjs) */
 function checkCommitConfig(top, site) {
-  const no = (why) => fail(`❌ 서명하지 않았습니다: ${why}\n(묶는 도중에 커밋 안의 명령·설정이 이 PC 에서 실행될 수 있어 거부합니다. 일부러 넣은 것이 아니라면 저장소를 확인하세요)`);
-  for (const d of [site, top]) {
-    for (const n of readdirSync(d)) {
-      if (/^wrangler\.jsonc?$/i.test(n)) no(`커밋에 ${n} 파일이 있습니다.`);
-      if (d === site && /^\.(env|dev\.vars)/i.test(n)) no(`커밋에 ${n} 파일이 있습니다.`);
-    }
-  }
-  const toml = readFileSync(join(site, 'wrangler.toml'), 'utf8').split('\n').map((l) => l.replace(/#.*$/, '')).join('\n');
-  // [build] · [env.x.build] · build.command = … · build = { … } 등 build 설정이 어떤 모양이든
-  if (/^\s*\[\[?\s*(?:[\w"-]+\s*\.\s*)*"?build"?\s*[.\]]/m.test(toml) || /^\s*(?:[\w"-]+\s*\.\s*)*"?build"?\s*[.=]/m.test(toml)) {
-    no('커밋의 wrangler.toml 에 build(묶기 전에 명령을 실행하는 설정)가 있습니다.');
+  try { return prepareBuildConfig(top, site); } catch (e) {
+    fail(`❌ 서명하지 않았습니다: ${e.message}\n(묶는 도중에 커밋 안의 명령·설정이 이 PC 에서 실행될 수 있어 거부합니다. 일부러 넣은 것이 아니라면 저장소를 확인하세요)`);
   }
 }
 
@@ -116,10 +110,10 @@ if (noRebuild) {
     const site = join(work, top, 'site');
     // 2. 서버 코드 다시 묶기 (이 tools 폴더에 고정해 둔 wrangler 로. 커밋의 도구는 쓰지 않음)
     console.log('  2/3 서버 코드를 다시 묶는 중… (wrangler)');
-    checkCommitConfig(join(work, top), site);
+    const config = checkCommitConfig(join(work, top), site);
     const wrangler = toolsWrangler();
     try {
-      run(`node "${wrangler}" deploy --dry-run --config wrangler.toml --outdir "${join(work, 'bundle')}"`, site);
+      run(`node "${wrangler}" deploy --dry-run --config ${config} --outdir "${join(work, 'bundle')}"`, site);
     } catch (e) {
       fail(`서버 코드를 묶지 못했습니다.\n${String(e.stderr || e.message).slice(-1500)}`);
     }
@@ -145,7 +139,10 @@ if (noRebuild) {
       files.set(path, { sha: sha(b), cf: withCf ? (await blake3(b.toString('base64') + ((/\.([^./]+)$/.exec(path) || ['', ''])[1]))).slice(0, 32) : undefined });
     }
     const bad = manifest.assets.filter((a) => { const f = files.get(a.path); return !f || f.sha !== a.sha256 || (a.cf !== undefined && f.cf !== a.cf); }).map((a) => a.path);
-    if (bad.length || files.size !== manifest.assets.length) fail(`❌ 서명하지 않았습니다: 정적 파일 목록이 커밋의 파일과 다릅니다. ${bad.slice(0, 5).join(', ')}`);
+    // 경로 집합이 정확히 같은지도 확인 (같은 파일을 두 번 적고 다른 파일을 빼서 개수만 맞춘 목록을 거부)
+    const listed = new Set(manifest.assets.map((a) => a.path));
+    if (listed.size !== manifest.assets.length) fail('❌ 서명하지 않았습니다: 정적 파일 목록에 같은 파일이 두 번 들어 있습니다.');
+    if (bad.length || files.size !== listed.size || [...files.keys()].some((p) => !listed.has(p))) fail(`❌ 서명하지 않았습니다: 정적 파일 목록이 커밋의 파일과 다릅니다. ${bad.slice(0, 5).join(', ')}`);
     const headers = existsSync(join(pub, '_headers')) ? readFileSync(join(pub, '_headers'), 'utf8') : '';
     if (headers !== (manifest.headers || '')) fail('❌ 서명하지 않았습니다: 캐시 규칙(_headers)이 커밋의 파일과 다릅니다.');
     const compat = (/^compatibility_date\s*=\s*"([^"]+)"/m.exec(readFileSync(join(site, 'wrangler.toml'), 'utf8')) || [])[1];

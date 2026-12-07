@@ -78,6 +78,6 @@ export function page(c, opts, body, status = 200) {
 }
 
 export function notFound(c) {
-  return page(c, { title: '글을 찾을 수 없습니다' },
-    '<p class="empty">글이 없거나 비공개 글입니다. <a href="/list">목록으로</a></p>', 404);
+  return page(c, { title: '찾을 수 없습니다' },
+    '<p class="empty">찾는 글이나 페이지가 없습니다. (비공개 글일 수도 있습니다) <a href="/list">목록으로</a></p>', 404);
 }

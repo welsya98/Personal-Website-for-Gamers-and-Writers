@@ -24,10 +24,13 @@ function extractKeys(html) {
 }
 
 // postId 가 null 이면 "방금 새로 넣은 글"(같은 묶음 안에서 바로 앞에 저장한 새 글 = 가장 큰 번호)
-function rowsFor(env, postId, html, thumb, isPrivate) {
+function keysFor(html, thumb) {
   const keys = new Set(extractKeys(html));
   if (thumb && String(thumb).startsWith('/uploads/')) keys.add(String(thumb).slice('/uploads/'.length));
-  return [...keys].map((k) => (postId == null
+  return [...keys];
+}
+function rowsFor(env, postId, html, thumb, isPrivate) {
+  return keysFor(html, thumb).map((k) => (postId == null
     ? env.DB.prepare('INSERT OR REPLACE INTO post_images (key, post_id, is_private) VALUES (?, (SELECT MAX(id) FROM posts), ?)').bind(k, isPrivate ? 1 : 0)
     : env.DB.prepare('INSERT OR REPLACE INTO post_images (key, post_id, is_private) VALUES (?, ?, ?)').bind(k, postId, isPrivate ? 1 : 0)));
 }
@@ -48,15 +51,20 @@ export async function ensurePostImages(env) {
   await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
 }
 
-/** 글을 저장할 때 그 글의 이미지 기록을 새로 씀 */
+/**
+ * 글을 저장한 뒤 그 글의 이미지 기록을 새로 씀 (사진이 아주 많아 글 저장과 한 묶음에 넣지 못한 경우)
+ * 새 기록을 먼저 넣고, 그다음에 이 글에서 빠진 사진의 기록만 지움
+ *  → 쓰는 도중(또는 중간에 실패해도) 이 글의 사진이 잠깐이라도 "안 쓰는 사진"이 되어 방문자에게 안 보이거나 정리되는 일이 없음
+ */
 export async function syncPostImages(env, postId, html, thumb, isPrivate) {
-  const stmts = [env.DB.prepare('DELETE FROM post_images WHERE post_id = ?').bind(postId), ...rowsFor(env, postId, html, thumb, isPrivate)];
-  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+  const rows = rowsFor(env, postId, html, thumb, isPrivate);
+  for (let i = 0; i < rows.length; i += 50) await env.DB.batch(rows.slice(i, i + 50));
+  await env.DB.prepare('DELETE FROM post_images WHERE post_id = ? AND key NOT IN (SELECT value FROM json_each(?))')
+    .bind(postId, JSON.stringify(keysFor(html, thumb))).run();
 }
 
-export async function forgetPostImages(env, postId) {
-  await env.DB.prepare('DELETE FROM post_images WHERE post_id = ?').bind(postId).run();
-}
+/** 글을 지울 때 그 글의 사진 기록도 지우는 문장 (글 삭제와 같은 묶음에 넣음) */
+export const forgetPostImagesStmt = (env, postId) => env.DB.prepare('DELETE FROM post_images WHERE post_id = ?').bind(postId);
 
 /**
  * 사진을 누가 볼 수 있는지 (사진 응답의 접근 검사·캐시 방식을 정함)

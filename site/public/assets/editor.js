@@ -317,10 +317,11 @@
 
     setup: function (editor) {
       editor.on('init', function () {
-        if (window.siteSyncCategory) window.siteSyncCategory();
         // 편집기가 떴으니 내용은 저장 직전에 채우는 content-field 로 보냄 (편집기가 안 뜨면 글쓰기 칸 그대로 보냄)
         contentField.name = 'content';
         document.getElementById('editor-area').removeAttribute('name');
+        restoreUnsaved(editor);
+        if (window.siteSyncCategory) window.siteSyncCategory();
       });
       // 메모장 등에서 복사한 긴 일반 텍스트를 붙여 넣으면 줄마다 <div>로 들어옴.
       // <div>는 문단(<p>)이 아니라 소설 들여쓰기·문단 간격이 안 먹으므로, 에디터에 들어가기 직전에 맨 바깥 <div>를 <p>로 바꿈
@@ -453,7 +454,50 @@
   });
 
   // ---------- 저장 ----------
+  // ---------- 저장하지 못한 글 되살리기 ----------
+  // 저장을 눌렀는데 저장이 끝난 화면(#saved)에 가지 못했으면(로그인이 끊겨 로그인 화면으로 갔다 오는 등) 표시(draft-pending)가 남아 있음.
+  // 같은 글쓰기 화면을 다시 열면 그때 남겨 둔 본문(임시 저장본)과 제목·카테고리·게임 정보·체크박스 등을 되살리고 알려 줌
+  var FIELD_NAMES = ['title', 'category', 'series', 'episode', 'game_title', 'platform', 'playtime', 'rating', 'created_at', 'is_private', 'no_copy'];
+  var fieldsKey = form.dataset.draftKey + '-fields';
+  function saveFields() {
+    var v = {};
+    FIELD_NAMES.forEach(function (n) {
+      var el = form.elements[n];
+      if (el) v[n] = el.type === 'checkbox' ? el.checked : el.value;
+    });
+    try { localStorage.setItem(fieldsKey, JSON.stringify(v)); } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
+  }
+  function restoreUnsaved(editor) {
+    var pend = null;
+    var fields = null;
+    try {
+      pend = JSON.parse(sessionStorage.getItem('draft-pending') || 'null');
+      fields = JSON.parse(localStorage.getItem(fieldsKey) || 'null');
+    } catch (err) { return; }
+    if (!pend || pend.prefix !== form.dataset.draftKey + '-') return;
+    var restored = false;
+    if (editor.plugins.autosave && editor.plugins.autosave.hasDraft()) { editor.plugins.autosave.restoreDraft(); restored = true; }
+    if (fields) {
+      FIELD_NAMES.forEach(function (n) {
+        var el = form.elements[n];
+        if (!el || !(n in fields)) return;
+        if (el.type === 'checkbox') el.checked = !!fields[n]; else el.value = fields[n];
+      });
+      restored = true;
+    }
+    if (restored) {
+      var note = document.createElement('p');
+      note.className = 'notice';
+      note.textContent = '저장하지 못한 글(로그인이 끊겼거나 화면이 오래된 경우 등)을 되살렸습니다. 확인한 뒤 다시 저장하세요.';
+      form.insertBefore(note, form.firstChild);
+    }
+  }
+
+  // 저장 버튼을 빠르게 두 번 눌러 새 글이 두 개 생기지 않게: 한 번 보내면 다음 화면이 뜰 때까지 다시 보내지 않음
+  var submitting = false;
+  window.addEventListener('pageshow', function () { submitting = false; }); // 뒤로 가기로 돌아오면 다시 저장할 수 있게
   form.addEventListener('submit', function (e) {
+    if (submitting) { e.preventDefault(); return; }
     var editor = tinymce.get('editor-area');
     if (pending > 0) {
       e.preventDefault();
@@ -479,11 +523,13 @@
         localStorage.setItem(form.dataset.draftKey + '-time', String(Date.now()));
       } catch (err) { /* 저장 공간을 못 쓰는 브라우저 */ }
     } else if (editor.plugins.autosave) editor.plugins.autosave.storeDraft();
+    saveFields();
     try {
       sessionStorage.setItem('draft-pending', JSON.stringify({
         prefix: form.dataset.draftKey + '-', done: form.dataset.draftKey === 'site-draft-home' ? '/' : '/post', at: Date.now(),
       }));
     } catch (err) { /* 저장 공간을 못 쓰면 예전처럼 임시 저장본이 남아 있을 뿐 */ }
     editor.setDirty(false);
+    submitting = true;
   });
 })();

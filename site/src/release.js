@@ -46,6 +46,8 @@ export function checkManifest(m) {
       return '파일 목록에 올바르지 않은 항목이 있습니다.';
     }
   }
+  // 같은 파일이 두 번 적혀 있으면 거부 (개수는 맞지만 다른 파일이 빠진 목록이 될 수 있음)
+  if (new Set(m.assets.map((a) => a.path)).size !== m.assets.length) return '파일 목록에 같은 파일이 두 번 들어 있습니다.';
   return '';
 }
 
@@ -59,13 +61,13 @@ export function notesToHtml(md) {
   const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[ch]);
   // 한 줄 안의 꾸밈: 코드(`…`)는 자리표(\0번호\0)로 잠시 빼 두고 굵게·링크를 바꾼 뒤 되돌림
   //  → 코드 안의 ** 는 그대로 두면서, **굵게 안에 `코드`가 든 문장**도 굵게로 나옴
-  //  (링크 주소에는 자리표가 들어가지 않게 함 → 주소 안에 <code> 가 끼지 않음)
+  //  (링크 주소에는 자리표·태그가 들어가지 않게 함 → 주소 안에 <code>·<strong> 이 끼지 않음. 그런 주소는 링크로 바꾸지 않고 글자 그대로)
   const inline = (s) => {
     const codes = [];
     return esc(String(s).replace(/\0/g, ''))
       .replace(/`([^`]+)`/g, (m, code) => `\0${codes.push(code) - 1}\0`)
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/\[([^\]]+)\]\((https:\/\/[^\s)\0]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+      .replace(/\[([^\]]+)\]\((https:\/\/[^\s)\0<]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
       .replace(/\0(\d+)\0/g, (m, k) => `<code>${codes[k]}</code>`);
   };
 

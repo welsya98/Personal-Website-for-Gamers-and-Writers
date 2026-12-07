@@ -318,8 +318,12 @@ async function doDeploy(c, s) {
   if (!resumed) {
     // 지금 돌고 있는 버전(업데이트 전)의 번호를 적어 둠 → 되돌리기는 정확히 이 버전으로 (그사이 비밀값 변경 등으로 생긴 배포와 헷갈리지 않게).
     // 배포하는 중이라는 표시(deployingAt)도 함께 → 배포 직후 새 코드로 먼저 들어온 요청이 "직접 배포"로 착각하지 않게 (noteVersionChange)
-    job.prev = await currentVersionId(s);
-    job.from = VERSION;
+    // 이미 한 번 배포를 시도했으면(재시도) 처음 적은 "업데이트 전 버전"을 그대로 둠
+    //  (배포는 됐는데 응답을 못 받은 뒤 다시 보낸 요청이 아직 예전 코드에 닿으면, 지금 버전 번호가 이미 새 버전이라 덮어쓰면 안 됨)
+    if (!(job.deployingAt && job.prev)) {
+      job.prev = await currentVersionId(s);
+      job.from = VERSION;
+    }
     job.deployingAt = Date.now();
     await saveJob(c.env, job);
     await cf(s, `/accounts/${s.accountId}/workers/scripts/${encodeURIComponent(s.script)}`, { method: 'PUT', body: form });
@@ -356,7 +360,13 @@ async function doRollback(c, s) {
     body: JSON.stringify({ strategy: 'percentage', versions: [{ version_id: last.prev, percentage: 100 }] }),
   });
   hist.unshift({ from: VERSION, to: 'rollback', back: last.from, at: Date.now() });
-  await c.env.DB.batch([upsertStmt(c.env, HISTORY_KEY, JSON.stringify(hist.slice(0, 10))), upsertStmt(c.env, ROLLBACK_KEY, '')]);
+  // 기록과 함께 "지금 코드 버전"도 되돌아간 버전으로 바로 적음 → 되돌린(예전) 코드는 따로 기록할 일이 없음
+  //  (예전 코드는 버전이 내려가는 것을 스스로 적지 않으므로, 여기서 적지 않으면 매 요청마다 버전 확인을 되풀이함).
+  // 되돌리는 중 표시는 그대로 둠(10분 뒤 저절로 무시) → 배포가 퍼지는 동안 아직 새 코드가 받은 요청이 버전을 다시 올려 적지 않게
+  await c.env.DB.batch([
+    upsertStmt(c.env, HISTORY_KEY, JSON.stringify(hist.slice(0, 10))),
+    upsertStmt(c.env, 'code_version', last.from),
+  ]);
   return { rolledBack: last.from };
 }
 
@@ -373,9 +383,15 @@ export async function noteVersionChange(env, prevVersion) {
   try { rb = JSON.parse((await getSetting(env, ROLLBACK_KEY)) || 'null'); } catch { rb = null; }
   const rolling = rb && Date.now() - rb.at < 10 * 60e3;
   // 배포가 전 세계로 퍼지는 동안에는 예전 코드와 새 코드가 번갈아 요청을 받음 → 서로 "내 버전"을 적으며 기록이 꼬이지 않게
-  //  - 되돌리는 중이 아니면: 버전이 올라갈 때만 적음 (예전 코드는 새 버전을 덮어쓰지 않음)
   //  - 되돌리는 중이면: 되돌아갈 그 버전만 적음
-  if (rolling ? rb.to !== VERSION : (prevVersion && compareVersions(VERSION, prevVersion) <= 0)) return;
+  //  - 버전이 내려가면: 방금(10분 안) 버튼 업데이트·되돌리기가 있었다면 아직 퍼지는 중인 예전 코드이므로 적지 않음.
+  //    그보다 오래됐으면 대시보드·wrangler 등으로 직접 예전 버전을 배포한 것이므로 적음 (안 적으면 매 요청마다 이 확인을 되풀이)
+  if (rolling) {
+    if (rb.to !== VERSION) return;
+  } else if (prevVersion && compareVersions(VERSION, prevVersion) <= 0) {
+    const last = (await history(env))[0];
+    if (last && Date.now() - last.at < 10 * 60e3) return;
+  }
   // 먼저 지금 버전을 적으면서 "내가 처음인지" 확인: 새 버전으로 처음 들어온 요청 여러 개가 동시에 와도
   // 실제로 값을 바꾼 요청 하나만 아래 기록을 남김 (그러지 않으면 "직접 배포" 기록이 두 줄 생길 수 있음)
   const claim = await env.DB.prepare(`INSERT INTO settings (k, v) VALUES ('code_version', ?)

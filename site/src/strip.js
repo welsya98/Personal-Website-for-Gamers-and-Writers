@@ -5,8 +5,8 @@
 // - AVIF: 지울 수 없음 → EXIF·XMP 가 들어 있으면(파일 전체를 봄) null (업로드 거절. 편집기의 "WebP 변환"으로 올리면 다시 그려서 메타데이터가 없음)
 // - GIF : 덧붙은 정보 블록(XMP 등 응용 프로그램 확장·주석)을 지움. 움직이는 GIF 의 반복 설정(NETSCAPE2.0 등)은 남김
 // - JPEG·PNG 의 그림이 끝난 뒤에 덧붙은 내용(휴대폰의 모션 포토 영상·두 번째 사진 등)은 잘라 냄 (거기에 위치 정보가 따로 있을 수 있음)
-// 분석 중 이상한 구조를 만나면 해당 메타데이터 블록을 통째로 버림(안전한 쪽으로)
-// 파일 구조 자체를 읽지 못했는데 메타데이터 표시(Exif·XMP 등)가 보이면 null → 업로드를 거절 (위치 정보가 남은 채 저장되지 않게)
+// 파일 구조를 끝까지 읽지 못하면(구조가 이상하거나 잘린 파일): 파일 전체에서 메타데이터 표시(Exif·XMP 등)를 찾아,
+// 보이면 null → 업로드를 거절 (위치 정보가 남은 채 저장되지 않게), 없으면 원본 그대로
 // 지울 것이 없으면 사본을 만들지 않고 원본을 그대로 돌려줌 (큰 사진을 올릴 때 메모리를 아낌: Workers 메모리 한도 128MB)
 
 export function stripMetadata(buf, ext) {
@@ -17,7 +17,7 @@ export function stripMetadata(buf, ext) {
     // AVIF 는 위치 정보 등이 따로 붙은 항목(Exif·XMP)으로 들어 있음. 지우는 기능이 없으므로, 들어 있으면 받지 않음
     // (항목 목록은 파일 앞부분 meta 상자에 있음. 'Exif' 항목 종류 이름, XMP 항목의 종류 이름(application/rdf+xml)이나
     //  XMP 내용 표시가 보이면 있는 것으로 봄. XMP 내용은 사진 데이터 뒤에 있을 수 있어 종류 이름으로 먼저 잡음)
-    if (ext === 'avif') return hasMetaSign(buf, AVIF_SIGNS, buf.length) ? null : buf; // meta 상자가 사진 데이터 뒤에 있을 수도 있어 전체를 봄
+    if (ext === 'avif') return avifHasMeta(buf) ? null : buf; // meta 상자가 사진 데이터 뒤에 있을 수도 있어 전체를 봄
     if (ext === 'gif') return stripGif(buf);
   } catch {
     return unsafe(buf); // 읽다가 실패: 메타데이터가 있을 수 있으면 거절, 없으면 원본 그대로
@@ -25,10 +25,23 @@ export function stripMetadata(buf, ext) {
   return buf;
 }
 
-// 구조를 읽지 못한 파일에 메타데이터 표시가 있는지 (기본은 앞 256KB 만 봄: 메타데이터는 보통 파일 앞부분에 있음)
+// 구조를 읽지 못한 파일에 메타데이터 표시가 있는지 (파일 전체를 봄: 덧붙은 메타데이터는 파일 뒤쪽에 있을 수도 있음)
 const META_SIGNS = ['Exif\0\0', 'EXIF', 'eXIf', 'exIf', 'http://ns.adobe.com/xap/1.0/', 'Photoshop 3.0'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
-const AVIF_SIGNS = ['Exif', 'application/rdf+xml', 'http://ns.adobe.com/xap/1.0/'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
-function hasMetaSign(b, signs = META_SIGNS, limit = 256 * 1024) {
+const AVIF_SIGNS = ['application/rdf+xml', 'http://ns.adobe.com/xap/1.0/'].map((x) => Uint8Array.from(x, (ch) => ch.charCodeAt(0)));
+const INFE = Uint8Array.from('infe', (ch) => ch.charCodeAt(0));
+/**
+ * AVIF 에 위치 정보 등(Exif·XMP 항목)이 들었는지.
+ * Exif 항목은 항목 목록(infe 상자) 안의 종류 이름 'Exif' 로 찾음 → 사진 데이터 속에 우연히 'Exif' 네 글자가 있어도 오인하지 않음
+ */
+function avifHasMeta(b) {
+  for (let i = b.indexOf(INFE[0]); i >= 0; i = b.indexOf(INFE[0], i + 1)) {
+    if (b[i + 1] !== INFE[1] || b[i + 2] !== INFE[2] || b[i + 3] !== INFE[3]) continue;
+    // infe 상자: 'infe' 뒤 버전·표시(4) + 항목 번호(2~4) + 보호(2) 다음에 종류 이름(4글자)
+    if (ascii(b, i + 4, i + 20).includes('Exif')) return true;
+  }
+  return hasMetaSign(b, AVIF_SIGNS);
+}
+function hasMetaSign(b, signs = META_SIGNS, limit = b.length) {
   const n = Math.min(b.length, limit);
   for (const sig of signs) {
     // 첫 글자는 내장 indexOf 로 빠르게 찾고(큰 파일 전체를 볼 때도 가벼움), 나머지 글자를 비교

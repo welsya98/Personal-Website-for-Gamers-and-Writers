@@ -158,12 +158,13 @@ async function startServer() {
     await D.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
     await D.waitForTimeout(300);
     check('다시 로그인하면 쓰던 글이 되살아남', new URL(D.url()).pathname === '/write' && (await D.evaluate(() => tinymce.get('editor-area').getContent())).includes('로그인이 끊긴 사이에 쓴 긴 글'));
+    check('제목도 되살아나고 안내가 뜸', (await D.inputValue('input[name=title]')) === '끊긴 글' && (await D.locator('#write-form .notice').count()) === 1);
     await dc.close();
   }
   await A.goto(B + '/post?id=' + gameId);
   // 우클릭 금지 글: 방문자는 본문 드래그·우클릭·복사가 막히고, 관리자는 그대로
   {
-    const ncId = await write(DIARY, { title: '우클릭 금지 시험', nocopy: true }, '<p>퍼 가지 마세요</p>');
+    const ncId = await write(DIARY, { title: '우클릭 금지 시험', nocopy: true }, `<p>퍼 가지 마세요</p><p><img src="${up.j.location}" alt=""></p>`);
     await A.goto(B + '/write?id=' + ncId);
     check('글쓰기: 우클릭 금지 체크박스가 비공개 옆에 저장된 채로', await A.isChecked('input[name=no_copy]') && await A.evaluate(() => !!document.querySelector('input[name=no_copy]').closest('label').previousElementSibling.querySelector('input[name=is_private]')));
     await V.goto(B + '/post?id=' + ncId);
@@ -174,12 +175,27 @@ async function startServer() {
       return { prevented: ev.defaultPrevented, select: getComputedStyle(el).userSelect };
     });
     check('방문자: 우클릭 금지 글은 우클릭 막힘·글자 선택 안 됨', await V.locator('article[data-no-copy]').count() === 1 && blocked.prevented && blocked.select === 'none', JSON.stringify(blocked));
+    // 사진을 크게 보는 창(글 밖에 붙음)에도 같은 막기
+    await V.click('.entry img');
+    const lbBlocked = await V.evaluate(() => {
+      const box = document.querySelector('.lightbox');
+      const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      box.querySelector('img').dispatchEvent(ev);
+      return !!box && box.hasAttribute('data-no-copy') && ev.defaultPrevented;
+    });
+    check('방문자: 우클릭 금지 글의 사진 크게 보기 창도 우클릭 막힘', lbBlocked);
+    await V.keyboard.press('Escape');
+    await V.goto(B + '/list?cat=' + DIARY);
+    check('방문자: 우클릭 금지 글은 목록에 본문 요약이 나오지 않음', !(await V.content()).includes('퍼 가지 마세요'));
     await A.goto(B + '/post?id=' + ncId);
     check('관리자: 우클릭 금지 글도 그대로 (막지 않음)', await A.locator('[data-no-copy]').count() === 0);
     await V.goto(B + '/post?id=' + gameId);
     check('방문자: 우클릭 금지가 아닌 글은 그대로', await V.locator('[data-no-copy]').count() === 0);
     await A.goto(B + '/settings');
+    const imgRows0 = d1(`SELECT COUNT(*) AS n FROM post_images WHERE post_id = ${ncId}`);
     await A.evaluate(async (id) => { const fd = new FormData(); fd.append('csrf', document.querySelector('input[name=csrf]').value); fd.append('id', id); await fetch('/delete', { method: 'POST', body: fd }); }, String(ncId));
+    const imgRows1 = d1(`SELECT COUNT(*) AS n FROM post_images WHERE post_id = ${ncId}`);
+    check('글 삭제 → 그 글의 사진 기록도 함께 지워짐', !/"n": 0/.test(imgRows0) && /"n": 0/.test(imgRows1));
     await A.goto(B + '/post?id=' + gameId);
   }
   check('게임 정보 카드', (await A.content()).includes('<dt>게임</dt>') && (await A.content()).includes('120시간'));
@@ -304,6 +320,12 @@ async function startServer() {
   {
     const bad = await Promise.all(['/comment', '/login'].map((u) => V.request.post(B + u, { data: 'x', headers: { 'Content-Type': 'text/plain', Origin: B }, maxRedirects: 0 })));
     check('양식이 아닌 댓글·로그인 요청 → 400 (서버 오류 아님)', bad.every((r) => r.status() === 400), bad.map((r) => r.status()).join(','));
+  }
+  // 엄청 큰 쪽 번호를 넣어도 서버 오류가 아님
+  {
+    const huge = '99999999999999999999999';
+    const rs = await Promise.all([`/list?q=x&page=${huge}`, `/list?game=x&page=${huge}`, `/list?page=${huge}`].map((u) => V.request.get(B + u)));
+    check('엄청 큰 쪽 번호 → 서버 오류 아님', rs.every((r) => r.status() === 200), rs.map((r) => r.status()).join(','));
   }
   // 너무 큰 방문자 요청은 읽지 않음 (413)
   {

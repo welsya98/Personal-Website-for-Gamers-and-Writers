@@ -73,6 +73,7 @@ export async function loadSite(env) {
     headerCorner: s.header_corner !== '0',
     categories,
     secret: s.secret || null,
+    ipSalt: s.ip_salt || null,                      // 방문자 IP 해시에 섞는 값 (ipSaltOf). 로그인 비밀값과 따로 둠
     adminHash: s.admin_hash ?? null,
     // DB 구조 변경 번호 (migrate.js). 없으면 0
     schemaVersion: parseInt(s.schema_version, 10) || 0,
@@ -159,7 +160,7 @@ export function plainText(html) {
   s = s.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
   s = s.replace(/<(br|\/p|\/div|\/h\d|\/li|\/blockquote)[^>]*>/gi, ' ');
   s = s.replace(/<[^>]*>/g, '');
-  s = stripYouTubeMarks(decodeEntities(s)).replace(/[\s ]+/g, ' ').trim();
+  s = stripYouTubeMarks(decodeEntities(s)).replace(/\s+/g, ' ').trim(); // \s 는 줄바꿈 없는 공백(U+00A0)도 포함
   return s;
 }
 
@@ -292,7 +293,7 @@ export function baseHeaders(extra = {}) {
     // 이 주소는 앞으로 1년간 HTTPS 로만 접속 (공용 와이파이 등에서 http 로 가로채는 공격 방지. http 로컬 테스트에는 영향 없음)
     'Strict-Transport-Security': 'max-age=31536000',
     // 쓰지 않는 기기 기능(카메라·마이크·위치·결제·USB 등)은 이 사이트에서 아예 못 쓰게
-    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), interest-cohort=()',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=()',
     // 기본 콘텐츠 보안 정책: 플러그인(object·embed) 금지, <base> 로 주소 기준 바꾸기 금지,
     // 다른 사이트가 이 사이트를 액자(iframe)에 넣기 금지, 폼은 이 사이트로만 보냄.
     // 화면(HTML) 응답은 htmlResponse 가 스크립트 제한(nonce, 위 pageCsp)을 더한 값으로, 사진 응답은 serveUpload 가 더 엄격한 값으로 덮어씀
@@ -307,13 +308,24 @@ export function baseHeaders(extra = {}) {
  * 집·휴대폰 하나가 보통 /64 묶음 전체를 받아 주소를 마음대로 바꿀 수 있어서, 주소 하나씩 세면 잠금을 쉽게 피해 감.
  * @param {string} purpose 'login' / 'comment' 처럼 용도별로 다른 값이 나오게 하는 구분자
  */
+/**
+ * 방문자 IP 해시에 섞는 값. 처음 쓸 때 한 번 만들어 둠.
+ * 로그인 서명 비밀값(secret)과 따로 둠 → "모든 기기에서 로그아웃"으로 비밀값을 바꿔도 방문자의 댓글 도배 제한·로그인 실패 횟수가 초기화되지 않음
+ */
+export async function ipSaltOf(c) {
+  if (c.site.ipSalt) return c.site.ipSalt;
+  await c.env.DB.prepare('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO NOTHING').bind('ip_salt', randomHex(16)).run();
+  c.site.ipSalt = await getSetting(c.env, 'ip_salt'); // 동시에 만든 요청이 있어도 먼저 들어간 값 하나로
+  return c.site.ipSalt;
+}
+
 export async function ipHash(request, secret, purpose) {
   const d = await crypto.subtle.digest('SHA-256', enc.encode(`${purpose}|${secret || ''}|${ipGroup(request.headers.get('CF-Connecting-IP') || '')}`));
   return [...new Uint8Array(d)].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** IPv4 는 그대로, IPv6 는 앞 4묶음(/64)만. '::' 줄임 표기도 풀어서 계산 */
-function ipGroup(ip) {
+export function ipGroup(ip) {
   ip = String(ip).trim();
   // '::ffff:203.0.113.9' 처럼 IPv6 모양에 IPv4 가 들어 있으면 IPv4 부분만 씀
   // (그대로 /64 로 묶으면 이런 주소를 쓰는 모든 사람이 한 칸을 같이 써서, 한 사람이 틀리면 모두가 잠김)
@@ -441,7 +453,7 @@ export async function csrfOk(session, token) {
   return safeEqual(await csrfToken(session), token);
 }
 
-/** POST 요청이 같은 사이트에서 왔는지 (로그인·설치 폼용) */
+/** POST 요청이 같은 사이트에서 왔는지 (로그인·설치·댓글·로그아웃처럼 보안 토큰이 없거나 그 전에 확인하는 요청용) */
 export function sameOrigin(request) {
   const origin = request.headers.get('Origin');
   if (!origin) return true; // 일부 구형 브라우저는 Origin을 보내지 않음 (SameSite 쿠키로 보완)

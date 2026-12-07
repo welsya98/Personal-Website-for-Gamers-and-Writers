@@ -1,4 +1,5 @@
-// 단위 시험: 사진 메타데이터 지우기(strip.js), 설정 값(config.js), 글자 처리(lib.js)
+// 단위 시험: 사진 메타데이터 지우기(strip.js), 설정 값(config.js), 글자 처리(lib.js), 릴리스 서명·파일 목록·설명(release.js),
+//           업데이트 설정·오류 기록·설치 SQL, 서명 도구의 커밋 검사(tools/sign-config.mjs)
 // 실행: tests 폴더에서 `node --test`
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -116,11 +117,24 @@ test('PNG: 예전 프로그램이 쓰던 exIf 청크도 지움', () => {
   assert.equal(sha(stripMetadata(new Uint8Array(withExif), 'png')), sha(png));
 });
 
-test('AVIF: 위치 정보 표시가 파일 뒤쪽(256KB 너머)에 있어도 거절', () => {
-  const big = new Uint8Array(1024 * 1024);
-  big.set(Buffer.from('ftypavif', 'latin1'), 4);
-  big.set(Buffer.from('Exif', 'latin1'), 900 * 1024);
-  assert.equal(stripMetadata(big, 'avif'), null);
+test('AVIF: 위치 정보(Exif 항목)가 파일 뒤쪽에 있어도 거절, 사진 데이터 속 우연한 "Exif" 글자는 오인하지 않음', () => {
+  const avif = (extra) => { const b = new Uint8Array(1024 * 1024); b.set(Buffer.from('ftypavif', 'latin1'), 4); extra(b); return b; };
+  // 항목 목록(infe 상자: 'infe' + 버전·표시 4 + 번호 2 + 보호 2 + 종류 'Exif')이 사진 데이터 뒤(900KB)에 있는 경우
+  const late = avif((b) => b.set(Buffer.concat([Buffer.from('infe', 'latin1'), Buffer.from([2, 0, 0, 0, 0, 2, 0, 0]), Buffer.from('Exif', 'latin1')]), 900 * 1024));
+  assert.ok(stripMetadata(late, 'avif') === null);
+  const xmp = avif((b) => b.set(Buffer.from('application/rdf+xml', 'latin1'), 900 * 1024));
+  assert.ok(stripMetadata(xmp, 'avif') === null);
+  const clean = avif((b) => b.set(Buffer.from('Exif', 'latin1'), 900 * 1024)); // 압축된 사진 데이터에 우연히 생긴 글자
+  assert.ok(stripMetadata(clean, 'avif') === clean);
+});
+
+test('구조를 끝까지 읽지 못한 파일은 전체에서 메타데이터 표시를 찾음 (256KB 너머의 XMP 도)', () => {
+  // 끝 표시가 없는 큰 GIF: 앞부분은 그림, 300KB 뒤에 XMP
+  const gif = Buffer.alloc(400 * 1024);
+  Buffer.from('R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=', 'base64').subarray(0, 13).copy(gif); // 머리만
+  gif[13] = 0x2c; // 그림 시작인데 데이터가 이상함 → 구조를 읽지 못함
+  Buffer.from('http://ns.adobe.com/xap/1.0/', 'latin1').copy(gif, 300 * 1024);
+  assert.ok(stripMetadata(new Uint8Array(gif), 'gif') === null);
 });
 
 test('서명 도구(tools)의 wrangler·esbuild·hash-wasm 버전이 사이트(site)와 같음 — 다르면 서명할 때 서버 코드 지문이 달라짐', () => {
@@ -129,6 +143,42 @@ test('서명 도구(tools)의 wrangler·esbuild·hash-wasm 버전이 사이트(s
   for (const name of ['wrangler', 'esbuild', 'hash-wasm']) {
     assert.equal(tools[`node_modules/${name}`]?.version, site[`node_modules/${name}`]?.version, name);
   }
+});
+
+test('서명 도구: 커밋의 wrangler.toml 대신 최소 설정을 만들어 씀 — build 가 어떤 모양이든 들어가지 않음, 위험한 파일은 거부', async () => {
+  const { prepareBuildConfig, BUILD_CONFIG } = await import('../tools/sign-config.mjs');
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync: rf } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const make = (toml, extra = {}) => {
+    const top = mkdtempSync(join(tmpdir(), 'sign-')); const site = join(top, 'site'); mkdirSync(site);
+    writeFileSync(join(site, 'wrangler.toml'), toml);
+    for (const [n, v] of Object.entries(extra)) writeFileSync(join(n.startsWith('top/') ? top : site, n.replace(/^top\//, '')), v);
+    return { top, site };
+  };
+  const base = 'name = "site"\nmain = "src/worker.js"\ncompatibility_date = "2026-11-01"\n';
+  for (const evil of ["['build']\ncommand = 'x'", '[build]\ncommand = "x"', 'build.command = "x"', '[ "build" ]\ncommand="x"', "[env.a.'build']\ncommand='x'"]) {
+    const { top, site } = make(base + evil + '\n');
+    assert.equal(prepareBuildConfig(top, site), BUILD_CONFIG);
+    const made = rf(join(site, BUILD_CONFIG), 'utf8');
+    assert.ok(!/build/i.test(made) && made.includes('main = "src/worker.js"') && made.includes('compatibility_date = "2026-11-01"'), evil);
+  }
+  for (const [n, v] of [['wrangler.json', '{}'], ['wrangler.jsonc', '{}'], ['.env', 'X=1'], ['.dev.vars', 'X=1'], ['top/wrangler.json', '{}']]) {
+    const { top, site } = make(base, { [n]: v });
+    assert.throws(() => prepareBuildConfig(top, site), /파일이 있습니다/, n);
+  }
+  for (const bad of ['main = "../evil.js"', 'main = "src/a b.js"', 'main = "/etc/x.js"']) {
+    const { top, site } = make(bad + '\ncompatibility_date = "2026-11-01"\n');
+    assert.throws(() => prepareBuildConfig(top, site), /시작 파일/, bad);
+  }
+});
+
+test('파일 목록: 같은 파일이 두 번 있으면 거부', async () => {
+  const { checkManifest } = await import('../site/src/release.js');
+  const a = { path: '/assets/a.js', sha256: 'a'.repeat(64), size: 1 };
+  const m = { version: '1.0.0', commit: 'b'.repeat(40), worker: { file: 'worker.js', sha256: 'c'.repeat(64) }, assets: [a, { ...a }] };
+  assert.match(checkManifest(m), /두 번/);
+  assert.equal(checkManifest({ ...m, assets: [a, { ...a, path: '/assets/b.js' }] }), '');
 });
 
 test('siteConfig: 기본값, wrangler.toml [vars] 우선, 범위 제한', () => {
@@ -329,6 +379,7 @@ test('릴리스 설명(마크다운) → 업데이트 화면 HTML: 정해 둔 �
   assert.equal(notesToHtml('**관리자 페이지의 `업데이트` 버튼**'), '<p><strong>관리자 페이지의 <code>업데이트</code> 버튼</strong></p>');
   assert.equal(notesToHtml('`a**b**c` **굵게**'), '<p><code>a**b**c</code> <strong>굵게</strong></p>');
   assert.ok(!notesToHtml('[x](https://a.example/`y`)').includes('<a '));
+  assert.ok(!notesToHtml('[x](https://a.example/**b**)').includes('href="https://a.example/<'));
   assert.equal(notesToHtml(''), '');
 });
 

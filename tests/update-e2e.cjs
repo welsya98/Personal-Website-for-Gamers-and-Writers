@@ -356,6 +356,12 @@ async function startSite() {
     }
     check('되돌리기: 업데이트 직전 버전(v-old)으로, 두 번 눌러도 같은 곳', JSON.stringify(mock.rollbacks) === '["v-old","v-old"]', JSON.stringify(mock.rollbacks));
     check('기록에 "0.9.0(으)로 되돌림"', (await A.locator('.update-history').innerText()).includes('0.9.0(으)로 되돌림'));
+    // 되돌리기는 "지금 코드 버전"도 되돌아간 버전으로 바로 적음 (예전 코드가 매 요청마다 버전 확인을 되풀이하지 않게)
+    const cvAfter = JSON.parse(d1(`SELECT v FROM settings WHERE k = 'code_version'`))[0].results[0].v;
+    check('되돌리기 → 코드 버전 기록도 0.9.0 으로', cvAfter === '0.9.0', cvAfter);
+    // (시험 사이트의 코드는 실제로는 그대로이므로, 이 뒤의 시험을 위해 되돌리는 중 표시·버전 기록을 원래대로)
+    d1(`UPDATE settings SET v = '' WHERE k = 'update_rollback'`);
+    d1(`UPDATE settings SET v = '${CUR}' WHERE k = 'code_version'`);
     // 같은 버전을 다시 설치(복구)한 기록이 맨 위에 있어도, 되돌리기는 그 전의 진짜 업데이트 기준
     const same = JSON.stringify({ from: CUR, to: CUR, at: Date.now(), prev: 'v-same' });
     d1(`UPDATE settings SET v = '[${same},' || substr(v, 2) WHERE k = 'update_history'`);
@@ -398,6 +404,14 @@ async function startSite() {
     await A.goto(B + '/settings/update');
     check('예전 코드는 더 새 버전 기록을 덮어쓰지 않음', cv === '99.0.0' && (await A.locator('.update-history li', { hasText: '(직접 배포)' }).count()) === 1, cv);
     d1(`UPDATE settings SET v = '${CUR}' WHERE k = 'code_version'`);
+    // 버튼 업데이트·되돌리기가 10분 넘게 없었는데 버전이 내려갔으면(대시보드·wrangler 로 직접 예전 버전 배포) 기록함
+    d1(`UPDATE settings SET v = '99.0.0' WHERE k = 'code_version'`);
+    const oldBtn = JSON.stringify({ from: '98.0.0', to: '99.0.0', at: Date.now() - 3600e3, prev: 'v-z' });
+    d1(`UPDATE settings SET v = '[${oldBtn},' || substr(v, 2) WHERE k = 'update_history'`);
+    await fetch(B + '/');
+    const cvDown = JSON.parse(d1(`SELECT v FROM settings WHERE k = 'code_version'`))[0].results[0].v;
+    await A.goto(B + '/settings/update');
+    check('직접 예전 버전으로 배포(업데이트 10분 뒤) → 버전 기록·"직접 배포" 줄', cvDown === CUR && (await A.locator('.update-history li').first().innerText()).includes(`99.0.0 → ${CUR} (직접 배포)`), cvDown);
 
     // 다른 사람이 Cloudflare 요청을 흉내 낼 수 없음: 토큰은 서버에만, 화면에는 나오지 않음
     check('화면에 API 토큰이 드러나지 않음', !(await A.content()).includes(TOKEN));

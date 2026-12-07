@@ -1,6 +1,6 @@
 // 관리자 로그인·로그아웃·비밀번호 변경·모든 기기 로그아웃
 import {
-  h, setSetting, randomHex, hashPassword, verifyPassword, makeSessionCookie, clearSessionCookie, csrfOk, sameOrigin, ipHash,
+  h, setSetting, upsertStmt, ipSaltOf, randomHex, hashPassword, verifyPassword, makeSessionCookie, clearSessionCookie, csrfOk, sameOrigin, ipHash,
 } from './lib.js';
 import { HttpError, page, redirect, isSecure, safeNext, requireAdmin, requireCsrf, readForm } from './http.js';
 
@@ -20,7 +20,7 @@ export async function login(c) {
     if (!sameOrigin(c.request)) throw new HttpError(400, '잘못된 요청입니다.');
     // 로그인 시도 제한: 같은 사람(IP)이 10분 안에 5번 틀리면 그 사람만 10분 잠금 (다른 사람이 몇 번 틀려도 관리자 본인은 잠기지 않음)
     // 다만 사이트 전체에서 10분에 100번 넘게 틀리면(여러 IP로 나눠 맞혀 보는 공격) 잠시 모두 잠금 → 이때는 관리자도 10분 기다려야 함 (LOGIN_GLOBAL_MAX)
-    const r = await checkAdminPassword(c, f.get('password'), await ipHash(c.request, c.site.secret, 'login'));
+    const r = await checkAdminPassword(c, f.get('password'), await ipHash(c.request, await ipSaltOf(c), 'login'));
     if (r.ok) return redirect(next, { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) });
     err = r.wasLocked ? '로그인 시도가 너무 많습니다. 10분 후 다시 시도하세요.'
       : r.left <= 0 ? '비밀번호를 5번 틀렸습니다. 10분 후 다시 시도하세요.'
@@ -45,9 +45,8 @@ const LOGIN_LOCK_SEC = 600;
 // 사이트 전체 한도: 여러 IP(주소를 많이 가진 공격자)로 나눠 맞혀 보는 것을 막음. 모든 곳의 로그인 실패가 10분에 이만큼 넘으면 잠시 모두 잠금
 // (관리자 본인도 잠길 수 있으나, 이미 로그인해 둔 기기는 그대로이고 10분 뒤 풀림)
 const LOGIN_GLOBAL_MAX = 100;
-// 비밀번호 변경의 시도 횟수를 세는 칸 이름. IP 해시는 secret 이 섞여 있어, 같은 화면의 "다른 모든 기기에서 로그아웃"
-// (secret 을 새로 바꿈)을 누를 때마다 횟수가 0으로 돌아감 → 로그인된 기기를 손에 넣은 사람이 무한히 맞혀 볼 수 있으므로
-// 비밀번호 변경은 IP 와 상관없이 이 이름 하나로 셈
+// 비밀번호 변경의 시도 횟수를 세는 칸 이름: IP 와 상관없이 이 이름 하나로 셈
+// (로그인된 기기를 잠깐 손에 넣은 사람이 IP 를 바꿔 가며 현재 비밀번호를 맞혀 보지 못하게)
 const PW_CHANGE_BUCKET = 'pwchange';
 
 /**
@@ -116,8 +115,8 @@ export async function changePassword(c) {
 
   const r = await checkAdminPassword(c, f.get('current'), PW_CHANGE_BUCKET);
   if (!r.ok) return back(r.left <= 0 ? 'locked' : 'wrong');
-  await setSetting(c.env, 'admin_hash', await hashPassword(pw));
-  await setSetting(c.env, 'secret', randomHex(32));
+  // 새 비밀번호와 새 로그인 비밀값을 한 묶음으로 (비밀번호만 바뀌고 다른 기기 로그인이 남는 일이 없게)
+  await c.env.DB.batch([upsertStmt(c.env, 'admin_hash', await hashPassword(pw)), upsertStmt(c.env, 'secret', randomHex(32))]);
   return redirect('/settings?pwchanged=1#manage', { 'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)) });
 }
 

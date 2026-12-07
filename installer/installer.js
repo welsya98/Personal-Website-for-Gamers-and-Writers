@@ -76,6 +76,8 @@ function checkManifest(m) {
       return '파일 목록에 올바르지 않은 항목이 있습니다.';
     }
   }
+  // 같은 파일이 두 번 적혀 있으면 거부 (개수는 맞지만 다른 파일이 빠진 목록이 될 수 있음)
+  if (new Set(m.assets.map((a) => a.path)).size !== m.assets.length) return '파일 목록에 같은 파일이 두 번 들어 있습니다.';
   return '';
 }
 

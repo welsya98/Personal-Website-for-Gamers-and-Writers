@@ -1,6 +1,6 @@
 // 방문자 댓글: 이름 + 비밀번호로 작성·수정·삭제, 비밀 댓글은 비밀번호로 열람, 관리자만 답글
 import {
-  h, mbSubstr, nowKst, fmtDate, hashPassword, verifyPassword, csrfOk, sameOrigin, baseHeaders, ipHash,
+  h, mbSubstr, nowKst, fmtDate, hashPassword, verifyPassword, csrfOk, sameOrigin, baseHeaders, ipHash, ipSaltOf,
   json,
 } from './lib.js';
 import { readForm } from './http.js';
@@ -218,7 +218,7 @@ export async function handleComment(c) {
 
   const db = c.env.DB;
   const now = nowKst();
-  const ip = await ipHash(c.request, c.site.secret, 'comment');
+  const ip = await ipHash(c.request, await ipSaltOf(c), 'comment');
 
   if (action === 'create') {
     if (f.get('website')) return go(back); // 스팸 로봇용 숨은 칸에 값이 있으면 조용히 무시
@@ -379,6 +379,5 @@ export async function markCommentsSeen(c) {
 }
 
 /** 글을 지울 때 그 글의 댓글도 정리 (글이 없으면 댓글을 볼 곳이 없으므로) */
-export async function deleteCommentsOf(env, postId) {
-  await env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(postId).run();
-}
+/** 글을 지울 때 그 글의 댓글도 지우는 문장 (글 삭제와 같은 묶음에 넣음) */
+export const deleteCommentsStmt = (env, postId) => env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(postId);

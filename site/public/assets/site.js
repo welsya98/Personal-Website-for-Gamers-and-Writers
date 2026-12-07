@@ -34,6 +34,7 @@
     if (pend && justSaved && location.pathname === pend.done) {
       localStorage.removeItem(pend.prefix + 'draft');
       localStorage.removeItem(pend.prefix + 'time');
+      localStorage.removeItem(pend.prefix + 'fields'); // 제목·카테고리 등 (editor.js)
       sessionStorage.removeItem('draft-pending');
     } else if (pend && !(Date.now() - pend.at < 3600000)) sessionStorage.removeItem('draft-pending');
   } catch (e) { /* 저장 공간을 못 쓰는 브라우저 */ }
@@ -63,11 +64,12 @@
   // ---------- 우클릭 금지 글 (글쓰기 화면의 "우클릭 금지") ----------
   // 방문자에게는 글 머리·본문에서 우클릭 메뉴·드래그(글자 선택·사진 끌기)·복사를 막음. 관리자 화면에는 표시(data-no-copy)가 없음
   var guarded = document.querySelector('[data-no-copy]');
-  if (guarded) {
+  var guard = function (el) {
     ['contextmenu', 'selectstart', 'dragstart', 'copy', 'cut'].forEach(function (type) {
-      guarded.addEventListener(type, function (e) { e.preventDefault(); });
+      el.addEventListener(type, function (e) { e.preventDefault(); });
     });
-  }
+  };
+  if (guarded) guard(guarded); // 사진을 크게 보는 창(아래 라이트박스)에도 같은 막기를 걺
 
   // ---------- 검색 ----------
   var searchBtn = document.getElementById('search-toggle');
@@ -180,6 +182,8 @@
       '<button type="button" class="lb-next" aria-label="다음 이미지">›</button>' +
       '<span class="lb-count"></span>';
     document.body.appendChild(box);
+    // 우클릭 금지 글: 크게 보는 창은 글 밖(body)에 붙으므로 따로 막음 (우클릭 저장·끌어 옮기기·휴대폰 길게 눌러 저장)
+    if (guarded) { box.setAttribute('data-no-copy', ''); guard(box); }
     boxImg = box.querySelector('img');
     counter = box.querySelector('.lb-count');
 

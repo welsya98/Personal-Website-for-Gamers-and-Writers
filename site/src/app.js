@@ -6,7 +6,7 @@ import { VERSION } from './version.js';
 import { recordError, errorNotice, errorsPage } from './errors.js';
 import {
   h, loadSite, findCat, categoryName, stars, mbSubstr, excerpt, plainText, firstImageSrc, renderContent,
-  nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, sessionSecret, readSessionSecret, csrfToken, getCookie, countsStaleStmt,
+  nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, sessionSecret, readSessionSecret, csrfToken, getCookie, countsStaleStmt, ipGroup,
 } from './lib.js';
 import { HttpError, htmlResponse, redirect, isSecure, requireAdmin, requireCsrf, page, notFound, readForm } from './http.js';
 import { settingsForm, settingsSave, cleanImages } from './settings.js';
@@ -20,10 +20,10 @@ import {
   isNovelCat, countChars, nextEpisode, novelCategoryPage, seriesPage, episodeParts, seriesEdit, seriesInfoCleanupStmt,
 } from './novel.js';
 import {
-  syncPostImages, postImagesStmts, forgetPostImages,
+  syncPostImages, postImagesStmts, forgetPostImagesStmt,
 } from './images.js';
 import {
-  renderComments, handleComment, deleteCommentsOf,
+  renderComments, handleComment, deleteCommentsStmt,
   unseenComments, notifyHtml, markCommentsSeen,
 } from './comments.js';
 
@@ -86,8 +86,9 @@ export async function handle(request, env, ctx) {
       return await updateApi(c, path.slice('/settings/update/'.length));
     }
     c.site = await loadSite(env);
-    // 새 버전에서 DB 구조가 바뀌었으면 이미 설치한 DB 에도 적용 (설치 전이면 /install 에서 함)
-    if (c.site.adminHash !== null && c.site.schemaVersion < SCHEMA_VERSION) await migrate(env, c.site.schemaVersion);
+    // 새 버전에서 DB 구조가 바뀌었으면 이미 설치한 DB 에도 적용 (설치 전이면 /install 에서 함).
+    // 비밀번호를 지워 다시 설치하는 중인 DB(관리자 비밀번호는 없지만 구조 번호는 있음)도 적용 → 그사이 글 화면이 오류 나지 않게
+    if ((c.site.adminHash !== null || c.site.schemaVersion > 0) && c.site.schemaVersion < SCHEMA_VERSION) await migrate(env, c.site.schemaVersion);
     // 지금 올라가 있는 코드 버전을 DB 에 적어 둠 → 버튼이 아닌 방법(직접 배포 등)으로 버전이 바뀌면 업데이트 기록에 남기고 되돌리기 기준을 바로잡음
     if (c.site.adminHash !== null && c.site.codeVersion !== VERSION) await noteVersionChange(env, c.site.codeVersion);
     c.session = await readSession(request, sessionSecret(c.site));
@@ -290,10 +291,15 @@ function markQuery(text, q) {
 const SEARCH_LIMIT = 30;
 const searchHits = new Map();
 function searchTooOften(request) {
-  const ip = request.headers.get('CF-Connecting-IP') || '';
+  // 로그인·댓글 제한처럼 IPv6 는 같은 회선 묶음(/64)으로 셈 (주소를 바꿔 가며 피하지 못하게)
+  const ip = ipGroup(request.headers.get('CF-Connecting-IP') || '');
   if (!ip) return false;
   const now = Date.now();
-  if (searchHits.size > 5000) searchHits.clear(); // 메모리가 계속 늘지 않게
+  if (searchHits.size > 5000) {
+    // 메모리가 계속 늘지 않게: 1분 넘게 검색하지 않은 곳부터 지움 (모두 지우면 그 순간 모든 제한이 풀리므로)
+    for (const [k, ts] of searchHits) if (!(now - ts[ts.length - 1] < 60e3)) searchHits.delete(k);
+    for (const k of searchHits.keys()) { if (searchHits.size <= 4000) break; searchHits.delete(k); }
+  }
   const recent = (searchHits.get(ip) || []).filter((t) => now - t < 60e3);
   recent.push(now);
   searchHits.set(ip, recent);
@@ -309,7 +315,8 @@ async function listPage(c) {
   if (!findCat(c.site, cat)) cat = '';
   const q = mbSubstr((p.get('q') || '').trim(), 100); // 검색어는 100자까지 (너무 긴 검색어로 쿼리가 무거워지지 않게)
   const game = (p.get('game') || '').trim();
-  let pageNo = Math.max(1, parseInt(p.get('page'), 10) || 1);
+  // 쪽 번호는 1~10만 (엄청 큰 수를 넣으면 DB 가 숫자로 받지 못해 서버 오류가 나고, 깊은 쪽일수록 읽는 양이 많아짐)
+  let pageNo = Math.min(100000, Math.max(1, parseInt(p.get('page'), 10) || 1));
   // 소설 연재 카테고리: 작품 목록 / 작품 목차 화면 (검색 중일 때는 일반 목록)
   if (cat && !q && !game && isNovelCat(c.site, cat)) {
     const series = (p.get('series') || '').trim();
@@ -346,7 +353,7 @@ async function listPage(c) {
        max(1, instr(lower(body_text), lower(?)) - 15) AS snip_from, length(body_text) AS body_len` : '';
   // 검색·게임별: 맞는 글 수(total_n)를 같은 쿼리에서 함께 셈 → 글 전체를 한 번만 훑음 (D1 읽기 사용량 절반)
   const countCol = q || game ? ', COUNT(*) OVER () AS total_n' : '';
-  const pageRows = async (pg) => (await c.env.DB.prepare(`SELECT id, category, title, excerpt, thumb, game_title, platform, is_private, created_at, views, series,
+  const pageRows = async (pg) => (await c.env.DB.prepare(`SELECT id, category, title, excerpt, thumb, game_title, platform, is_private, no_copy, created_at, views, series,
        (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = posts.id AND cm.is_deleted = 0) AS cmt_count${snipCols}${countCol}
      FROM posts ${w} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`).bind(...(q ? [q, q, q] : []), ...params, per, (pg - 1) * per).all()).results;
   let total;
@@ -369,6 +376,7 @@ async function listPage(c) {
   const pages = Math.max(1, Math.ceil(total / per));
   // 미리보기 HTML: 검색 중이면 검색어가 나온 문장(앞뒤가 잘렸으면 …, 검색어는 강조). 본문에 없으면(제목에서만 찾음) 원래 요약문
   const previewOf = (r) => {
+    if (r.no_copy && !c.session.admin) return ''; // 우클릭 금지 글: 방문자 목록·검색 결과에 본문 일부(요약·검색어 주변 글)를 보이지 않음
     if (r.snip == null) return r.excerpt === '' ? '' : (q ? markQuery(r.excerpt, q) : h(r.excerpt));
     const more = r.snip_from - 1 + Array.from(r.snip).length < r.body_len;
     return (r.snip_from > 1 ? '…' : '') + markQuery(r.snip, q) + (more ? '…' : '');
@@ -508,7 +516,7 @@ async function postPage(c) {
 ${np.nav}
 ${await renderComments(c, post, `/post?id=${post.id}`)}`;
     return htmlResponse(c, layout(c, {
-      title: (post.series ? `${post.series} - ` : '') + post.title, desc: post.excerpt, noIndex: !!post.is_private,
+      title: (post.series ? `${post.series} - ` : '') + post.title, desc: post.no_copy ? undefined : post.excerpt, noIndex: !!post.is_private,
       writeCat: post.category, activeCat: fromAll ? '' : post.category, bodyClass: 'novel', ogType: 'article', ogImage: ogImageFor(post),
       serifFont: usesSerif(post.content),
       extraScripts: `<script src="/assets/comments.js?v=${ASSET_VER}"></script>\n<script src="/assets/novel.js?v=${ASSET_VER}"></script>`,
@@ -548,7 +556,7 @@ ${await renderComments(c, post, `/post?id=${post.id}${navSuffix}`)}
 <p class="back"><a href="${h(fromAll ? '/list' : catUrl)}">‹ 목록</a></p>`;
 
   return htmlResponse(c, layout(c, {
-    title: post.title, desc: post.excerpt, noIndex: !!post.is_private, writeCat: post.category,
+    title: post.title, desc: post.no_copy ? undefined : post.excerpt, noIndex: !!post.is_private, writeCat: post.category,
     // 상단 메뉴 강조: "전체" 목록에서 들어온 글(list=all)이면 "전체", 아니면 이 글의 카테고리
     activeCat: fromAll ? '' : post.category,
     ogType: 'article', ogImage: ogImageFor(post), serifFont: usesSerif(post.content),
@@ -581,7 +589,7 @@ async function countView(env, id) {
   await env.DB.prepare('UPDATE posts SET views = views + 1 WHERE id = ?').bind(id).run();
 }
 
-// ---------- 에디터 (글쓰기·프로필 공통) ----------
+// ---------- 에디터 (글쓰기·첫 페이지 편집 공통) ----------
 function editorScripts() {
   return `<script src="${TINYMCE}"></script>\n<script src="/assets/editor.js?v=${ASSET_VER}"></script>`;
 }
@@ -803,10 +811,15 @@ async function deletePost(c) {
   const f = await readForm(c);
   await requireCsrf(c, f.get('csrf'));
   const delId = parseInt(f.get('id'), 10) || 0;
-  // 글 삭제 + 글 수 다시 세기 표시 + 마지막 회차였다면 그 작품의 정보 정리
-  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(delId), countsStaleStmt(c.env), seriesInfoCleanupStmt(c.env)]);
-  await deleteCommentsOf(c.env, delId);
-  await forgetPostImages(c.env, delId);
+  // 글 삭제 + 그 글의 댓글·사진 기록 + 글 수 다시 세기 표시 + 마지막 회차였다면 그 작품의 정보 정리를 한 묶음으로
+  // (중간에 실패해 지운 글의 사진이 계속 "쓰는 중"으로 남아 공개되거나, 댓글만 남는 일이 없게)
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(delId),
+    deleteCommentsStmt(c.env, delId),
+    forgetPostImagesStmt(c.env, delId),
+    countsStaleStmt(c.env),
+    seriesInfoCleanupStmt(c.env),
+  ]);
   // 참고: 본문에 쓰였던 이미지는 R2에 그대로 남습니다.
   return redirect('/list');
 }
