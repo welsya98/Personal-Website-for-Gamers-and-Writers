@@ -34,7 +34,7 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { prepareBuildDir, safeText, commitInMain, cutWidth, compareBuild, manifestShape, assetIgnore } from './sign-config.mjs';
+import { prepareBuildDir, safeText, commitInMain, cutWidth, compareBuild, manifestShape, assetIgnore, listAssets } from './sign-config.mjs';
 
 const args = process.argv.slice(2);
 const noRebuild = args.includes('--no-rebuild');
@@ -135,8 +135,15 @@ if (!/^\d+\.\d+\.\d+$/.test(manifest.version || '')) fail('❌ 서명하지 않�
   say('  내가 올린(또는 올리라고 한) 커밋이 맞는지, 저장소의 커밋 기록에서 확인하세요.');
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const ans = (await rl.question('\n이 커밋으로 만든 릴리스가 맞습니까? (y/N) ')).trim().toLowerCase();
+  if (ans !== 'y' && ans !== 'yes') { rl.close(); fail('서명하지 않았습니다.'); }
+  // 서버 코드 비교를 건너뛰는 선택지는 한 번 더 확인 (초안의 worker.js 가 바꿔치기됐을 때 나는 오류가 바로 "서버 코드가 다릅니다"이므로)
+  if (skipWorker && !noRebuild) {
+    say('\n⚠️ --skip-worker-hash: 초안의 worker.js 가 이 커밋으로 만든 것인지 확인하지 않고 서명합니다.');
+    say('   다른 PC(리눅스·WSL 등)에서 이 선택지 없이 서명 확인이 통과하는 것을 직접 본 경우에만 계속하세요.');
+    const ans2 = (await rl.question('서버 코드 비교 없이 서명할까요? (y/N) ')).trim().toLowerCase();
+    if (ans2 !== 'y' && ans2 !== 'yes') { rl.close(); fail('서명하지 않았습니다.'); }
+  }
   rl.close();
-  if (ans !== 'y' && ans !== 'yes') fail('서명하지 않았습니다.');
 }
 
 if (noRebuild) {
@@ -175,15 +182,13 @@ if (noRebuild) {
     const pub = join(site, 'public');
     if (!existsSync(join(pub, '.assetsignore'))) fail('❌ 서명하지 않았습니다: 커밋에 site/public/.assetsignore 가 없습니다.');
     const ai = assetIgnore(readFileSync(join(pub, '.assetsignore'), 'utf8'));
-    if (ai.bad.length) fail(`❌ 서명하지 않았습니다: 커밋의 site/public/.assetsignore 에 패턴이 있습니다 (파일 이름만 가능): ${ai.bad.join(', ')}`);
-    const ignore = ai.names;
-    const walk = (d) => readdirSync(d).flatMap((n) => (lstatSync(join(d, n)).isDirectory() ? walk(join(d, n)) : ignore.has(n) ? [] : [join(d, n)]));
+    if (ai.bad.length) fail(`❌ 서명하지 않았습니다: 커밋의 site/public/.assetsignore 에 패턴이나 줄 앞 공백이 있습니다 (이름만 가능): ${ai.bad.join(', ')}`);
     // Cloudflare 구분값(cf)은 wrangler 와 같은 방식(BLAKE3(base64 내용 + 확장자) 앞 32자리)인지도 확인 — 다른 파일의 구분값을 적어 바꿔치기하지 못하게
     // (구분값이 없는 예전 update.json 이면 건너뜀)
     const withCf = manifest.assets.some((a) => a.cf !== undefined);
     const blake3 = withCf ? createRequire(join(TOOLS, 'package.json'))('hash-wasm').blake3 : null; // 이 tools 폴더의 것
     const files = new Map();
-    for (const p of walk(pub)) {
+    for (const p of listAssets(pub, ai.names)) {
       const b = readFileSync(p);
       const path = '/' + relative(pub, p).split(sep).join('/');
       files.set(path, { size: b.length, sha: sha(b), cf: withCf ? (await blake3(b.toString('base64') + ((/\.([^./]+)$/.exec(path) || ['', ''])[1]))).slice(0, 32) : undefined });
@@ -192,7 +197,7 @@ if (noRebuild) {
     const why = compareBuild({ manifest, worker: mine, files, headers, compat, versionJs: readFileSync(join(site, 'src', 'version.js'), 'utf8') });
     if (why) {
       fail(`❌ 서명하지 않았습니다: ${why}` + (why.startsWith('서버 코드') ? '\n초안의 worker.js 가 저장소 코드로 만든 것이 아닐 수 있습니다. 초안을 지우고 Actions 기록을 확인하세요.\n' +
-        '(Windows 에서만 결과가 다르게 나오는 경우라면, 그 이유를 확인한 뒤에만 --skip-worker-hash 를 쓰세요. 나머지 확인은 그대로 합니다)' : ''));
+        '(이 PC 에서만 결과가 다르게 나오는 것 같으면, 먼저 다른 PC(리눅스·WSL 등)에서 같은 명령으로 확인해 보세요. 자세한 것은 tools/RELEASE.md)' : ''));
     }
     say(skipWorker ? `  ✓ 정적 파일 ${manifest.assets.length}개(지문·구분값)·캐시 규칙·호환 날짜·버전 일치 (⚠️ 서버 코드는 비교하지 않음)`
       : `  ✓ 서버 코드·정적 파일 ${manifest.assets.length}개(지문·구분값)·캐시 규칙·호환 날짜 모두 일치`);
@@ -210,5 +215,7 @@ const out = mPath + '.sig';
 writeFileSync(out, sig.toString('base64') + '\n');
 const pubKey = createPublicKey(privateKey).export({ type: 'spki', format: 'der' }).subarray(-32);
 say(`\n버전 ${manifest.version} (커밋 ${String(manifest.commit).slice(0, 7)}) 에 서명했습니다: ${out}`);
+if (noRebuild) say('⚠️ --no-rebuild: 아무것도 확인하지 않고 서명했습니다.');
+else if (skipWorker) say('⚠️ --skip-worker-hash: 서버 코드(worker.js)는 비교하지 않고 서명했습니다.');
 console.log(`이 서명을 확인할 공개 열쇠: ${Buffer.from(pubKey).toString('base64')}`);
 console.log('site/src/version.js 의 RELEASE_PUBLIC_KEY 와 같은지 확인하세요.');

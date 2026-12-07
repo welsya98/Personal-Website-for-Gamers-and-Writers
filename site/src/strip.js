@@ -224,6 +224,8 @@ function removeExifGps(t) {
   let found = 0;
   // 위치 정보(GPS)
   const gpsPtr = tagIn(ifd0, n0, 0x8825);
+  // (위치 정보 포인터가 둘 이상인 이상한 파일: 하나만 지우고 나머지를 남길 수 없으므로 EXIF 를 버림)
+  { let g = 0; for (let k = 0; k < n0; k++) if (u16(ifd0 + 2 + k * 12) === 0x8825) g++; if (g > 1) return -1; }
   if (gpsPtr) {
     const gps = u32(gpsPtr + 8);
     if (gps + 2 > t.length) return -1;
@@ -257,7 +259,8 @@ function removeExifGps(t) {
       const strips = tagIn(ifd1, n1, 0x0111), counts = tagIn(ifd1, n1, 0x0117);
       if (strips || counts) {
         if (!strips || !counts) return -1;
-        const n = Math.min(u32(strips + 4), u32(counts + 4), 4096);
+        const n = u32(strips + 4);
+        if (n !== u32(counts + 4) || n > 4096) return -1; // 개수가 안 맞거나 터무니없이 많으면 다 지웠다고 할 수 없음 → EXIF 를 버림
         const [sb, sl] = where(strips), [cb, cl] = where(counts);
         if (!(sb + sl <= t.length && cb + cl <= t.length)) return -1;
         for (let k = 0; k < n; k++) if (!wipe(num(strips, k), num(counts, k))) return -1;

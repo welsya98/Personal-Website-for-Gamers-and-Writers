@@ -681,13 +681,35 @@ test('서명 도구의 update.json 모양 확인 = 사이트의 확인과 같은
   assert.equal(manifestShape(ok), '');
 });
 
-test('서명 도구: .assetsignore 는 파일 이름만 (패턴은 wrangler 와 결과가 달라지므로 거부)', async () => {
+test('서명 도구: .assetsignore 는 이름만 (패턴·줄 앞 공백은 wrangler 와 결과가 달라지므로 거부)', async () => {
   const { assetIgnore } = await import('../tools/sign-config.mjs');
-  const a = assetIgnore('# 설명\n_headers\n .assetsignore \n\n');
+  const a = assetIgnore('# 설명\n_headers\n.assetsignore \n\n'); // (줄 끝 공백은 떼고)
   assert.deepEqual([...a.names], ['_headers', '.assetsignore']); assert.deepEqual(a.bad, []);
   assert.deepEqual(assetIgnore('*.map\nsub/x\n!keep\na?b\n[x]\nok.txt').bad, ['*.map', 'sub/x', '!keep', 'a?b', '[x]']);
+  assert.deepEqual(assetIgnore(' 앞공백.txt').bad, [' 앞공백.txt']); // (gitignore 에서는 이름의 일부라 wrangler 와 달라짐)
   // 저장소의 실제 파일은 통과
   assert.deepEqual(assetIgnore(readFileSync(new URL('../site/public/.assetsignore', import.meta.url), 'utf8')).bad, []);
+});
+
+test('서명 도구: 정적 파일 목록은 wrangler 와 같은 규칙 (이름이 같은 폴더는 그 안까지 빼고, 맨 위 _redirects 는 늘 뺌)', async () => {
+  const { listAssets } = await import('../tools/sign-config.mjs');
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join, relative, sep } = await import('node:path');
+  const pub = tempDir(join(tmpdir(), 'assets-'));
+  mkdirSync(join(pub, 'vendor')); mkdirSync(join(pub, 'assets')); mkdirSync(join(pub, 'sub'));
+  for (const p of ['a.js', '_headers', '_redirects', '.assetsignore', 'vendor/x.js', 'assets/b.css', 'sub/_redirects']) writeFileSync(join(pub, p), 'x');
+  const got = listAssets(pub, new Set(['_headers', '.assetsignore', 'vendor'])).map((p) => '/' + relative(pub, p).split(sep).join('/')).sort();
+  assert.deepEqual(got, ['/a.js', '/assets/b.css', '/sub/_redirects']); // vendor/ 전체·_headers·.assetsignore·맨 위 _redirects 는 빠짐
+  void mkdtempSync;
+});
+
+test('서명 도구: 저장소의 실제 정적 파일 수가 update.json 을 만드는 쪽과 같음', async () => {
+  const { listAssets, assetIgnore } = await import('../tools/sign-config.mjs');
+  const pub = fileURLToPath(new URL('../site/public/', import.meta.url));
+  const ai = assetIgnore(readFileSync(new URL('../site/public/.assetsignore', import.meta.url), 'utf8'));
+  const n = listAssets(pub, ai.names).length;
+  assert.ok(n > 900, String(n)); // (릴리스의 929개와 같은 방식으로 셈)
 });
 
 test('서명 도구: main 의 기록에 든 커밋인지 (GitHub compare/<커밋>...main 결과 읽기)', async () => {

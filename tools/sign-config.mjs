@@ -141,11 +141,25 @@ export function compareBuild({ manifest, worker, files, headers, compat, version
 }
 
 /**
- * site/public/.assetsignore 읽기: 줄마다 파일 이름 하나(# 은 설명). wrangler 는 이 파일을 .gitignore 처럼(* 등 패턴) 읽지만,
- * 이 도구들(build-manifest·sign-release)은 정확한 파일 이름만 비교하므로 패턴(* ? [ ] ! /)이 있으면 결과가 달라짐 → 거부
+ * site/public/.assetsignore 읽기: 줄마다 이름 하나(# 은 설명). wrangler 는 이 파일을 .gitignore 처럼 읽으므로, 그와 결과가 같아지는 것만 받음:
+ *  - 패턴(* ? [ ] ! / \)이나 줄 앞 공백(gitignore 에서는 이름의 일부)이 있으면 거부
+ *  - 이름이 같은 것은 파일이든 폴더든(그 안까지) 뺌 — listAssets
  * @returns {{ names: Set<string>, bad: string[] }}
  */
 export function assetIgnore(text) {
-  const lines = String(text).split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-  return { names: new Set(lines), bad: lines.filter((l) => /[*?[\]!/\\]/.test(l)) };
+  const lines = String(text).split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l && !l.startsWith('#'));
+  return { names: new Set(lines), bad: lines.filter((l) => /[*?[\]!/\\]/.test(l) || /^\s/.test(l)) };
+}
+
+/**
+ * 정적 파일로 올릴 파일 목록 (build-manifest·sign-release 가 같이 씀 → 두 쪽이 늘 같은 규칙)
+ * names 에 든 이름은 파일·폴더 모두 빼고(폴더면 그 안 전부), 맨 위의 _redirects 는 wrangler 가 설정 파일로 따로 읽어 늘 빼므로 여기서도 뺌
+ */
+export function listAssets(pub, names) {
+  const walk = (d, top) => readdirSync(d).flatMap((n) => {
+    if (names.has(n) || (top && n === '_redirects')) return [];
+    const p = join(d, n);
+    return lstatSync(p).isDirectory() ? walk(p, false) : [p];
+  });
+  return walk(pub, true);
 }

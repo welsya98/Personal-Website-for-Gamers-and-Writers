@@ -326,6 +326,14 @@
         // (로그인이 끊긴 지 1시간이 지나 제목·카테고리 등은 지워진 경우 등) → 본문만 돌아왔다고 알려 줌
         // (편집기의 자동 되살리기는 이 init 다음에 돌므로 한 박자 뒤에 확인)
         var restoredNow = restoreUnsaved(editor);
+        // 입력 오류로 되돌아온 화면: 보낸 내용이 화면에 있지만 아직 저장되지 않음 → 떠날 때·로그아웃할 때 묻게
+        if (form.querySelector('.error')) { fieldsChanged = true; editor.setDirty(true); }
+        // 창 크기·방향이 바뀌어 맨 위 메뉴 줄이 생기거나 없어지면 도구 막대가 붙는 자리도 따라 바꿈
+        if (window.matchMedia) {
+          var mq = window.matchMedia('(max-width: 1199px)');
+          var onMq = function () { editor.options.set('toolbar_sticky_offset', mq.matches ? 56 : 0); };
+          if (mq.addEventListener) mq.addEventListener('change', onMq); else if (mq.addListener) mq.addListener(onMq);
+        }
         setTimeout(function () {
           if (!restoredNow && /-new$/.test(form.dataset.draftKey) && !form.querySelector('.error') && !contentField.value && editor.getContent() && !form.elements.title.value) {
             var note = document.createElement('p');

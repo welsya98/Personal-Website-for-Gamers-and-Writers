@@ -13,7 +13,13 @@ const RATE_WINDOW_MIN = 10;
 // 사이트 전체 한도: IP 를 바꿔 가며 도배하는 것 대비. 방문자 댓글이 10분에 이만큼 넘게 달리면 잠시 받지 않음 (관리자 답글은 상관없음)
 // (가장 최근 방문자 댓글 GLOBAL_LIMIT 개째의 시각만 봄 → 댓글이 많아도 읽는 양이 늘지 않음)
 const GLOBAL_LIMIT = 60;
-const FAIL_LIMIT = 10;         // 비밀번호를 10분에 10번 틀리면 잠시 막음
+const FAIL_LIMIT = 10;         // 비밀번호를 10분에 10번 틀리면 잠시 막음 (한 사람: IPv6 /64)
+// 주소를 바꿔 가며 계속 맞혀 보지 못하게 더 넓게도 셈: 같은 /48 전체, 그리고 댓글 하나에 대해 (어디서 오든)
+const FAIL_LIMIT_48 = 50;
+const FAIL_LIMIT_ONE = 30;
+// 같은 /48 전체가 10분에 쓸 수 있는 댓글 (한 사람 한도 5개와 따로. 휴대폰 통신사는 한 /48 을 여러 가입자가 같이 쓰므로 넉넉히.
+//  /48 하나를 통째로 가진 곳이 /64 를 바꿔 가며 쓰는 것을 막음 — 단골 예외로 사이트 전체 한도를 건너뛰는 경우에도)
+const RATE_LIMIT_48 = 30;
 const DELETED_TEXT = '삭제된 댓글입니다.'; // 답글이 달린 댓글을 지웠을 때만 표시
 
 const SCHEMA = [
@@ -34,7 +40,7 @@ const SCHEMA = [
   )`,
   'CREATE INDEX IF NOT EXISTS idx_comments_post ON comments (post_id, id)',
   'CREATE INDEX IF NOT EXISTS idx_comments_ip ON comments (ip_hash, created_at)',
-  'CREATE INDEX IF NOT EXISTS idx_comments_ip48 ON comments (ip48, created_at)',
+  // (ip48 의 색인은 migrate.js 의 4번이 만듦: 예전 DB 를 다시 설치할 때는 이 칸이 아직 없으므로)
   'CREATE TABLE IF NOT EXISTS comment_fails (ip_hash TEXT NOT NULL, created_at TEXT NOT NULL)',
   'CREATE INDEX IF NOT EXISTS idx_comment_fails ON comment_fails (ip_hash, created_at)',
 ];
@@ -253,6 +259,8 @@ export async function handleComment(c) {
     const recent = await db.prepare('SELECT COUNT(*) AS n FROM comments WHERE ip_hash = ? AND created_at >= ?').bind(ip, minutesAgo(RATE_WINDOW_MIN)).first();
     if (recent.n >= RATE_LIMIT) return fail('rate');
     const since = minutesAgo(RATE_WINDOW_MIN);
+    const wideOk = '(SELECT COUNT(*) FROM comments WHERE ip48 = ? AND created_at >= ?) < ?';
+    if (!(await db.prepare(`SELECT ${wideOk} AS ok`).bind(ip48, since, RATE_LIMIT_48).first()).ok) return fail('rate');
     // 사이트 전체 한도가 차도 단골(1시간도 더 전에 단 댓글이 지금도 2개 이상 남아 있는 곳)은 씀 → 새 주소로 한도를 채워 진짜 방문자를 막는 것을 줄임
     // (조용할 때 여러 주소로 댓글을 하나씩 미리 달아 두고 단골 행세를 하기 어렵게, 개수와 시간을 넉넉히 요구)
     const regularBefore = minutesAgo(RATE_WINDOW_MIN + 60);
@@ -262,8 +270,8 @@ export async function handleComment(c) {
     // 저장할 때 다시 한 번: 개수 세기와 저장을 한 문장으로 (따로 하면 동시에 보낸 댓글들이 모두 "아직 0개"를 보고 통과함)
     const r = await db.prepare(
       `INSERT INTO comments (post_id, name, pw_hash, content, is_secret, ip_hash, ip48, created_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM comments WHERE ip_hash = ? AND created_at >= ?) < ? AND ${globalOk}`
-    ).bind(postId, name, await hashPassword(pw), content, f.get('secret') ? 1 : 0, ip, ip48, now, ip, since, RATE_LIMIT, since, ip48, regularBefore).run();
+       SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM comments WHERE ip_hash = ? AND created_at >= ?) < ? AND ${wideOk} AND ${globalOk}`
+    ).bind(postId, name, await hashPassword(pw), content, f.get('secret') ? 1 : 0, ip, ip48, now, ip, since, RATE_LIMIT, ip48, since, RATE_LIMIT_48, since, ip48, regularBefore).run();
     if (!r.meta.changes) { // 동시에 온 댓글로 한도가 찬 경우: 어느 한도인지 다시 보고 알맞은 안내를
       const again = await db.prepare(`SELECT ${globalOk} AS ok`).bind(since, ip48, regularBefore).first();
       return fail(again.ok ? 'rate' : 'busy');
@@ -281,14 +289,18 @@ export async function handleComment(c) {
   // 맞았거나 이미 잠겨 있으면 이번 기록은 지움 (틀린 시도만 남음)
   const checkPw = async () => {
     // 같은 곳에서 1분에 20번 넘게 시도하면 DB 에 닿기 전에 거절 (잠긴 뒤에도 계속 보내 D1 쓰기 한도를 쓰지 못하게)
-    if (tooOften('cmtpw', c.request, 20)) return 'locked';
-    const [mine, , counted] = await db.batch([
-      db.prepare('INSERT INTO comment_fails (ip_hash, created_at) VALUES (?, ?) RETURNING rowid AS id').bind(ip, now),
+    if (tooOften('cmtpw', c.request, 20) || tooOften('cmtpw48', c.request, 60, 48)) return 'locked';
+    // 세 가지로 셈: 이 사람(/64) · 같은 /48 전체 · 이 댓글 (ip_hash 칸에 서로 구분되는 값으로 한 줄씩)
+    const keys = [[ip, FAIL_LIMIT], [ip48, FAIL_LIMIT_48], ['c:' + id, FAIL_LIMIT_ONE]];
+    const since = minutesAgo(RATE_WINDOW_MIN);
+    const res = await db.batch([
+      ...keys.map(([k]) => db.prepare('INSERT INTO comment_fails (ip_hash, created_at) VALUES (?, ?) RETURNING rowid AS id').bind(k, now)),
       db.prepare('DELETE FROM comment_fails WHERE created_at < ?').bind(minutesAgo(60)),
-      db.prepare('SELECT COUNT(*) AS n FROM comment_fails WHERE ip_hash = ? AND created_at >= ?').bind(ip, minutesAgo(RATE_WINDOW_MIN)),
+      ...keys.map(([k]) => db.prepare('SELECT COUNT(*) AS n FROM comment_fails WHERE ip_hash = ? AND created_at >= ?').bind(k, since)),
     ]);
-    const forget = () => db.prepare('DELETE FROM comment_fails WHERE rowid = ?').bind(mine.results[0].id).run();
-    if (counted.results[0].n > FAIL_LIMIT) { await forget(); return 'locked'; }
+    const mineIds = res.slice(0, keys.length).map((x) => x.results[0].id);
+    const forget = () => db.prepare(`DELETE FROM comment_fails WHERE rowid IN (${mineIds.map(() => '?').join(', ')})`).bind(...mineIds).run();
+    if (keys.some(([, limit], i) => res[keys.length + 1 + i].results[0].n > limit)) { await forget(); return 'locked'; }
     if (!cm.is_admin && cm.pw_hash && await verifyPassword(String(f.get('password') ?? ''), cm.pw_hash)) { await forget(); return 'ok'; }
     await new Promise((r) => setTimeout(r, 1000));
     return 'pw';

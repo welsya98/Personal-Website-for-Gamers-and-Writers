@@ -215,8 +215,8 @@ async function startSite() {
     await A.goto(B + '/');
     // (처음 연 화면 뒤에 서버가 GitHub 에 물어 결과를 적어 둘 때까지 기다림: 정해진 시간 대신 실제로 물어본 뒤 조금 더)
     for (let k = 0; k < 100 && !mock.calls.some((x) => x.endsWith('/releases/latest')); k++) await A.waitForTimeout(100);
-    await A.waitForTimeout(300);
-    await A.goto(B + '/');
+    // (서버가 결과를 적어 둘 때까지: 알림이 보일 때까지 다시 열어 봄)
+    for (let k = 0; k < 50; k++) { await A.goto(B + '/'); if (await A.locator('#notify-update').count()) break; await A.waitForTimeout(100); }
     check('새 버전 알림 팝업', (await A.locator('#notify-update').count()) === 1 && (await A.locator('#notify-update').innerText()).includes(NEW));
     await A.goto(B + '/list');
     check('GitHub 에는 12시간에 한 번만 물어봄', mock.calls.filter((x) => x.endsWith('/releases/latest')).length === 1, String(mock.calls.filter((x) => x.endsWith('/releases/latest')).length));

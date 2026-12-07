@@ -835,6 +835,7 @@ async function writeSave(c) {
   }
   // 같은 화면에서 다시 보낸 저장인데 그 글이 바로 그사이 지워졌으면(고칠 글이 없음): 쓴 내용을 그대로 둔 화면을 다시 보여 줌 → 다시 저장하면 새 글
   if (id && !urlId && !r.meta.changes) {
+    await forgetPostImagesStmt(c.env, id).run(); // (방금 묶음이 지워진 글 번호로 남긴 사진 기록을 지움: 그 사진이 공개 글의 것으로 남지 않게)
     c.submitTok = '';
     return writeForm(c, { ...emptyPost(c, category), ...(old || {}), ...data, id: 0 }, ['저장하는 사이 이 글이 지워져 저장하지 못했습니다. 다시 저장하면 새 글로 저장됩니다.']);
   }

@@ -13,7 +13,11 @@
     if (thisDeviceLogout(e)) return;
     var by = e.submitter && e.submitter.dataset.confirm ? e.submitter : e.target;
     var msg = by.dataset && by.dataset.confirm;
-    if (msg && !window.confirm(msg)) e.preventDefault();
+    if (!msg) return;
+    // 이 화면에 고친 것이 있으면 같은 확인창에서 함께 알림 (확인창 뒤에 "나가시겠습니까?"가 또 뜨지 않게)
+    var changed = pageChanged();
+    if (!window.confirm(msg + (changed ? '\n\n이 화면에 저장하지 않은 내용이 있습니다. 계속하면 그 내용은 사라집니다.' : ''))) { e.preventDefault(); return; }
+    if (changed) pause();
   });
 
   // ---------- 다크 모드 ----------
@@ -145,10 +149,14 @@
     if (window.tinymce) tinymce.get().forEach(function (ed) { try { if (ed.isDirty()) { paused.push(ed); ed.setDirty(false); } } catch (err) { /* 편집기가 이미 닫힘 */ } });
     clearTimeout(resumeTimer);
     resumeTimer = setTimeout(resume, 15000);
+    // 떠나지 않고 이 화면에서 다시 무언가 하면(키·입력·누름) 바로 원래대로 → 그 뒤에 고친 것이 경고 없이 사라지지 않게
+    setTimeout(function () { ['keydown', 'input', 'pointerdown'].forEach(function (t) { document.addEventListener(t, resumeOnce, true); }); }, 0);
   }
+  function resumeOnce() { if (leaving) resume(); }
   /** 멈춰 둔 편집기를 다시 "저장 안 됨"으로 (떠나지 않고 남았거나, 그사이 다른 탭에서 로그아웃해 이 탭의 글을 지켜야 할 때) */
   function resume() {
     leaving = false;
+    ['keydown', 'input', 'pointerdown'].forEach(function (t) { document.removeEventListener(t, resumeOnce, true); });
     clearTimeout(resumeTimer);
     paused.forEach(function (ed) { try { ed.setDirty(true); } catch (err) { /* 편집기가 이미 닫힘 */ } });
     paused = [];
@@ -210,7 +218,8 @@
     clearDrafts();
     if (hadEditor && !document.querySelector('.logout-note')) {
       var note = document.createElement('p');
-      note.className = 'notice logout-note';
+      // (좁은 화면에서 편집기가 있으면 화면에 붙이지 않음: 편집기 도구 막대가 붙는 자리와 겹치므로)
+      note.className = 'notice logout-note' + (document.querySelector('.tox-tinymce') ? ' with-editor' : '');
       note.setAttribute('role', 'alert');
       note.textContent = '다른 탭에서 로그아웃해서 이 화면에서는 저장할 수 없습니다(임시 저장도 멈춤). 필요하면 내용을 복사해 두세요. ';
       var close = document.createElement('button');
@@ -249,6 +258,8 @@
       // (그 편집 화면의 오류만 봄: 설정의 비밀번호 변경 오류 같은 다른 칸의 오류는 상관없음)
       var page = form.closest('.form-page');
       var pageErr = page && Array.prototype.some.call(page.children, function (el) { return el.classList.contains('error'); });
+      // (입력 오류로 되돌아온 화면의 내용은 아직 저장되지 않은 것 → 떠날 때·로그아웃할 때 묻게)
+      if (pageErr) restoredNow = true;
       if (p && p.prefix === store && pageErr) sessionStorage.removeItem('draft-pending');
       else if (p && p.prefix === store && Date.now() - p.at < 3600000 && saved) {
         sessionStorage.removeItem('draft-pending'); // 한 번만 (그만두고 나중에 다시 열 때마다 되살리지 않게. 다시 저장하면 새로 남김)

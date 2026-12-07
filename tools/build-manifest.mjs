@@ -7,7 +7,7 @@ import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, copyFile
 import { join, relative, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { assetIgnore } from './sign-config.mjs';
+import { assetIgnore, listAssets } from './sign-config.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
 for (const k of ['version', 'commit', 'repo', 'worker', 'out']) if (!args[k]) { console.error(`--${k} 가 필요합니다`); process.exit(1); }
@@ -16,24 +16,15 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = join(ROOT, 'site', 'public');
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 
-// .assetsignore 에 적힌 이름(줄마다 하나, # 은 설명)은 정적 파일로 올리지 않음 (파일 이름 일치만: 패턴은 거부 — sign-config.mjs 의 assetIgnore)
+// .assetsignore 에 적힌 이름(줄마다 하나, # 은 설명)은 정적 파일로 올리지 않음 (이름 일치만: 패턴은 거부 — sign-config.mjs 의 assetIgnore·listAssets)
 const ai = assetIgnore(readFileSync(join(PUBLIC, '.assetsignore'), 'utf8'));
-if (ai.bad.length) { console.error(`site/public/.assetsignore 에는 파일 이름만 적을 수 있습니다 (패턴 불가): ${ai.bad.join(', ')}`); process.exit(1); }
-const ignore = ai.names;
-
-function walk(dir) {
-  return readdirSync(dir).flatMap((name) => {
-    const p = join(dir, name);
-    if (statSync(p).isDirectory()) return walk(p);
-    return ignore.has(name) ? [] : [p];
-  });
-}
+if (ai.bad.length) { console.error(`site/public/.assetsignore 에는 파일 이름만 적을 수 있습니다 (패턴·줄 앞 공백 불가): ${ai.bad.join(', ')}`); process.exit(1); }
 // Cloudflare 정적 파일 구분값: wrangler 와 같은 방식(BLAKE3(base64 내용 + 확장자) 앞 32자리).
 // 같은 값을 쓰면 `npx wrangler deploy` 로 올린 파일을 버튼 업데이트가 다시 올리지 않음 (바뀐 파일만 올림)
 const { blake3 } = createRequire(join(ROOT, 'site', 'package.json'))('hash-wasm');
 const wranglerHash = async (b, path) => (await blake3(b.toString('base64') + (/\.([^./]+)$/.exec(path) || ['', ''])[1])).slice(0, 32);
 
-const assets = (await Promise.all(walk(PUBLIC).map(async (p) => {
+const assets = (await Promise.all(listAssets(PUBLIC, ai.names).map(async (p) => {
   const b = readFileSync(p);
   const path = '/' + relative(PUBLIC, p).split(sep).join('/');
   return { path, size: b.length, sha256: sha(b), cf: await wranglerHash(b, path) };

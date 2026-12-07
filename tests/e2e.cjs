@@ -338,9 +338,14 @@ async function startServer() {
   {
     const post6 = (ip, i) => V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name: '육사' + i, password: 'pass1234', content: '안녕 ' + i, website: '' }, headers: { 'CF-Connecting-IP': ip, Origin: B }, maxRedirects: 0 });
     let last = '';
-    for (let i = 0; i < 6; i++) last = (await post6('2001:db8:aa:1::5', i)).headers()['location'] || '';
-    const other = (await post6('2001:db8:aa:2::5', 9)).headers()['location'] || '';
-    check('댓글 한도: 한 사람(/64)은 10분 5개, 같은 /48 의 다른 사람은 따로', /cerr=rate/.test(last) && !/cerr=/.test(other), `${last} | ${other}`);
+    for (let i = 0; i < 6; i++) last = (await post6('2001:db8:aa:1::' + (i + 5), i)).headers()['location'] || ''; // 같은 /64 안에서 주소를 바꿔도 한 사람으로 셈
+    const ok6 = await post6('2001:db8:aa:2::5', 9); // 같은 /48 의 다른 /64
+    const other = ok6.headers()['location'] || '';
+    check('댓글 한도: 한 사람(/64)은 10분 5개(주소를 바꿔도), 같은 /48 의 다른 사람은 따로', /cerr=rate/.test(last) && ok6.status() === 303 && /#c\d+$/.test(other), `${last} | ${ok6.status()} ${other}`);
+    // 같은 /48 전체 한도(10분 30개)는 남아 있음: /64 를 바꿔 가며 쓰면 막힘
+    let wide = '';
+    for (let i = 0; i < 30 && !/cerr=rate/.test(wide); i++) wide = (await post6('2001:db8:aa:' + (i + 3) + '::5', 100 + i)).headers()['location'] || '';
+    check('댓글 한도: /64 를 바꿔 가며 써도 같은 /48 전체 한도에서 막힘', /cerr=rate/.test(wide), wide);
     d1("DELETE FROM comments WHERE name LIKE '육사%'");
   }
   // 양식이 아닌 요청은 "잘못된 요청"(400)으로 끝남 → 관리자 서버 오류 기록에 쌓이지 않음
@@ -487,10 +492,19 @@ async function startServer() {
     // 제목만 고치고 다른 곳으로 가려 하면 물음 (본문은 편집기가 따로 물음)
     await A.goto(B + `/write?id=${gameId}`);
     await A.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+    // (먼저 아무것도 고치지 않은 화면에서는 묻지 않는지 — 이 시험이 엉뚱한 이유로 통과하지 않게)
+    let cleanAsk = '';
+    const onClean = (d) => { cleanAsk = d.type(); d.dismiss(); };
+    A.on('dialog', onClean);
+    await Promise.all([A.waitForNavigation(), A.click('.gnb a >> nth=0')]);
+    A.off('dialog', onClean);
+    check('글쓰기 화면에서 아무것도 안 고쳤으면 떠날 때 묻지 않음', cleanAsk === '' && new URL(A.url()).pathname !== '/write', `${cleanAsk} ${A.url()}`);
+    await A.goto(B + `/write?id=${gameId}`);
+    await A.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
     await A.fill('input[name=title]', (await A.inputValue('input[name=title]')) + ' ');
     let leaveAsk = '';
     A.once('dialog', (d) => { leaveAsk = d.type(); d.dismiss(); });
-    await A.click('.gnb a >> nth=0').catch(() => {});
+    await A.click('.gnb a >> nth=0');
     await A.waitForTimeout(500);
     check('글쓰기 화면에서 제목만 고치고 떠나려 하면 "나가시겠습니까?"로 물음 (취소하면 그대로)', leaveAsk === 'beforeunload' && new URL(A.url()).pathname === '/write', `${leaveAsk} ${A.url()}`);
     await A.evaluate(() => { const t = document.querySelector('input[name=title]'); t.value = t.value.trim(); });
@@ -910,8 +924,9 @@ async function startServer() {
       // 본문을 다 지우면 그 임시 저장본도 지움 (다음에 열 때 또 되살아나지 않게)
       await T.evaluate(() => { const ed = tinymce.get('editor-area'); ed.setContent(''); ed.undoManager.add(); ed.fire('change'); });
       check('본문을 다 지우면 임시 저장본도 지움', (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) === null);
-      // HTML 탭에서 다 지워도 같음
-      await T.evaluate(() => { localStorage.setItem('site-draft-new-draft', '<p>되살릴 본문</p>'); localStorage.setItem('site-draft-new-time', String(Date.now())); });
+      // HTML 탭에서 다 지워도 같음 (먼저 본문을 넣고 임시 저장본을 만든 뒤 지움)
+      await T.evaluate(() => { const ed = tinymce.get('editor-area'); ed.setContent('<p>HTML 탭에서 지울 본문</p>'); ed.setDirty(true); ed.plugins.autosave.storeDraft(); });
+      check('(준비) 임시 저장본이 있음', (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) !== null);
       await T.click('.editor-tabs [data-mode=html]');
       await T.fill('#html-source', '');
       await T.click('.editor-tabs [data-mode=visual]');
