@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { stripMetadata } from '../site/src/strip.js';
 import { siteConfig, POSTS_PER_PAGE, MAX_UPLOAD_MB, SESSION_DAYS } from '../site/src/config.js';
-import { plainText, excerpt, h, normColor } from '../site/src/lib.js';
+import { plainText, firstImageSrc, excerpt, h, normColor } from '../site/src/lib.js';
 
 const fixture = (name) => new Uint8Array(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
 const sha = (b) => createHash('sha256').update(b).digest('hex');
@@ -248,6 +248,15 @@ test('siteConfig: 기본값, wrangler.toml [vars] 우선, 범위 제한', () => 
   assert.deepEqual(siteConfig({}, base), { canonicalHost: 'a.com', postsPerPage: 100, maxUploadMb: 20, sessionDays: 1 });
   assert.equal(siteConfig({ MAX_UPLOAD_MB: 'abc' }, base).maxUploadMb, 20); // [vars] 값이 숫자가 아니면 config.js 값(범위 적용)
   assert.equal(siteConfig({}, { ...base, POSTS_PER_PAGE: 'x' }).postsPerPage, 10); // 둘 다 숫자가 아니면 기본값
+});
+
+test('스포일러: 요약문·검색 글자에는 막대만, 가린 사진은 썸네일로 안 고름', () => {
+  assert.equal(plainText('<p>앞 <span class="spoiler">비밀 <b>굵게</b></span> 뒤</p>'), '앞 ■■■■■ 뒤');
+  assert.equal(plainText('<span class=spoiler>A</span> <span class="x spoiler">B <span class="spoiler">C</span> D</span> 끝'), '■■■■■ ■■■■■ 끝');
+  assert.equal(plainText('<span title="a>b" class="spoiler">숨김</span>보임'), '■■■■■ 보임');
+  assert.equal(plainText('<span class="spoiler">닫는 태그 없음 <p>계속'), '■■■■■');
+  assert.equal(plainText('<span class="spoilers">보임</span>'), '보임');
+  assert.equal(firstImageSrc('<span class="spoiler"><img src="/b.png"></span><img src="/a.png">'), '/a.png');
 });
 
 test('plainText·excerpt: 태그·유튜브 표시를 빼고 글자만', () => {

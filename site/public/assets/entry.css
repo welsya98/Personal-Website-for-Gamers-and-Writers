@@ -9,6 +9,7 @@
   --link: #2f6fde;
   --quote: #555555;
   --code-bg: #f4f4f5;
+  --spoiler: #a7aab0;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -22,6 +23,7 @@
     --link: #7aa7ff;
     --quote: #b4b6bb;
     --code-bg: #222429;
+  --spoiler: #4b4e55;
   }
 }
 :root[data-theme="dark"] {
@@ -35,6 +37,7 @@
   --link: #7aa7ff;
   --quote: #b4b6bb;
   --code-bg: #222429;
+  --spoiler: #4b4e55;
 }
 
 body.mce-content-body {
@@ -178,3 +181,18 @@ body.mce-content-body {
   .entry p { min-height: 1.8em; }
   .entry table { display: block; overflow-x: auto; }
 }
+
+/* 스포일러: 편집기 안에서는 가리지 않음 */
+.entry .spoiler { border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.entry:not(.mce-content-body) .spoiler { cursor: pointer; }
+.entry:not(.mce-content-body) .spoiler:not(.open),
+.entry:not(.mce-content-body) .spoiler:not(.open) * {
+  color: var(--spoiler) !important; background: var(--spoiler) !important;
+  text-decoration-color: var(--spoiler) !important; border-color: var(--spoiler) !important; text-shadow: none !important;
+  -webkit-user-select: none; user-select: none;
+}
+.entry:not(.mce-content-body) .spoiler:not(.open) img { opacity: 0; } /* visibility 로 숨기면 눌러서 열 수 없음 */
+.entry:not(.mce-content-body) .spoiler:not(.open) iframe { visibility: hidden; }
+.entry:not(.mce-content-body) .spoiler.open { background: var(--soft); }
+.entry:not(.mce-content-body) .spoiler:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mce-content-body .spoiler { background: var(--soft); outline: 1px dashed var(--sub); outline-offset: 1px; }

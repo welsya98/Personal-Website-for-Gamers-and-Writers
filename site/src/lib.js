@@ -132,9 +132,41 @@ export function excerpt(text, len = 160) {
   return chars.length > len ? chars.slice(0, len).join('') + '…' : chars.join('');
 }
 
+// 늘 같은 길이: 막대 길이로 가린 내용의 길이가 드러나지 않게
+const SPOILER_BAR = '■■■■■';
+// 따옴표 안의 '>' 는 태그 끝으로 보지 않음
+const SPAN_TAG = /<(\/?)span\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi;
+// 따옴표 없는 class=spoiler 도 (HTML 탭에서 손으로 쓴 것)
+const CLASS_ATTR = /\sclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
+const isSpoilerTag = (tag) => {
+  const m = CLASS_ATTR.exec(tag);
+  return !!m && /(^|\s)spoiler(\s|$)/i.test(m[1] ?? m[2] ?? m[3]);
+};
+
+// 스포일러 내용을 막대로 바꿈 (요약문·검색·썸네일에 새지 않게). 닫는 태그가 없으면 끝까지 가림
+function maskSpoilers(html) {
+  const s = String(html ?? '');
+  let out = '', from = 0, t;
+  SPAN_TAG.lastIndex = 0;
+  while ((t = SPAN_TAG.exec(s))) {
+    if (t[1] || !isSpoilerTag(t[0])) continue;
+    out += s.slice(from, t.index) + ' ' + SPOILER_BAR + ' ';
+    let depth = 1, end = s.length, u;
+    while ((u = SPAN_TAG.exec(s))) {
+      depth += u[1] ? -1 : 1;
+      if (depth === 0) { end = SPAN_TAG.lastIndex; break; }
+    }
+    from = end;
+    SPAN_TAG.lastIndex = end;
+    if (end === s.length) break;
+  }
+  return out + s.slice(from);
+}
+
 export function plainText(html) {
   let s = String(html);
   s = s.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+  s = maskSpoilers(s);
   s = s.replace(/<(br|\/p|\/div|\/h\d|\/li|\/blockquote)[^>]*>/gi, ' ');
   s = s.replace(/<[^>]*>/g, '');
   s = stripYouTubeMarks(decodeEntities(s)).replace(/\s+/g, ' ').trim();
@@ -142,7 +174,7 @@ export function plainText(html) {
 }
 
 export function firstImageSrc(html) {
-  const m = /<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/i.exec(String(html));
+  const m = /<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/i.exec(maskSpoilers(html));
   return m ? decodeEntities(m[1]) : null;
 }
 

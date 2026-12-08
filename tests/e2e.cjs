@@ -1402,6 +1402,91 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   check('글 수정으로 작품에서 빠짐 → 그 작품 정보 정리',
     /"n": 0/.test(d1("SELECT COUNT(*) AS n FROM series_info WHERE name = '옮길 작품'")) && /"n": 1/.test(keepInfo()));
 
+  // ---------- 22-2. 스포일러: 글 화면에서는 가리고, 요약문·검색·썸네일에는 막대만 ----------
+  {
+    const edReady = () => A.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
+    await A.goto(B + '/write?cat=' + DIARY);
+    await edReady();
+    await A.evaluate(() => tinymce.get('editor-area').setContent('<p>SPOILERSECRET7</p>'));
+    await A.frameLocator('.tox-edit-area iframe').locator('p').first().dblclick(); // 단어 선택 → 선택 막대
+    await A.click('.tox-pop .tox-tbtn:has-text("스포일러")');
+    const made = await A.evaluate(() => tinymce.get('editor-area').getContent());
+    check('스포일러: 선택 막대의 버튼으로 넣음', made.includes('<span class="spoiler">SPOILERSECRET7</span>'), made);
+
+    const iA = (await upload(FX('clean.png'), 'image/png')).j.location;
+    const iB = (await upload(FX('clean.jpg'), 'image/jpeg')).j.location;
+    const nameOf = (u) => u.split('/').pop().replace(/\.\w+$/, '');
+    const html = `<p>스포공개문장 <span class="spoiler">SPOILERSECRET7 <span style="color: red;">빨강</span></span> 끝</p>`
+      + `<p><span class="spoiler"><img src="${iB}" alt=""></span></p><p><img src="${iA}" alt=""></p>`
+      + '<p><span class=spoiler>UNQUOTEDSEC</span> <span class="spoiler">바깥 <span class="spoiler">INNERSEC</span></span></p>';
+    const spUrl = await A.evaluate(async ([cat, content]) => {
+      const fd = new FormData();
+      fd.append('csrf', document.querySelector('input[name=csrf]').value);
+      fd.append('category', cat); fd.append('title', '스포일러 시험'); fd.append('content', content);
+      return (await fetch('/write', { method: 'POST', body: fd })).url;
+    }, [DIARY, html]);
+    const spId = Number(new URL(spUrl).searchParams.get('id'));
+    const row = d1(`SELECT thumb, excerpt FROM posts WHERE id = ${spId}`);
+    check('스포일러: 썸네일은 가리지 않은 사진, 요약문엔 가린 글자 없음',
+      row.includes(nameOf(iA)) && !row.includes(nameOf(iB)) && row.includes('■■■■■') && !/SPOILERSECRET7|UNQUOTEDSEC|INNERSEC/.test(row), row.replace(/\s+/g, ' ').slice(0, 300));
+
+    await V.goto(B + '/post?id=' + spId);
+    const og = await V.locator('meta[property="og:image"]').getAttribute('content').catch(() => '');
+    const desc = await V.locator('meta[name=description]').getAttribute('content');
+    check('스포일러: og:image·설명에도 새지 않음', !String(og).includes(nameOf(iB)) && desc.includes('■■■■■') && !desc.includes('SPOILERSECRET7'), og + ' | ' + desc);
+    const sp1 = V.locator('.entry .spoiler').first();
+    const look = () => sp1.evaluate((el) => {
+      const r = el.querySelector('span'), cs = getComputedStyle(el), ci = getComputedStyle(r);
+      return { open: el.classList.contains('open'), hid: cs.color === cs.backgroundColor && ci.color === cs.backgroundColor, sel: cs.userSelect };
+    });
+    const l0 = await look();
+    await sp1.click(); const l1 = await look();
+    await sp1.click(); const l2 = await look();
+    check('스포일러: 처음엔 가림(안쪽 색 글자도), 누르면 보이고 다시 누르면 가림',
+      !l0.open && l0.hid && l0.sel === 'none' && l1.open && !l1.hid && !l2.open && l2.hid, JSON.stringify([l0, l1, l2]));
+    await sp1.focus(); await V.keyboard.press('Enter');
+    const l3 = await look();
+    await sp1.click(); await sp1.click(); // 마우스로 다시 엶 (키보드로 연 동안은 tabindex 가 남아 크롬에서 드래그 선택이 안 됨)
+    const box = await sp1.boundingBox();
+    await V.mouse.move(box.x + 2, box.y + box.height / 2); await V.mouse.down();
+    await V.mouse.move(box.x + box.width - 2, box.y + box.height / 2, { steps: 5 }); await V.mouse.up();
+    const l4 = await look();
+    check('스포일러: Enter 로 열리고, 열린 채 드래그로 글자를 골라도 닫히지 않음', l3.open && l4.open, JSON.stringify([l3, l4]));
+
+    const imgB = V.locator(`.entry img[src*="${nameOf(iB)}"]`), imgA = V.locator(`.entry img[src*="${nameOf(iA)}"]`);
+    await imgA.click(); await V.waitForSelector('.lightbox.open');
+    await V.keyboard.press('ArrowLeft');
+    const lbSrc = await V.locator('.lightbox img').getAttribute('src');
+    await V.keyboard.press('Escape');
+    check('스포일러: 가린 사진은 크게 보기에서 넘겨도 안 나옴', !lbSrc.includes(nameOf(iB)), lbSrc);
+    await imgB.click();
+    const p1 = await V.evaluate(() => [!!document.querySelector('.lightbox.open'), document.querySelectorAll('.entry .spoiler')[1].classList.contains('open')].join());
+    await imgB.click(); await V.waitForSelector('.lightbox.open');
+    const p2 = await V.evaluate(() => [document.querySelector('.lightbox img').getAttribute('src'), document.querySelectorAll('.entry .spoiler')[1].classList.contains('open')].join());
+    await V.keyboard.press('Escape');
+    check('스포일러: 사진만 든 스포일러는 처음 누르면 열기만, 다시 누르면 크게 보기', p1 === 'false,true' && p2.includes(nameOf(iB)) && p2.endsWith(',true'), p1 + ' | ' + p2);
+    await V.locator('.entry .spoiler:has-text("바깥")').first().click();
+    const nest = await V.evaluate(() => Array.prototype.slice.call(document.querySelectorAll('.entry .spoiler')).slice(3).map((x) => x.classList.contains('open')).join());
+    check('스포일러: 겹친 스포일러는 함께 열림', nest === 'true,true', nest);
+
+    await A.goto(B + '/list?q=SPOILERSECRET7');
+    const hidN = await A.locator('.post-list .post-item').count();
+    await A.goto(B + '/list?q=' + encodeURIComponent('스포공개문장'));
+    const pubTxt = await A.locator('.post-list').innerText().catch(() => '');
+    check('스포일러: 가린 글자로는 검색 안 되고, 찾은 글 미리보기도 막대만', hidN === 0 && pubTxt.includes('■■■■■') && !pubTxt.includes('SPOILERSECRET7'), hidN + ' | ' + pubTxt.slice(0, 150));
+
+    await A.goto(B + '/write?id=' + spId);
+    await edReady();
+    const inEd = await A.evaluate(() => {
+      const e = tinymce.get('editor-area'), sp = e.getBody().querySelector('.spoiler');
+      const color = e.getWin().getComputedStyle(sp).color;
+      sp.classList.add('open'); sp.setAttribute('role', 'button'); sp.setAttribute('tabindex', '0');
+      return { color, out: e.getContent() };
+    });
+    check('스포일러: 편집기 안에서는 가리지 않고, 글 화면용 표시는 저장 안 함',
+      inEd.color !== 'rgb(167, 170, 176)' && inEd.out.includes('<span class="spoiler">SPOILERSECRET7') && !/role=|tabindex|open/.test(inEd.out), JSON.stringify(inEd).slice(0, 300));
+  }
+
   // ---------- 23. "비밀번호를 잊었어요"로 다시 설치하면 예전 로그인은 모두 끊김 ----------
   await A.goto(B + '/list');
   const wasAdmin = await A.locator('a[aria-label="설정"]').count() === 1;

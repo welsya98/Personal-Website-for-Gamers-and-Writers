@@ -291,6 +291,7 @@
   ];
   var weightFormats = {};
   WEIGHTS.forEach(function (w) { weightFormats['fw' + w[1]] = { inline: 'span', styles: { 'font-weight': w[1] } }; });
+  weightFormats.spoiler = { inline: 'span', classes: 'spoiler' };
 
   var dark = document.documentElement.getAttribute('data-theme') === 'dark' ||
     (!document.documentElement.getAttribute('data-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
@@ -318,10 +319,10 @@
     toolbar_mode: 'sliding',
     toolbar_sticky: true,
     toolbar_sticky_offset: window.matchMedia && window.matchMedia('(max-width: 1199px)').matches ? 56 : 0,
-    toolbar: 'undo redo | blocks fontfamily fontsize fontweight lineheight | bold italic underline strikethrough forecolor backcolor | ' +
+    toolbar: 'undo redo | blocks fontfamily fontsize fontweight lineheight | bold italic underline strikethrough forecolor backcolor spoiler | ' +
              'alignjustify alignleft aligncenter alignright | bullist numlist blockquote hr fold | multiupload image media link table | ' +
              'removeformat searchreplace restoredraft | fullscreen',
-    quickbars_selection_toolbar: 'bold italic fontsize fontweight forecolor | link blockquote',
+    quickbars_selection_toolbar: 'bold italic fontsize fontweight forecolor spoiler | link blockquote',
     quickbars_insert_toolbar: false,
     block_formats: '본문=p; 제목 1=h2; 제목 2=h3; 제목 3=h4; 코드=pre',
     font_size_formats: '12px 13px 14px 15px 16px 17px 18px 20px 22px 24px 28px 32px 40px',
@@ -374,6 +375,23 @@
       var bySelf = false;
       editor.on('PreInit', function () {
         editor.getDoc().documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      });
+      editor.ui.registry.addToggleButton('spoiler', {
+        text: '스포일러',
+        tooltip: '스포일러 (글 화면에서 회색 막대로 가리고, 누르면 보임)',
+        onAction: function () { editor.formatter.toggle('spoiler'); editor.nodeChanged(); },
+        onSetup: function (api) {
+          api.setActive(editor.formatter.match('spoiler'));
+          var hook = editor.formatter.formatChanged('spoiler', function (on) { api.setActive(on); });
+          return function () { hook.unbind(); };
+        }
+      });
+      // 글 화면에서 붙는 표시는 저장하지 않음
+      editor.on('PreProcess', function (e) {
+        Array.prototype.forEach.call(e.node.querySelectorAll('span.spoiler'), function (el) {
+          el.classList.remove('open');
+          ['role', 'tabindex', 'aria-expanded', 'title'].forEach(function (k) { el.removeAttribute(k); });
+        });
       });
       editor.on('init', function () {
         contentField.name = 'content';

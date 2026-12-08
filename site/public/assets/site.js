@@ -563,7 +563,7 @@
   function open(img, byKey) {
     if (!box) build();
     list = Array.prototype.filter.call(entry.querySelectorAll('img'), function (i) {
-      return !i.closest('a') && (i === img || !inClosedFold(i));
+      return !i.closest('a') && (i === img || (!inClosedFold(i) && !i.closest('.spoiler:not(.open)')));
     });
     idx = Math.max(0, list.indexOf(img));
     show();
@@ -601,7 +601,7 @@
   entry.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
     var img = e.target;
-    if (!img || img.tagName !== 'IMG' || img.closest('a')) return;
+    if (!img || img.tagName !== 'IMG' || img.closest('a') || img.closest('.spoiler:not(.open)')) return;
     e.preventDefault();
     open(img, true);
   });
@@ -620,5 +620,53 @@
     if (e.key === 'Escape') close();
     else if (e.key === 'ArrowLeft') go(-1);
     else if (e.key === 'ArrowRight') go(1);
+  });
+})();
+
+// ---------- 스포일러 ----------
+(function () {
+  var list = document.querySelectorAll('.entry .spoiler');
+  if (!list.length) return;
+  Array.prototype.forEach.call(list, function (sp) {
+    if (sp.parentNode.closest && sp.parentNode.closest('.spoiler')) return;
+    sp.tabIndex = 0;
+    sp.setAttribute('role', 'button');
+    sp.setAttribute('aria-expanded', 'false');
+    sp.title = '스포일러 (눌러서 보기)';
+  });
+  function toggle(sp, byKey) {
+    var on = !sp.classList.contains('open');
+    sp.classList.toggle('open', on);
+    Array.prototype.forEach.call(sp.querySelectorAll('.spoiler'), function (x) { x.classList.toggle('open', on); });
+    sp.setAttribute('aria-expanded', on ? 'true' : 'false');
+    sp.title = on ? '스포일러 (눌러서 다시 가리기)' : '스포일러 (눌러서 보기)';
+    // 크롬은 tabindex 안에서 드래그 선택을 못 하므로 마우스·터치로 연 동안 뗌
+    if (on && !byKey) sp.removeAttribute('tabindex'); else sp.tabIndex = 0;
+  }
+  function outer(el) {
+    var sp = el.closest && el.closest('.entry .spoiler');
+    while (sp && sp.parentNode.closest && sp.parentNode.closest('.spoiler')) sp = sp.parentNode.closest('.spoiler');
+    return sp;
+  }
+  // capture 단계: 가린 사진의 크게 보기보다 먼저
+  document.addEventListener('click', function (e) {
+    var sp = outer(e.target);
+    if (!sp) return;
+    var link = e.target.closest('a');
+    if (link && sp.contains(link) && sp.classList.contains('open')) return;
+    if (!link && e.target.closest('img')) {
+      if (sp.classList.contains('open')) return;
+      e.stopPropagation();
+    }
+    if (sp.classList.contains('open') && window.getSelection && String(window.getSelection())) return;
+    if (link || sp.closest('summary')) e.preventDefault();
+    toggle(sp);
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    var sp = e.target;
+    if (!sp.classList || !sp.classList.contains('spoiler') || sp.getAttribute('role') !== 'button') return;
+    e.preventDefault();
+    toggle(sp, true);
   });
 })();
