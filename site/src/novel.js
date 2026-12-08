@@ -1,6 +1,6 @@
 // 소설 연재 카테고리: 작품 목록 → 작품 목차 → 회차 읽기 화면
 import { ASSET_VER } from './config.js';
-import { h, textToHtml, UPLOAD_IMG_RE, mbSubstr, fmtDate, decodeEntities, findCat, categoryName } from './lib.js';
+import { h, stripTags, textToHtml, UPLOAD_IMG_RE, mbSubstr, fmtDate, decodeEntities, findCat, categoryName } from './lib.js';
 import { HttpError, page, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
 
 const STATUSES = ['연재중', '완결', '휴재'];
@@ -13,7 +13,7 @@ export function isNovelCat(site, key) {
 export function countChars(html) {
   let s = String(html || '');
   s = s.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
-  s = s.replace(/<[^>]*>/g, '');
+  s = stripTags(s);
   s = decodeEntities(s).replace(/ /g, ' ').replace(/[\r\n\t]/g, '');
   return Array.from(s).length;
 }

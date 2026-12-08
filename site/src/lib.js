@@ -163,12 +163,18 @@ function maskSpoilers(html) {
   return out + s.slice(from);
 }
 
+// 마지막 '>' 뒤의 '<' 는 태그가 될 수 없음 (닫히지 않은 '<' 가 많을 때 글 끝까지 거듭 훑지 않게)
+export function stripTags(s) {
+  const end = s.lastIndexOf('>') + 1;
+  return s.slice(0, end).replace(/<[^>]*>/g, '') + s.slice(end);
+}
+
 export function plainText(html) {
   let s = String(html);
   s = s.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
   s = maskSpoilers(s);
   s = s.replace(/<(br|\/p|\/div|\/h\d|\/li|\/blockquote)[^>]*>/gi, ' ');
-  s = s.replace(/<[^>]*>/g, '');
+  s = stripTags(s);
   s = stripYouTubeMarks(decodeEntities(s)).replace(/\s+/g, ' ').trim();
   return s;
 }
@@ -211,7 +217,9 @@ function stripYouTubeMarks(text) {
 }
 
 function wrapPlainUrls(html) {
-  const parts = html.split(/(<[^>]*>)/);
+  const end = html.lastIndexOf('>') + 1; // stripTags 와 같은 이유
+  const parts = html.slice(0, end).split(/(<[^>]*>)/);
+  parts[parts.length - 1] += html.slice(end);
   const skipTags = /^(script|style|a|pre|code|textarea)$/i;
   let skip = 0;
   for (let i = 0; i < parts.length; i++) {

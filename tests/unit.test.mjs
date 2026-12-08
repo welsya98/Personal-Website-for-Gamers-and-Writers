@@ -262,6 +262,17 @@ test('스포일러: 요약문·검색 글자에는 막대만, 가린 사진은 �
   assert.ok(performance.now() - t0 < 300, String(performance.now() - t0));
 });
 
+test('닫히지 않은 < 가 많은 글도 태그 지우기가 느려지지 않음 (요약문·글자 수·글 보기)', async () => {
+  const { renderContent, stripTags } = await import('../site/src/lib.js');
+  const { countChars } = await import('../site/src/novel.js');
+  assert.equal(stripTags('a<b>c<d'), 'ac<d');
+  const big = '<span x '.repeat(2000) + 'a'.repeat(1000000);
+  for (const [name, f] of [['plainText', plainText], ['renderContent', renderContent], ['countChars', countChars]]) {
+    const t0 = performance.now(); f(big);
+    assert.ok(performance.now() - t0 < 500, name + ' ' + Math.round(performance.now() - t0) + 'ms');
+  }
+});
+
 test('plainText·excerpt: 태그·유튜브 표시를 빼고 글자만', () => {
   assert.equal(plainText('<p>안녕&nbsp;<b>하세요</b></p><p>#https://youtu.be/abcdefghijk</p><span style="color:red">끝</span>'), '안녕 하세요 끝');
   assert.equal(excerpt('가'.repeat(5), 3), '가가가…');
