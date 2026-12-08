@@ -452,7 +452,11 @@ npx wrangler d1 execute 새데이터베이스이름 --remote --file backup.sql
 ```
 site/                  사이트 (아래 src/·public/·wrangler.toml 은 모두 이 폴더 안. 설치 도우미가 서명을 확인한 뒤 배포)
 src/worker.js          Worker 시작점: 모든 요청을 src/app.js 로 넘김 (정적 파일은 거치지 않고 바로 나감)
-src/app.js             주소별 처리 나누기, 첫 페이지·글 목록·검색·글 보기·글쓰기·삭제
+src/app.js             주소별 처리 나누기 (어느 주소를 어느 파일이 맡는지), 오류 화면
+src/posts.js           글 목록·검색·글 보기
+src/write.js           글쓰기·수정·삭제
+src/home.js            첫 페이지 (보기·편집)
+src/editor-form.js     글쓰기 편집기 화면 조각 (글쓰기·첫 페이지 편집이 같이 씀)
 src/counts.js          카테고리별 글 수 세어 두기 (화면마다 글 전체를 다시 세지 않게)
 src/http.js            공통 응답 도우미 (화면 응답·주소 이동·관리자 확인·보안 토큰 확인)
 src/settings.js        설정 화면(디자인·프로필·카테고리·관리 탭)과 저장, 안 쓰는 사진 정리
@@ -460,7 +464,8 @@ src/auth.js            로그인·로그아웃·비밀번호 변경·모든 기�
 src/install.js         처음 설치 (테이블 만들기·관리자 비밀번호 정하기)
 src/uploads.js         사진 올리기·보여 주기 (비공개 글·아직 쓰이지 않은 사진은 관리자에게만)
 src/layout.js          공통 화면 틀 (헤더·사이트 이름, 왼쪽 세로 메뉴, 꼬리말)
-src/lib.js             공통 함수 (요약문, 날짜, 색 입력칸, 로그인 쿠키, 비밀번호)
+src/lib.js             공통 함수 (요약문·스포일러 가리기, 날짜, 색 입력칸, 설정값)
+src/security.js        보안 공통 함수 (보안 헤더, 요청 횟수 제한, 비밀번호 해시, 로그인 쿠키, 보안 토큰)
 src/profile.js         프로필 페이지 (보기·편집)
 src/novel.js           소설 연재 (작품 목록·목차·회차·작품 정보 편집)
 src/comments.js        댓글·관리자 알림
@@ -469,6 +474,7 @@ src/strip.js           업로드 사진의 위치 정보(GPS) 지우기
 src/config.js          기본 설정 (대시보드에 넣은 설정 변수가 있으면 그 값이 우선)
 src/migrate.js         새 버전에서 바뀐 데이터베이스 구조를 기존 DB 에 적용
 src/updater.js         원버튼 업데이트 (새 버전 확인·파일 올리기·배포·되돌리기) · 새 버전 알림
+src/update-page.js     업데이트 화면 (설정 → 업데이트)
 src/update-client.js   업데이트 화면의 브라우저 쪽 스크립트 (정적 파일이 깨져도 업데이트 화면은 동작하게 서버 코드 안에 둠)
 src/release.js         업데이트 서명·지문 확인 · 릴리스 설명(바뀐 점) 표시
 src/errors.js          서버 오류 기록·관리자 알림 팝업
