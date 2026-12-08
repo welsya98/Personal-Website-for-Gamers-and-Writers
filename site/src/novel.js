@@ -1,5 +1,4 @@
 // 소설 연재 카테고리: 작품 목록 → 작품 목차 → 회차 읽기 화면
-// 필요한 칸(series·episode·char_count)과 series_info 표는 설치(/install) 때 install.js 의 SCHEMA 가 만듦
 import { ASSET_VER } from './config.js';
 import { h, mbSubstr, fmtDate, decodeEntities, findCat, categoryName } from './lib.js';
 import { HttpError, page, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
@@ -10,7 +9,7 @@ export function isNovelCat(site, key) {
   return !!(findCat(site, key) || {}).novel;
 }
 
-/** 공백 포함 글자 수 (줄바꿈은 세지 않음) */
+// 공백 포함 글자 수 (줄바꿈은 세지 않음)
 export function countChars(html) {
   let s = String(html || '');
   s = s.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
@@ -19,16 +18,12 @@ export function countChars(html) {
   return Array.from(s).length;
 }
 
-/**
- * 회차가 하나도 남지 않은 작품의 정보(줄거리·표지·연재 상태)를 지우는 문장. 글을 지우거나 회차를 다른 작품·카테고리로 옮길 때 함께 실행
- * (남아 있으면 표지 사진이 계속 '사용 중'·공개 사진으로 잡혀 사진 정리에서 지워지지 않고, 같은 이름으로 새 작품을 쓰면 예전 정보가 다시 나옴)
- */
+// 회차가 없는 작품의 정보를 지움 (남으면 표지 사진이 계속 공개·사용 중으로 잡힘)
 export function seriesInfoCleanupStmt(env) {
   return env.DB.prepare(`DELETE FROM series_info WHERE NOT EXISTS
     (SELECT 1 FROM posts p WHERE p.category = series_info.category AND p.series = series_info.name)`);
 }
 
-/** 새 회차 번호: 같은 작품의 마지막 화 + 1 */
 export async function nextEpisode(env, cat, series, exceptId = 0) {
   const r = await env.DB.prepare('SELECT MAX(episode) AS m FROM posts WHERE category = ? AND series = ? AND id <> ?')
     .bind(cat, series, exceptId).first();
@@ -93,17 +88,18 @@ export async function seriesPage(c, cat, series) {
   const vis = c.session.admin ? '' : 'AND is_private = 0';
   const { results: eps } = await c.env.DB.prepare(
     `SELECT id, title, episode, char_count, created_at, is_private, views FROM posts
-     WHERE category = ? AND series = ? ${vis} ORDER BY COALESCE(episode, 0) ASC, created_at ASC, id ASC`).bind(cat, series).all();
+     WHERE category = ? AND series = ? ${vis} ORDER BY COALESCE(episode, 0) ASC, created_at ASC, id ASC`)
+    .bind(cat, series).all();
   if (!eps.length) {
-    return page(c, { title: series, activeCat: cat }, `<p class="empty">작품을 찾을 수 없습니다. <a href="/?cat=${h(encodeURIComponent(cat))}">작품 목록</a></p>`, 404);
+    return page(c, { title: series, activeCat: cat },
+      `<p class="empty">작품을 찾을 수 없습니다. <a href="/?cat=${h(encodeURIComponent(cat))}">작품 목록</a></p>`, 404);
   }
-  const i = (await c.env.DB.prepare('SELECT * FROM series_info WHERE category = ? AND name = ?').bind(cat, series).first()) || {};
+  const i = (await c.env.DB.prepare('SELECT * FROM series_info WHERE category = ? AND name = ?')
+    .bind(cat, series).first()) || {};
   const status = i.status || '연재중';
   const total = eps.reduce((a, e) => a + (e.char_count || 0), 0);
   const first = eps[0];
 
-  // 목차 오른쪽 정보: 읽던 곳 | 날짜 | 글자 수 | 조회수 를 칸마다 너비를 고정해, 글자 길이가 달라도 화마다 가로 위치가 같게.
-  // 읽던 곳 칸은 비워 두고 novel.js(브라우저)가 그 화에만 채움
   const toc = eps.map((e) => `<li><a href="/post?id=${e.id}" data-ep="${e.id}">
       <span class="nv-ep-title">${e.is_private ? '🔒 ' : ''}${h(e.title)}</span>
       <span class="nv-ep-meta"><span class="nv-m-last"></span><span class="nv-m-date">${h(fmtDate(e.created_at, false))}</span><span>${num(e.char_count)}자</span><span>Hit ${num(e.views)}</span></span>
@@ -139,7 +135,6 @@ export async function seriesPage(c, cat, series) {
 }
 
 // ---------- 회차 읽기 화면 ----------
-/** postPage 에서 소설 카테고리 글일 때 호출. 본문 HTML 조각들을 돌려줌 */
 export async function episodeParts(c, post) {
   const vis = c.session.admin ? '' : 'AND is_private = 0';
   const series = post.series || '';
@@ -147,8 +142,7 @@ export async function episodeParts(c, post) {
   let next = null;
   if (series) {
     const ep = post.episode ?? 0;
-    // 회차 번호가 없는(NULL) 화는 0화로 봄 → 목차(episode 순, 번호 없는 화가 맨 앞)와 같은 순서로 이어짐
-    //  (예전엔 episode < ? 비교에서 NULL 이 빠져 번호 없는 화가 이전/다음 화 이동에서 건너뛰어졌음)
+    // 번호 없는 화는 0화로 (NULL 은 < 비교에서 빠져 건너뛰어짐)
     const e = 'COALESCE(episode, 0)';
     prev = await c.env.DB.prepare(`SELECT id, title, episode FROM posts WHERE category = ? AND series = ? ${vis}
         AND (${e} < ? OR (${e} = ? AND (created_at < ? OR (created_at = ? AND id < ?))))
@@ -159,7 +153,6 @@ export async function episodeParts(c, post) {
         ORDER BY ${e} ASC, created_at ASC, id ASC LIMIT 1`)
       .bind(post.category, series, ep, ep, post.created_at, post.created_at, post.id).first();
   }
-  // 글자 수는 글을 저장할 때 계산해 둠 (없으면 그 자리에서만 계산)
   const chars = post.char_count ?? countChars(post.content);
   const tocUrl = series ? seriesUrl(post.category, series) : `/?cat=${encodeURIComponent(post.category)}`;
   const epLabel = post.episode != null ? `${post.episode}화` : '';
@@ -188,11 +181,12 @@ export async function seriesEdit(c) {
   const series = c.url.searchParams.get('series') || '';
   if (!isNovelCat(c.site, cat) || !series) throw new HttpError(404, '작품을 찾을 수 없습니다.');
   const db = c.env.DB;
-  const exists = await db.prepare('SELECT COUNT(*) AS n FROM posts WHERE category = ? AND series = ?').bind(cat, series).first();
+  const exists = await db.prepare('SELECT COUNT(*) AS n FROM posts WHERE category = ? AND series = ?')
+    .bind(cat, series).first();
   if (!exists.n) throw new HttpError(404, '작품을 찾을 수 없습니다.');
   let err = '';
-  let draft = null;     // 다시 보여 줄 때 입력한 값 그대로
-  let mergeInto = '';   // 이미 있는 작품명으로 바꾸려 할 때 그 이름 (합치기 확인용)
+  let draft = null;
+  let mergeInto = '';
 
   if (c.request.method === 'POST') {
     const f = await readForm(c);
@@ -202,19 +196,21 @@ export async function seriesEdit(c) {
     const synopsis = mbSubstr(String(f.get('synopsis') || '').replace(/\r\n/g, '\n').trim(), 2000);
     const coverIn = String(f.get('cover') || '').trim();
     const cover = /^\/uploads\/\d{4}\/\d{2}\/[\w-]+\.(jpg|png|gif|webp|avif)$/.test(coverIn) ? coverIn : null;
-    // 바꾼 이름의 작품이 이미 있으면 두 작품이 합쳐짐 → 확인을 받고, 합칠 때는 원래 있던 그 작품의 정보(줄거리·표지·상태)를 남김
+    // 바꾼 이름의 작품이 이미 있으면 합치기 확인을 받고, 그 작품의 정보를 남김
     const target = newName && newName !== series
-      ? await db.prepare('SELECT 1 AS x FROM posts WHERE category = ? AND series = ? LIMIT 1').bind(cat, newName).first() : null;
+      ? await db.prepare('SELECT 1 AS x FROM posts WHERE category = ? AND series = ? LIMIT 1').bind(cat, newName).first()
+      : null;
     if (!newName) err = '작품명을 입력하세요.';
-    else if (target && f.get('merge') !== newName) { // (체크는 그때 물은 이름에만 유효: 확인 뒤 이름을 다른 작품으로 바꿔 보내면 다시 물음)
+    else if (target && f.get('merge') !== newName) {
       err = `‘${newName}’ 작품이 이미 있습니다. 합치려면 아래 ‘합치기’에 체크하고 다시 저장하세요.`;
       mergeInto = newName;
       draft = { name: newName, status, synopsis, cover };
     } else {
       const stmts = [];
       if (newName !== series) {
-        // (submit_tok 지움: 예전 새 글 화면에서 다시 저장해도 옛 작품명으로 덮어쓰지 않고 새 글로)
-        stmts.push(db.prepare('UPDATE posts SET series = ?, submit_tok = NULL WHERE category = ? AND series = ?').bind(newName, cat, series));
+        // submit_tok 지움: 예전 새 글 화면이 옛 작품명으로 덮어쓰지 않게
+        stmts.push(db.prepare('UPDATE posts SET series = ?, submit_tok = NULL WHERE category = ? AND series = ?')
+          .bind(newName, cat, series));
         stmts.push(db.prepare('DELETE FROM series_info WHERE category = ? AND name = ?').bind(cat, series));
       }
       if (!target) {
@@ -223,11 +219,12 @@ export async function seriesEdit(c) {
           .bind(cat, newName, synopsis, cover, status));
       }
       await db.batch(stmts);
-      return redirect(seriesUrl(cat, newName) + '#saved'); // #saved: 저장이 끝났다는 표시 → 되살리기용으로 남겨 둔 입력을 지움 (site.js)
+      return redirect(seriesUrl(cat, newName) + '#saved');
     }
   }
 
-  const i = draft || (await db.prepare('SELECT * FROM series_info WHERE category = ? AND name = ?').bind(cat, series).first()) || {};
+  const i = draft
+    || (await db.prepare('SELECT * FROM series_info WHERE category = ? AND name = ?').bind(cat, series).first()) || {};
   const status = i.status || '연재중';
   const body = `<div class="form-page settings-page">
   <h1>작품 정보 편집</h1>

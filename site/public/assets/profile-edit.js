@@ -1,10 +1,9 @@
-/* 프로필 페이지 편집: 항목 추가·삭제·순서 바꾸기, 키워드, 프로필 사진(정사각형으로 잘라 올리기) */
+/* 프로필 페이지 편집: 항목, 키워드, 프로필 사진 */
 (function () {
   'use strict';
   var form = document.getElementById('profile-form');
   if (!form) return;
 
-  // ---------- 좋아하는 것 / 기록: 줄 추가·삭제·위아래 ----------
   form.addEventListener('click', function (e) {
     var add = e.target.closest('[data-add]');
     if (add) {
@@ -27,7 +26,6 @@
     }
   });
 
-  // ---------- 키워드 ----------
   var tags = form.querySelector('[data-tags]');
   var tagInput = form.querySelector('[data-tag-input]');
   function addTag() {
@@ -58,19 +56,25 @@
     if (e.target.matches('button')) e.target.closest('li').remove();
   });
 
-  // ---------- 프로필 사진: 가운데를 정사각형으로 잘라 480px JPEG로 올림 ----------
+  // ---------- 프로필 사진 (정사각형 480px JPEG) ----------
   var photoIn = form.querySelector('[data-f-photo]');
   var prev = form.querySelector('[data-photo-prev]');
   var status = form.querySelector('[data-photo-status]');
   var fileIn = form.querySelector('[data-photo-file]');
   function showPhoto(url) {
     photoIn.value = url || '';
-    // 주소를 HTML 글자로 넣지 않고 그림 요소에 직접 (되살린 값 등 어떤 글자가 와도 태그가 되지 않게)
+    // innerHTML 대신 요소로 넣음 (어떤 주소가 와도 태그가 되지 않게)
     prev.textContent = '';
-    if (url) { var im = document.createElement('img'); im.src = url; im.alt = ''; prev.appendChild(im); } else { var em = document.createElement('em'); em.textContent = '사진 없음'; prev.appendChild(em); }
+    if (url) {
+      var im = document.createElement('img'); im.src = url; im.alt = ''; prev.appendChild(im);
+    } else {
+      var em = document.createElement('em'); em.textContent = '사진 없음'; prev.appendChild(em);
+    }
   }
-  form.querySelector('[data-photo-clear]').addEventListener('click', function () { showPhoto(''); status.textContent = '저장을 눌러야 적용됩니다.'; });
-  var uploading = 0; // (올리는 중인 개수: 연달아 골라도 다 끝나야 풀림) 사진을 올리는 중이면 저장하지 않음 (올리기 전 사진이 저장되지 않게)
+  form.querySelector('[data-photo-clear]').addEventListener('click', function () {
+    showPhoto(''); status.textContent = '저장을 눌러야 적용됩니다.';
+  });
+  var uploading = 0; // 올리는 중이면 저장하지 않음
   fileIn.addEventListener('change', async function () {
     var f = fileIn.files && fileIn.files[0];
     if (!f) return;
@@ -96,14 +100,13 @@
     }
   });
 
-  // ---------- 저장: 화면의 내용을 JSON으로 모아 보냄 ----------
+  // ---------- 저장 (JSON으로 모아 보냄) ----------
   function val(root, sel) { var el = root.querySelector(sel); return el ? el.value : ''; }
   form.addEventListener('submit', function (e) {
     if (uploading) { e.preventDefault(); alert('사진을 올리는 중입니다. 끝난 뒤 저장해 주세요.'); return; }
-    if (tagInput.value.trim()) addTag(); // 입력만 하고 추가를 안 누른 키워드도 포함
+    if (tagInput.value.trim()) addTag();
     pack();
   });
-  /** 화면의 내용을 모아 보낼 칸(profile-json)에 넣음 (저장할 때, 그리고 고친 것이 있는지 볼 때) */
   function pack() {
     var titles = {};
     form.querySelectorAll('[data-title]').forEach(function (i) { titles[i.dataset.title] = i.value; });
@@ -123,18 +126,20 @@
       }),
       keywords: Array.prototype.map.call(tags.children, function (li) { return li.dataset.k; }),
       records: Array.prototype.map.call(form.querySelectorAll('[data-list="records"] .pe-row'), function (r) {
-        return { year: val(r, '[data-f="year"]'), title: val(r, '[data-f="title"]'), desc: val(r, '[data-f="desc"]') };
+        return {
+          year: val(r, '[data-f="year"]'), title: val(r, '[data-f="title"]'), desc: val(r, '[data-f="desc"]')
+        };
       })
     };
     document.getElementById('profile-json').value = JSON.stringify(data);
     return data;
   }
 
-  // ---------- 저장하지 못한 내용 되살리기 (로그인이 끊겨 저장되지 않았을 때. site.js 의 siteUnsaved) ----------
+  // ---------- 저장하지 못한 내용 되살리기 ----------
   function setVal(root, sel, v) {
     root.querySelectorAll(sel).forEach(function (el) {
       el.value = v == null ? '' : v;
-      el.dispatchEvent(new Event('input', { bubbles: true })); // 색 고르기 칸·미리보기도 따라 바뀌게
+      el.dispatchEvent(new Event('input', { bubbles: true }));
     });
   }
   function fillRows(name, items, keys) {
@@ -152,9 +157,15 @@
       return pack();
     }, function (d) {
       showPhoto(d.photo || '');
-      ['soft', 'ink'].forEach(function (k) { if (d.colors && d.colors[k]) setVal(form, '[data-pf-color="' + k + '"]', d.colors[k]); });
-      ['eyebrow', 'nickname', 'tagline', 'intro'].forEach(function (k) { setVal(form, '[data-f="' + k + '"]', d[k]); });
-      Object.keys(d.titles || {}).forEach(function (k) { setVal(form, '[data-title="' + k + '"]', d.titles[k]); });
+      ['soft', 'ink'].forEach(function (k) {
+        if (d.colors && d.colors[k]) setVal(form, '[data-pf-color="' + k + '"]', d.colors[k]);
+      });
+      ['eyebrow', 'nickname', 'tagline', 'intro'].forEach(function (k) {
+        setVal(form, '[data-f="' + k + '"]', d[k]);
+      });
+      Object.keys(d.titles || {}).forEach(function (k) {
+        setVal(form, '[data-title="' + k + '"]', d.titles[k]);
+      });
       fillRows('likes', d.likes, ['label', 'text']);
       fillRows('records', d.records, ['year', 'title', 'desc']);
       tags.innerHTML = '';

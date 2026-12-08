@@ -1,21 +1,18 @@
+// 글쓰기 편집기 화면 조각 (글쓰기·첫 페이지 편집 공통)
 import { THUMB_WIDTH, ASSET_VER } from './config.js';
 import { h } from './lib.js';
 
-// 글쓰기 편집기 TinyMCE 6.8.4 (MIT). 외부 CDN 대신 사이트 안(public/vendor/tinymce)에 둔 사본을 씀
-// → CDN 이 해킹돼도 관리자 화면에서 남의 스크립트가 돌지 않음. 필요한 플러그인·스킨만 복사해 둠
-// 주소 끝의 ?v= 는 TinyMCE 버전: 사본을 새 버전으로 바꾸면 이 숫자도 바꿔야 브라우저가 예전 파일(30일 보관)을 버리고 새로 받음
+// CDN 대신 사이트 안 사본 (CDN 해킹 대비). 버전을 바꾸면 ?v= 도 바꿔야 캐시가 갱신됨
 const TINYMCE = '/vendor/tinymce/tinymce.min.js?v=6.8.4';
 
-export const MAX_CONTENT_BYTES = 1_900_000; // D1 한 칸 최대 2MB
+export const MAX_CONTENT_BYTES = 1_900_000; // D1 한 줄 최대 2MB
 
 export const byteLen = (s) => new TextEncoder().encode(String(s)).length;
 
 export const TOO_LONG_MSG = '본문이 너무 깁니다 (최대 약 1.9MB). 본문에 직접 붙여넣은 이미지(data:)가 있다면 지우고 업로드 버튼으로 다시 넣어주세요.';
 
-/** 본문에 편집기의 "명조(Noto Serif KR)" 글꼴을 쓴 곳이 있는지 → 있을 때만 그 글꼴을 불러옴 */
 export const usesSerif = (html) => /Noto Serif KR/i.test(String(html));
 
-// ---------- 에디터 (글쓰기·첫 페이지 편집 공통) ----------
 export function editorScripts() {
   return `<script src="${TINYMCE}"></script>\n<script src="/assets/editor.js?v=${ASSET_VER}"></script>`;
 }

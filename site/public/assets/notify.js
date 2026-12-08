@@ -1,7 +1,4 @@
-/* 관리자 알림 팝업
-   - 새 댓글: 닫기(×) = 이번만 숨김, 모두 확인 / 댓글 누르기 = 다시 알리지 않음
-   - 새 버전: 닫기(×) = 이 버전은 다시 알리지 않음, "업데이트 화면으로" = 그대로 이동
-   - 서버 오류: 닫기(×) = 이번만 숨김 */
+/* 관리자 알림 팝업 (새 댓글·새 버전·서버 오류) */
 (function () {
   'use strict';
   function hide(box) {
@@ -15,18 +12,18 @@
       var fd = new FormData();
       fd.append('csrf', box.dataset.csrf);
       fd.append('upto', box.dataset.upto);
-      // 페이지를 떠나는 중에도 전송되도록 sendBeacon 우선
+      // 떠나는 중에도 보내지도록 sendBeacon 우선
       if (navigator.sendBeacon && navigator.sendBeacon('/notifications/seen', fd)) return Promise.resolve();
       return fetch('/notifications/seen', { method: 'POST', body: fd, credentials: 'same-origin', keepalive: true });
     };
     box.addEventListener('click', function (e) {
       if (e.target.closest('[data-notify-close]')) { hide(box); return; }
       if (e.target.closest('[data-notify-read]')) { markSeen(); hide(box); return; }
-      if (e.target.closest('[data-notify-go]')) { markSeen(); } // 링크 이동은 그대로 진행
+      if (e.target.closest('[data-notify-go]')) { markSeen(); }
     });
   }
 
-  // 서버 오류: 닫기(×) = 이번만 숨김 (기록 화면의 "모두 확인"으로 끔)
+  // 서버 오류: 이번만 숨김
   var err = document.getElementById('notify-error');
   if (err) err.addEventListener('click', function (e) { if (e.target.closest('[data-notify-hide]')) hide(err); });
 

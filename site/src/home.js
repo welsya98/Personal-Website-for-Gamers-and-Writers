@@ -1,11 +1,11 @@
+// 첫 페이지 보기·편집
 import { h, renderContent, errorList, getSetting, setSetting } from './lib.js';
 import { redirect, requireAdmin, requireCsrf, page, readForm } from './http.js';
-import { editorScripts, TOO_LONG_MSG, editorBlock, MAX_CONTENT_BYTES, byteLen, IMG_MODE_SELECT, editorFormAttrs, usesSerif } from './editor-form.js';
+import {
+  editorScripts, TOO_LONG_MSG, editorBlock, MAX_CONTENT_BYTES, byteLen, IMG_MODE_SELECT, editorFormAttrs, usesSerif,
+} from './editor-form.js';
 
-// ---------- 첫 페이지 ----------
-// 헤더의 사이트 이름을 누르면 오는 곳. 관리자가 "첫 페이지 편집"에서 에디터로 쓴 내용을 그대로 보여 줌.
-// 아직 아무것도 쓰지 않았으면 방문자에게는 빈 페이지, 관리자에게는 편집 안내가 나옴.
-// 내용은 settings 의 home_html 에 저장 (용량이 클 수 있어 매 요청 읽는 loadSite 에서는 빼고, 여기서만 읽음)
+// 용량이 클 수 있어 loadSite 가 아니라 여기서만 읽음
 const HOME_KEY = 'home_html';
 
 export async function homePage(c) {
@@ -59,5 +59,5 @@ export async function homeSave(c) {
   const content = String(f.get('content') ?? '');
   if (byteLen(content) > MAX_CONTENT_BYTES) return homeForm(c, content, [TOO_LONG_MSG]);
   await setSetting(c.env, HOME_KEY, content);
-  return redirect('/#saved'); // #saved: 저장이 끝났다는 표시 → 편집기의 임시 저장본을 지움 (site.js)
+  return redirect('/#saved');
 }

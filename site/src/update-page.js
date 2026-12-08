@@ -25,7 +25,6 @@ const UPDATE_CSS = `
 .checklist li.ng::before { content: "✕ "; color: #b3261e; }
 .checklist .why { color: #b3261e; font-size: 13px; }`;
 
-/** GET /settings/update */
 export async function updatePage(c) {
   const s = updateSetup(c.env, c.url);
   const hist = await history(c.env);
@@ -34,7 +33,7 @@ export async function updatePage(c) {
   const step = (ok, text) => `<li class="${ok ? 'ok' : 'ng'}">${text}</li>`;
   const ready = !s.missing.length;
   const lastUpdate = hist.find(isUpdate);
-  // 되돌리기: 마지막 버튼 업데이트로 설치한 버전이 지금 돌고 있을 때만 (그래야 "업데이트 전 버전"이 바로 앞 버전)
+  // 마지막 업데이트로 설치한 버전이 지금 돌고 있을 때만 되돌리기 가능
   const canRollback = !!(lastUpdate && lastUpdate.prev && lastUpdate.from !== VERSION && lastUpdate.to === VERSION);
   const body = `<div class="form-page settings-page" id="update-page" data-csrf="${h(c.csrf)}">
   <h1>업데이트</h1>
@@ -78,8 +77,7 @@ export async function updatePage(c) {
 </div>`;
   return page(c, {
     title: '업데이트', noIndex: true, mainClass: 'container',
-    // 정적 파일(CSS·JS)이 깨져도 이 화면은 동작하게: 스크립트와 꼭 필요한 모양은 여기서 직접 넣음
-    // (__name: 서버 코드를 묶는 도구(esbuild)가 함수 이름을 남기려고 끼워 넣는 도우미 — 브라우저에는 없으므로 같은 이름으로 넣어 줌)
+    // 정적 파일이 깨져도 동작하게 직접 넣음. __name 은 esbuild 가 끼워 넣는 도우미라 브라우저용으로 정의
     extraScripts: `<style>${UPDATE_CSS}</style>\n<script nonce="${h(c.nonce)}">var __name = function (f) { return f; };\n(${updateClient})();</script>`,
   }, body);
 }

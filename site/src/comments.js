@@ -1,54 +1,41 @@
 // 방문자 댓글: 이름 + 비밀번호로 작성·수정·삭제, 비밀 댓글은 비밀번호로 열람, 관리자만 답글
 import { h, mbSubstr, nowKst, minutesAgo, fmtDate } from './lib.js';
-import { hashPassword, verifyPassword, csrfOk, sameOrigin, baseHeaders, ipHash, ipSaltOf, tooOften, json } from './security.js';
+import {
+  hashPassword, verifyPassword, csrfOk, sameOrigin, baseHeaders, ipHash, ipSaltOf, tooOften, json,
+} from './security.js';
 import { readForm } from './http.js';
 
 const NAME_MAX = 20;
 const CONTENT_MAX = 2000;
-const PW_MIN = 6;          // 새 댓글의 비밀번호 최소 길이 (예전 4자 댓글도 원래 비밀번호로 수정·삭제 가능)
-const RATE_LIMIT = 5;          // 같은 사람(IP)이 10분에 댓글 최대 5개
+const PW_MIN = 6;
+const RATE_LIMIT = 5; // 한 사람(/64) 10분에
 const RATE_WINDOW_MIN = 10;
-// 사이트 전체 한도: IP 를 바꿔 가며 도배하는 것 대비. 방문자 댓글이 10분에 이만큼 넘게 달리면 잠시 받지 않음 (관리자 답글은 상관없음)
-// (작성 기록 comment_log 의 최근 GLOBAL_LIMIT 번째 시각만 봄 → 댓글이 많아도 읽는 양이 늘지 않고, 댓글을 지워도 숫자가 줄지 않음)
-const GLOBAL_LIMIT = 60;
-const FAIL_LIMIT = 10;         // 비밀번호를 10분에 10번 틀리면 잠시 막음 (한 사람: IPv6 /64)
-// 주소를 바꿔 가며 계속 맞혀 보지 못하게 더 넓게도 셈: 같은 /48 전체, 그리고 댓글 하나에 대해 (어디서 오든)
-const FAIL_LIMIT_48 = 50;
-const FAIL_LIMIT_ONE = 30;
-// 사이트 전체가 10분에 틀릴 수 있는 횟수: 주소(/48)를 계속 바꿔 가며 틀리는 요청이 기록을 끝없이 써서 D1 의 하루 쓰기 한도를 바닥내지 못하게
-// (한도에 닿으면 미리 읽어 보는 단계에서 아무것도 쓰지 않고 거절. 글쓴이 자신의 시도는 이 한도를 받지 않음 → 남이 채워도 자기 댓글은 고치고 지울 수 있음)
+const GLOBAL_LIMIT = 60; // 사이트 전체 방문자 댓글 10분에 (IP 바꿔 가며 도배 대비)
+const FAIL_LIMIT = 10; // 비밀번호 틀림 10분에: 한 사람(/64)
+const FAIL_LIMIT_48 = 50; // 같은 /48 전체
+const FAIL_LIMIT_ONE = 30; // 댓글 하나에 대해
+// 사이트 전체 틀림 한도 (D1 쓰기 한도 보호). 글쓴이 본인은 예외 → 남이 채워도 자기 댓글은 고칠 수 있음
 const FAIL_GLOBAL = 100;
-// 같은 /48 전체가 10분에 쓸 수 있는 댓글 (한 사람 한도 5개와 따로. 휴대폰 통신사는 한 /48 을 여러 가입자가 같이 쓰므로 넉넉히.
-//  /48 하나를 통째로 가진 곳이 /64 를 바꿔 가며 쓰는 것을 막음 — 단골 예외로 사이트 전체 한도를 건너뛰는 경우에도)
-const RATE_LIMIT_48 = 30;
-// 이름에서 지우는 눈에 안 보이는 글자: 서식 문자 전체(\p{Cf} — 글자 방향 제어·행간 주석 기호 U+FFF9~FFFB·태그 문자 등)와
-// 유니코드가 "보통은 안 보임"으로 정한 글자 전체(Default_Ignorable — 폭 0 문자·BOM·소프트 하이픈·한글 채움 문자 ㅤ·몽골 이체 선택자 등) + 빈 점자(U+2800).
-// 단 이모지를 잇는 ZWJ(U+200D)와 이체자 선택자(U+FE00~FE0F, U+E0100~E01EF)는 저장하는 이름에 남김 (👨‍👩‍👧·❤️ 가 쪼개지지 않게)
+const RATE_LIMIT_48 = 30; // 같은 /48 전체 10분에 (통신사가 /48 을 나눠 쓰므로 넉넉히)
+// 이름에서 지우는 안 보이는 글자. 단 ZWJ·이체자 선택자는 남김 (이모지가 쪼개지지 않게)
 const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 const KEEP_IN_NAME = /[\u200D\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/u;
 const cleanName = (x) => String(x).normalize('NFC').replace(INVISIBLE, (ch) => (KEEP_IN_NAME.test(ch) ? ch : ''));
-// 관리자 이름 비교용: 모양이 같은 글자를 한 가지로 맞춤 (저장하는 이름은 바꾸지 않음)
-//  NFKC(전각 'ａｄｍｉｎ' → 'admin', 풀어 쓴 자모 → 완성형) + 보이지 않는 글자 전부 제거 + 띄어쓰기 제거 + 소문자
-//  + 라틴 글자와 똑같이 생긴 다른 글자(키릴·그리스·체로키·아르메니아 문자, 작은 대문자)를 라틴으로. 대문자·소문자 모두
-//    (소문자로 바꾼 뒤에만 보면 그리스 대문자 'Μ'처럼 소문자가 되면 모양이 달라지는 글자가 빠져나감)
-//  + 'l'(소문자 엘)과 'i'는 같게 봄 ('ADMlN')
+// 관리자 이름 비교용: 닮은꼴 글자(전각·키릴·그리스 등, 대소문자 모두)를 라틴으로 맞춤 (저장하는 이름은 그대로)
 const LOOKALIKE = {
-  // 키릴
   а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x', і: 'i', ј: 'j', ѕ: 's', ԁ: 'd', ӏ: 'l', һ: 'h', ԛ: 'q', ԝ: 'w', ү: 'y',
   А: 'a', В: 'b', Е: 'e', К: 'k', М: 'm', Н: 'h', О: 'o', Р: 'p', С: 'c', Т: 't', У: 'y', Х: 'x', Ѕ: 's', І: 'i', Ј: 'j', Ԛ: 'q', Ԝ: 'w', Ү: 'y', Ӏ: 'l', Һ: 'h',
-  // 그리스
   ν: 'v', ο: 'o', α: 'a', ι: 'i', κ: 'k', ρ: 'p', τ: 't', υ: 'u', χ: 'x',
   Α: 'a', Β: 'b', Ε: 'e', Ζ: 'z', Η: 'h', Ι: 'i', Κ: 'k', Μ: 'm', Ν: 'n', Ο: 'o', Ρ: 'p', Τ: 't', Υ: 'y', Χ: 'x',
-  // 라틴 확장·작은 대문자
   ı: 'i', ɑ: 'a', ɡ: 'g', ᴀ: 'a', ʙ: 'b', ᴄ: 'c', ᴅ: 'd', ᴇ: 'e', ɢ: 'g', ʜ: 'h', ɪ: 'i', ᴊ: 'j', ᴋ: 'k', ʟ: 'l', ᴍ: 'm', ɴ: 'n',
   ᴏ: 'o', ᴘ: 'p', ʀ: 'r', ꜱ: 's', ᴛ: 't', ᴜ: 'u', ᴠ: 'v', ᴡ: 'w', ʏ: 'y', ᴢ: 'z',
-  // 체로키 (대문자 모양)·아르메니아
   Ꭺ: 'a', Ᏼ: 'b', Ꮯ: 'c', Ꭰ: 'd', Ꭼ: 'e', Ꮐ: 'g', Ꮋ: 'h', Ꭻ: 'j', Ꮶ: 'k', Ꮮ: 'l', Ꮇ: 'm', Ꮲ: 'p', Ꮪ: 's', Ꭲ: 't', Ꮩ: 'v', Ꮃ: 'w',
   ո: 'n', օ: 'o', ս: 'u', հ: 'h', ց: 'g',
 };
 const unLook = (x) => x.replace(/[^\x00-\x7F]/gu, (ch) => LOOKALIKE[ch] || ch);
-const bareName = (x) => unLook(unLook(String(x).normalize('NFKC').replace(INVISIBLE, '').replace(/\s+/g, '')).toLowerCase()).replace(/l/g, 'i');
-const DELETED_TEXT = '삭제된 댓글입니다.'; // 답글이 달린 댓글을 지웠을 때만 표시
+const bareName = (x) => unLook(unLook(String(x).normalize('NFKC').replace(INVISIBLE, '').replace(/\s+/g, ''))
+  .toLowerCase()).replace(/l/g, 'i');
+const DELETED_TEXT = '삭제된 댓글입니다.';
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS comments (
@@ -68,30 +55,25 @@ const SCHEMA = [
   )`,
   'CREATE INDEX IF NOT EXISTS idx_comments_post ON comments (post_id, id)',
   'CREATE INDEX IF NOT EXISTS idx_comments_ip ON comments (ip_hash, created_at)',
-  // (ip48 의 색인은 migrate.js 의 4번이 만듦: 예전 DB 를 다시 설치할 때는 이 칸이 아직 없으므로)
-  // 비밀번호를 틀린 기록: 틀릴 때마다 한 줄 (ip_hash = 틀린 곳의 /64, ip48 = /48 묶음, cid = 댓글 번호 — handleComment 의 checkPw)
-  // (ip48·cid 의 색인은 migrate.js 의 6번이 만듦: 예전 DB 에는 이 칸이 아직 없으므로)
+  // ip48·cid 색인은 migrate.js 가 만듦 (예전 DB 엔 이 칸이 없음)
   'CREATE TABLE IF NOT EXISTS comment_fails (ip_hash TEXT NOT NULL, created_at TEXT NOT NULL, ip48 TEXT, cid INTEGER)',
   'CREATE INDEX IF NOT EXISTS idx_comment_fails ON comment_fails (ip_hash, created_at)',
 ];
 
-/** 틀린 기록의 나머지 색인 (migrate.js 의 6번) */
 export const COMMENT_FAILS_INDEX_SQL = [
   'CREATE INDEX IF NOT EXISTS idx_comment_fails_ip48 ON comment_fails (ip48, created_at)',
   'CREATE INDEX IF NOT EXISTS idx_comment_fails_cid ON comment_fails (cid, created_at)',
   'CREATE INDEX IF NOT EXISTS idx_comment_fails_at ON comment_fails (created_at)',
 ];
 
-/** 댓글 작성 기록 (도배 제한용. 새 설치·migrate.js 의 5번이 함께 씀) */
+// 작성 기록 (도배 제한용: 댓글을 지워도 숫자가 줄지 않게 따로 둠)
 export const COMMENT_LOG_SQL = [
   'CREATE TABLE IF NOT EXISTS comment_log (ip_hash TEXT NOT NULL, ip48 TEXT, created_at TEXT NOT NULL, tok TEXT)',
   'CREATE INDEX IF NOT EXISTS idx_comment_log ON comment_log (ip_hash, created_at)',
   'CREATE INDEX IF NOT EXISTS idx_comment_log_ip48 ON comment_log (ip48, created_at)',
-  // 댓글을 넣기 전 "방금 이 요청의 기록이 들어갔는지"(tok) 확인용 (기록이 쌓여도 표 전체를 훑지 않게)
   'CREATE INDEX IF NOT EXISTS idx_comment_log_tok ON comment_log (tok) WHERE tok IS NOT NULL',
 ];
 
-/** 설치(/install) 때 한 번 실행 */
 export async function ensureCommentsTable(env) {
   await env.DB.batch([...SCHEMA, ...COMMENT_LOG_SQL].map((s) => env.DB.prepare(s)));
 }
@@ -109,7 +91,6 @@ const ERRORS = {
   denied: '권한이 없습니다.',
 };
 
-/** 관리자 닉네임 = 프로필 편집의 "닉네임" (없으면 '무명' — lib.js 의 loadSite 에서 정함) */
 function adminName(c) {
   return c.site.adminNick;
 }
@@ -119,23 +100,16 @@ function textToHtml(s) {
 }
 
 // ---------- 목록 + 작성 폼 ----------
-/**
- * @param {object} c       요청 컨텍스트
- * @param {object} post    글
- * @param {string} back    처리 후 돌아올 주소 (/post?id=..&list=all 등)
- */
 export async function renderComments(c, post, back) {
   const admin = c.session.admin;
   const { results: rows } = await c.env.DB.prepare(
     'SELECT id, parent_id, name, content, is_secret, is_admin, is_deleted, created_at, updated_at FROM comments WHERE post_id = ? ORDER BY id'
   ).bind(post.id).all();
 
-  // 삭제된 답글은 표시하지 않고, 삭제된 댓글은 답글이 남아 있을 때만 "삭제된 댓글입니다."로 자리를 남김
   const replies = {};
   for (const r of rows) if (r.parent_id && !r.is_deleted) (replies[r.parent_id] = replies[r.parent_id] || []).push(r);
   const top = rows.filter((r) => !r.parent_id && (!r.is_deleted || (replies[r.id] || []).length));
 
-  // 객체에 원래 있는 이름(constructor 등)이 ?cerr= 로 들어와도 엉뚱한 글이 나오지 않게, 목록에 직접 적은 것만 씀
   const cerr = c.url.searchParams.get('cerr');
   const err = cerr && Object.hasOwn(ERRORS, cerr) ? ERRORS[cerr] : '';
   const hidden = `<input type="hidden" name="post_id" value="${post.id}">
@@ -151,7 +125,6 @@ export async function renderComments(c, post, back) {
     </li>`;
     }
 
-    // 비밀 댓글(또는 비밀 댓글에 단 답글): 관리자는 바로, 작성자는 비밀번호로 열람
     const secret = !!(r.is_secret || (parent && parent.is_secret));
     const canRead = !secret || admin;
     const body = canRead
@@ -159,15 +132,20 @@ export async function renderComments(c, post, back) {
       : '<div class="cmt-text cmt-locked">🔒 비밀 댓글입니다.</div>';
     const edited = r.updated_at ? ' <span class="cmt-edited">(수정됨)</span>' : '';
 
-    // 방문자 비밀 댓글: [보기] → 비밀번호 확인 후 내용·답글이 열리고 [수정]이 나타남
     const lockedOwn = secret && !admin && !r.is_admin && !parent;
     const btns = [];
     if (r.is_admin) {
-      if (admin) btns.push('<button type="button" data-act="edit">수정</button>', '<button type="button" data-act="delete">삭제</button>');
+      if (admin) btns.push(
+        '<button type="button" data-act="edit">수정</button>',
+        '<button type="button" data-act="delete">삭제</button>',
+      );
     } else if (admin) {
       btns.push('<button type="button" data-act="delete">삭제</button>');
     } else {
-      if (lockedOwn) btns.push('<button type="button" data-act="unlock">보기</button>', '<button type="button" data-act="edit" hidden>수정</button>');
+      if (lockedOwn) btns.push(
+        '<button type="button" data-act="unlock">보기</button>',
+        '<button type="button" data-act="edit" hidden>수정</button>',
+      );
       else btns.push('<button type="button" data-act="edit">수정</button>');
       btns.push('<button type="button" data-act="delete">삭제</button>');
     }
@@ -181,8 +159,6 @@ export async function renderComments(c, post, back) {
           <div class="cmt-row">${pwInput}<button type="submit" class="btn sm primary">확인</button></div>
           <p class="cmt-msg" aria-live="polite"></p>
         </form>` : '';
-    // 수정·삭제·답글 칸은 스크립트가 있으면 버튼으로 펼치고(data-js-hidden → comments.js 가 hidden 으로 바꿈),
-    // 스크립트를 끈 브라우저에서는 버튼 대신 칸이 그대로 보여 수정·삭제할 수 있음 (비밀 댓글 보기·그 수정 칸은 스크립트 필요라 숨김 그대로)
     const editForm = hasEdit ? `
         <form class="cmt-inline" data-for="edit" method="post" action="/comment" ${lockedOwn ? 'hidden' : 'data-js-hidden'}>
           ${hidden}<input type="hidden" name="action" value="edit"><input type="hidden" name="id" value="${r.id}">
@@ -192,7 +168,6 @@ export async function renderComments(c, post, back) {
             <button type="submit" class="btn sm primary">수정 완료</button>
           </div>
         </form>` : '';
-    // (삭제 버튼이 없는 댓글(방문자가 보는 관리자 댓글)에는 칸도 만들지 않음: 스크립트를 끈 브라우저에 쓸 수 없는 삭제 칸이 보이지 않게)
     const delForm = !btns.some((b) => b.includes('"delete"')) ? '' : `
         <form class="cmt-inline" data-for="delete" method="post" action="/comment" data-js-hidden>
           ${hidden}<input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="${r.id}">
@@ -251,7 +226,10 @@ function safeBack(back, postId) {
 
 function go(url, hash, errCode) {
   const u = errCode ? `${url}&cerr=${errCode}` : url;
-  return new Response(null, { status: 303, headers: baseHeaders({ Location: u + (hash ?? '#comments'), 'Cache-Control': 'no-store' }) });
+  return new Response(null, {
+    status: 303,
+    headers: baseHeaders({ Location: u + (hash ?? '#comments'), 'Cache-Control': 'no-store' }),
+  });
 }
 
 export async function handleComment(c) {
@@ -264,70 +242,58 @@ export async function handleComment(c) {
   const id = parseInt(f.get('id'), 10) || 0;
   const content = mbSubstr(String(f.get('content') ?? '').replace(/\r\n/g, '\n').trim(), CONTENT_MAX);
   const isJson = action === 'unlock';
-  const fail = (code, hash) => (isJson ? json({ error: ERRORS[code] || code }, 400) : go(back, hash ?? '#comments', code));
+  const fail = (code, hash) => (isJson
+    ? json({ error: ERRORS[code] || code }, 400)
+    : go(back, hash ?? '#comments', code));
 
-  // 다른 사이트에서 보낸 요청 차단 / 관리자는 보안 토큰까지 확인
   if (!sameOrigin(c.request)) return fail('denied');
   if (admin && !(await csrfOk(c.session, f.get('csrf')))) return fail('denied');
 
-  // 글이 있고, 방문자가 볼 수 있는 글인지
   const post = await c.env.DB.prepare('SELECT id, is_private FROM posts WHERE id = ?').bind(postId).first();
   if (!post || (post.is_private && !admin)) return isJson ? fail('gone') : go('/', '');
 
   const db = c.env.DB;
   const now = nowKst();
-  // 사람마다의 한도(10분에 5개·비밀번호 틀림)는 IPv6 /64 로 셈: 휴대폰 통신사는 한 /48 안의 주소를 많은 가입자에게 나눠 주므로,
-  // 더 크게 묶으면 같은 통신사의 다른 방문자까지 막힘.
-  // 단골 예외(사이트 전체 한도가 찼을 때)는 /48 로 셈: 서버 하나로도 /64 묶음을 수없이 받을 수 있어, 주소를 바꿔 가며 단골 행세를 하기 어렵게.
+  // 사람별 한도는 /64 (통신사가 /48 을 나눠 씀), 단골 예외는 /48 (주소를 바꿔 가며 단골 행세 못하게)
   const salt = await ipSaltOf(c);
   const ip = await ipHash(c.request, salt, 'comment');
   const ip48 = await ipHash(c.request, salt, 'comment48', 48);
-  // (IPv4 는 묶지 않고 주소 하나로 세므로 ip·ip48 이 같은 곳을 가리킴: /48 쪽 한도는 IPv6 에서만 뜻이 있음)
 
   if (action === 'create') {
-    if (f.get('website')) return go(back); // 스팸 로봇용 숨은 칸에 값이 있으면 조용히 무시
+    if (f.get('website')) return go(back); // 스팸 로봇용 숨은 칸
     if (!content) return fail('empty');
     if (admin) {
-      // (글이 있을 때만: 위에서 확인한 뒤 그사이 글이 지워졌으면 주인 없는 댓글이 남지 않게)
+      // 글이 그사이 지워졌으면 넣지 않음
       const r = await db.prepare(
         'INSERT INTO comments (post_id, name, content, is_admin, created_at) SELECT ?, ?, ?, 1, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ?)'
       ).bind(postId, adminName(c), content, now, postId).run();
       if (!r.meta.changes) return go('/', '');
       return go(back, '#c' + r.meta.last_row_id);
     }
-    // 눈에 안 보이는 글자(폭 0 문자·글자 방향 제어·한글 채움 문자 등)는 지움
-    //  → '관\u200b리자'처럼 보이는 모양은 같은데 아래 이름 검사를 피해 가거나, 빈칸처럼 보이는 이름을 쓰지 못하게
-    // (저장하는 이름은 NFC 만: NFKC 로 저장하면 'ㅋㅋ'가 낱자 초성 'ᄏᄏ'로, '①'이 '1'로 바뀌어 버림)
+    // 저장은 NFC 만 (NFKC 로 저장하면 'ㅋㅋ'·'①' 이 바뀜)
     const name = mbSubstr(cleanName(f.get('name') ?? '').trim().replace(/\s+/g, ' '), NAME_MAX);
     const pw = String(f.get('password') ?? '');
-    if (!name || !bareName(name) || !pw) return fail('empty'); // (ZWJ·이체 선택자만 남은 이름도 빈 이름)
+    if (!name || !bareName(name) || !pw) return fail('empty');
     if (Array.from(pw).length < PW_MIN) return fail('pwshort');
-    // 관리자로 보이는 이름은 못 씀 (띄어쓰기만 다른 '관 리 자'·전각·키릴 닮은꼴도 같게 봄. 관리자 닉네임 쪽도 같은 기준으로)
     if ([adminName(c), '관리자', '운영자', 'admin'].some((x) => bareName(x) === bareName(name))) return fail('name');
 
-    // 같은 곳에서 1분에 10번 넘게 쓰면 DB 에 닿기 전에 거절 (한 사람 /64, 같은 /48 전체는 넉넉히 30번)
     if (tooOften('cmtnew', c.request, 10) || tooOften('cmtnew48', c.request, 30, 48)) return fail('rate');
-    // 도배 제한: 댓글 표가 아니라 따로 남기는 작성 기록(comment_log)으로 셈
-    //   (댓글 표로 세면 방문자가 자기 댓글을 지워 숫자를 되돌리며 끝없이 쓸 수 있었음)
-    // 먼저 가볍게 세어 이미 넘었으면 비밀번호 해시(CPU 를 씀)를 만들기 전에 거절
     const since = minutesAgo(RATE_WINDOW_MIN);
-    const recent = await db.prepare('SELECT COUNT(*) AS n FROM comment_log WHERE ip_hash = ? AND created_at >= ?').bind(ip, since).first();
+    const recent = await db.prepare('SELECT COUNT(*) AS n FROM comment_log WHERE ip_hash = ? AND created_at >= ?')
+      .bind(ip, since).first();
     if (recent.n >= RATE_LIMIT) return fail('rate');
-    // 같은 /48 전체 한도 (여기 걸린 사람은 자기가 많이 쓴 것이 아니므로 "지금 댓글이 많다"고 안내)
     const wideOk = '(SELECT COUNT(*) FROM comment_log WHERE ip48 = ? AND created_at >= ?) < ?';
     const wideArgs = [ip48, since, RATE_LIMIT_48];
     if (!(await db.prepare(`SELECT ${wideOk} AS ok`).bind(...wideArgs).first()).ok) return fail('busy');
-    // 사이트 전체 한도가 차도 단골(1시간도 더 전에 단 댓글이 지금도 2개 이상 남아 있는 곳)은 씀 → 새 주소로 한도를 채워 진짜 방문자를 막는 것을 줄임
-    // (조용할 때 여러 주소로 댓글을 하나씩 미리 달아 두고 단골 행세를 하기 어렵게, 개수와 시간을 넉넉히 요구)
+    // 사이트 전체 한도가 차도 단골(1시간 전보다 오래된 댓글 2개 이상)은 씀
     const regularBefore = minutesAgo(RATE_WINDOW_MIN + 60);
-    // (1.3.3 까지의 댓글에는 ip48 칸이 없고 ip_hash 가 /48 묶음이었음 → 그 기록도 단골로 인정: 업데이트 직후에도 단골이 막히지 않게)
+    // ip48 칸이 없는 예전 댓글은 ip_hash 가 /48 이었음
     const old48 = await ipHash(c.request, salt, 'comment', 48);
     const globalOk = `(COALESCE((SELECT created_at FROM comment_log ORDER BY rowid DESC LIMIT 1 OFFSET ${GLOBAL_LIMIT - 1}), '') < ?
       OR (SELECT COUNT(*) FROM comments WHERE (ip48 = ? OR (ip48 IS NULL AND ip_hash = ?)) AND created_at < ? AND is_deleted = 0) >= 2)`;
     const globalArgs = [since, ip48, old48, regularBefore];
     if (!(await db.prepare(`SELECT ${globalOk} AS ok`).bind(...globalArgs).first()).ok) return fail('busy');
-    // 저장할 때 다시 한 번, 한 batch(한 덩어리)로: 상한 안일 때만 작성 기록을 남기고, 그 기록(tok)이 있을 때만 댓글을 넣음
-    //   (세기와 저장을 따로 하면 동시에 보낸 댓글들이 모두 "아직 0개"를 보고 통과함)
+    // 한 batch 로 다시 셈 → 기록(tok)이 들어갔을 때만 댓글을 넣음 (동시 요청이 모두 통과하지 못하게)
     const tok = crypto.randomUUID();
     const [, r] = await db.batch([
       db.prepare(`INSERT INTO comment_log (ip_hash, ip48, created_at, tok)
@@ -336,16 +302,15 @@ export async function handleComment(c) {
       db.prepare(`INSERT INTO comments (post_id, name, pw_hash, content, is_secret, ip_hash, ip48, created_at)
         SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM comment_log WHERE tok = ?) AND EXISTS (SELECT 1 FROM posts WHERE id = ?)`)
         .bind(postId, name, await hashPassword(pw), content, f.get('secret') ? 1 : 0, ip, ip48, now, tok, postId),
-      db.prepare('DELETE FROM comment_log WHERE created_at < ?').bind(minutesAgo(60)), // 오래된 기록 정리
+      db.prepare('DELETE FROM comment_log WHERE created_at < ?').bind(minutesAgo(60)),
     ]);
     if (!r.meta.changes) {
-      // 그사이 글이 지워졌으면: 남긴 작성 기록도 지우고(한도에 세지 않음) 첫 페이지로 (글이 없으니 돌아갈 곳이 없음)
       if (!(await db.prepare('SELECT 1 AS x FROM posts WHERE id = ?').bind(postId).first())) {
         await db.prepare('DELETE FROM comment_log WHERE tok = ?').bind(tok).run();
         return go('/', '');
       }
-      // 동시에 온 댓글로 한도가 찬 경우: 어느 한도인지 다시 보고 알맞은 안내를 (/48 전체 한도·사이트 전체 한도면 busy)
-      const again = await db.prepare(`SELECT ${wideOk} AND ${globalOk} AS ok`).bind(...wideArgs, ...globalArgs).first();
+      const again = await db.prepare(`SELECT ${wideOk} AND ${globalOk} AS ok`)
+        .bind(...wideArgs, ...globalArgs).first();
       return fail(again.ok ? 'rate' : 'busy');
     }
     return go(back, '#c' + r.meta.last_row_id);
@@ -356,39 +321,32 @@ export async function handleComment(c) {
   if (!cm) return fail('gone');
   const here = '#c' + id;
 
-  // 방문자 비밀번호 확인 (틀린 횟수 제한 + 틀리면 1초 지연으로 무작위 대입 방지)
-  // 로그인과 같은 방식: 이번 시도를 먼저 기록하고 세어서, 동시에 여러 개를 보내도 제한을 넘지 못하게.
-  // 맞았거나 이미 잠겨 있으면 이번 기록은 지움 (틀린 시도만 남음)
+  // 방문자 비밀번호 확인: 로그인처럼 먼저 기록하고 세어 동시 요청도 한도를 넘지 못하게
   const checkPw = async () => {
-    // 같은 곳에서 1분에 20번 넘게 시도하면 DB 에 닿기 전에 거절 (잠긴 뒤에도 계속 보내 D1 쓰기 한도를 쓰지 못하게)
+    // DB 에 닿기 전에 거름 (D1 쓰기 한도 보호)
     if (tooOften('cmtpw', c.request, 20) || tooOften('cmtpw48', c.request, 60, 48)) return 'locked';
-    // 틀린 시도는 한 번에 한 줄만 씀 (ip_hash = 이 사람 /64, ip48 = 같은 /48, cid = 이 댓글) → 시도 하나가 쓰는 양이 늘지 않음
-    // 네 가지로 셈 — [조건, 값, 한도, 걸렸을 때 안내]:
-    //  이 사람(/64) 10번 · 같은 /48 전체 50번: 누구에게나
-    //  이 댓글 30번 · 사이트 전체 100번: 그 댓글을 쓴 곳(같은 /64)에서 온 시도에는 적용하지 않음 — 남이(같은 통신사 이웃 포함) 일부러 계속 틀려
-    //  글쓴이를 자기 댓글에서 잠가 두지 못하게
-    // (1.3.3 까지의 댓글은 ip_hash 가 /48 묶음이었음 → 그 기록으로도 글쓴이를 알아봄.
-    //  1.4.0 까지 쓰던 예전 형식의 기록(ip_hash 에 'c:번호'·'all' 등)은 이 셈에 거의 걸리지 않고 1시간 뒤 지워짐)
+    // 글쓴이에게는 댓글별·사이트 전체 한도를 적용하지 않음 (남이 일부러 틀려 잠가 두지 못하게)
     const mine48 = cm.ip48 == null && cm.ip_hash === await ipHash(c.request, salt, 'comment', 48);
     const author = cm.ip_hash === ip || mine48;
     const since = minutesAgo(RATE_WINDOW_MIN);
-    // (사이트 전체는 한도+1 줄까지만 셈: 기록이 아무리 많아도 읽는 양이 늘지 않게)
     const counts = [
       ['SELECT COUNT(*) AS n FROM comment_fails WHERE ip_hash = ? AND created_at >= ?', [ip, since], FAIL_LIMIT, 'locked'],
       ['SELECT COUNT(*) AS n FROM comment_fails WHERE ip48 = ? AND created_at >= ?', [ip48, since], FAIL_LIMIT_48, 'locked'],
       ...(author ? [] : [
         ['SELECT COUNT(*) AS n FROM comment_fails WHERE cid = ? AND created_at >= ?', [id, since], FAIL_LIMIT_ONE, 'locked'],
-        ['SELECT COUNT(*) AS n FROM (SELECT 1 FROM comment_fails WHERE created_at >= ? LIMIT ?)', [since, FAIL_GLOBAL + 1], FAIL_GLOBAL, 'pwbusy'],
+        ['SELECT COUNT(*) AS n FROM (SELECT 1 FROM comment_fails WHERE created_at >= ? LIMIT ?)',
+          [since, FAIL_GLOBAL + 1], FAIL_GLOBAL, 'pwbusy'],
       ]),
     ];
     const countStmts = () => counts.map(([sql, args]) => db.prepare(sql).bind(...args));
-    // 먼저 읽기만 해서 이미 한도에 닿았으면 아무것도 쓰지 않고 거절
-    // (잠긴 뒤에도 계속 보내는 요청이 매번 기록을 쓰고 지워 D1 의 하루 쓰기 한도를 바닥내지 못하게. 읽기 한도는 훨씬 넉넉함)
+    // 먼저 읽기만 해서 한도에 닿았으면 쓰지 않고 거절 (D1 쓰기 한도 보호)
     const pre = await db.batch(countStmts());
     const preHit = counts.find(([, , limit], i) => pre[i].results[0].n >= limit);
     if (preHit) return preHit[3];
     const res = await db.batch([
-      db.prepare('INSERT INTO comment_fails (ip_hash, ip48, cid, created_at) VALUES (?, ?, CAST(? AS INTEGER), ?) RETURNING rowid AS id').bind(ip, ip48, id, now),
+      // CAST: D1 은 JS 숫자를 REAL 로 넣음
+      db.prepare('INSERT INTO comment_fails (ip_hash, ip48, cid, created_at) VALUES (?, ?, CAST(? AS INTEGER), ?) RETURNING rowid AS id')
+        .bind(ip, ip48, id, now),
       db.prepare('DELETE FROM comment_fails WHERE created_at < ?').bind(minutesAgo(60)),
       ...countStmts(),
     ]);
@@ -396,13 +354,14 @@ export async function handleComment(c) {
     const forget = () => db.prepare('DELETE FROM comment_fails WHERE rowid = ?').bind(mineId).run();
     const hit = counts.find(([, , limit], i) => res[2 + i].results[0].n > limit);
     if (hit) { await forget(); return hit[3]; }
-    if (!cm.is_admin && cm.pw_hash && await verifyPassword(String(f.get('password') ?? ''), cm.pw_hash)) { await forget(); return 'ok'; }
+    if (!cm.is_admin && cm.pw_hash && await verifyPassword(String(f.get('password') ?? ''), cm.pw_hash)) {
+      await forget(); return 'ok';
+    }
     await new Promise((r) => setTimeout(r, 1000));
     return 'pw';
   };
 
   if (action === 'unlock') {
-    // 비밀 댓글 작성자가 비밀번호로 내용과 거기 달린 관리자 답글을 열람
     if (cm.parent_id || cm.is_admin) return fail('denied');
     const res = await checkPw();
     if (res !== 'ok') return fail(res);
@@ -419,8 +378,9 @@ export async function handleComment(c) {
       const res = await checkPw();
       if (res !== 'ok') return fail(res, here);
     }
-    // (지워지지 않은 댓글만: 비밀번호를 확인하는 사이 지워져 "삭제된 댓글" 자리만 남았으면 내용을 되살리지 않음)
-    const u = await db.prepare('UPDATE comments SET content = ?, updated_at = ? WHERE id = ? AND is_deleted = 0').bind(content, now, id).run();
+    // is_deleted = 0: 확인하는 사이 지워졌으면 되살리지 않음
+    const u = await db.prepare('UPDATE comments SET content = ?, updated_at = ? WHERE id = ? AND is_deleted = 0')
+      .bind(content, now, id).run();
     if (!u.meta.changes) return fail('gone');
     return go(back, here);
   }
@@ -431,19 +391,19 @@ export async function handleComment(c) {
       if (res !== 'ok') return fail(res, here);
     }
     if (cm.parent_id) {
-      // 답글: 깔끔하게 삭제. 원 댓글이 이미 "삭제된 댓글"이고 남은 답글이 없으면 원 댓글 자리도 정리
       await db.batch([
         db.prepare('DELETE FROM comments WHERE id = ?').bind(id),
         db.prepare(`DELETE FROM comments WHERE id = ? AND is_deleted = 1
-                    AND NOT EXISTS (SELECT 1 FROM comments WHERE parent_id = ? AND is_deleted = 0)`).bind(cm.parent_id, cm.parent_id),
+                    AND NOT EXISTS (SELECT 1 FROM comments WHERE parent_id = ? AND is_deleted = 0)`)
+          .bind(cm.parent_id, cm.parent_id),
       ]);
       return go(back);
     }
-    // 답글이 달린 댓글: 답글이 함께 사라지지 않도록 자리만 남기고 내용은 지움 → "삭제된 댓글입니다."
-    // 답글이 없으면 통째로 지움. 확인과 지우기를 한 묶음으로 → 그 사이에 관리자가 답글을 달아도 답글이 고아가 되지 않음
+    // 답글이 있으면 자리만 남김. 확인과 지우기를 한 batch 로 (그사이 단 답글이 고아가 되지 않게)
     const replies = 'EXISTS (SELECT 1 FROM comments r WHERE r.parent_id = ? AND r.is_deleted = 0)';
     const [soft] = await db.batch([
-      db.prepare(`UPDATE comments SET is_deleted = 1, content = '', pw_hash = NULL, updated_at = ? WHERE id = ? AND ${replies}`).bind(now, id, id),
+      db.prepare(`UPDATE comments SET is_deleted = 1, content = '', pw_hash = NULL, updated_at = ? WHERE id = ? AND ${replies}`)
+        .bind(now, id, id),
       db.prepare(`DELETE FROM comments WHERE id = ? AND NOT ${replies}`).bind(id, id),
     ]);
     return soft.meta.changes ? go(back, here) : go(back);
@@ -451,9 +411,8 @@ export async function handleComment(c) {
 
   if (action === 'reply') {
     if (!admin) return fail('denied', here);
-    if (cm.parent_id) return fail('denied', here); // 답글에는 답글 불가 (한 단계만)
+    if (cm.parent_id) return fail('denied', here);
     if (!content) return fail('empty', here);
-    // (원 댓글이 아직 있을 때만: 그사이 지워졌으면 갈 곳 없는 답글이 남지 않게)
     const r = await db.prepare(
       `INSERT INTO comments (post_id, parent_id, name, content, is_admin, created_at)
        SELECT ?, ?, ?, ?, 1, ? WHERE EXISTS (SELECT 1 FROM comments WHERE id = ? AND post_id = ? AND is_deleted = 0)`
@@ -469,13 +428,13 @@ export async function handleComment(c) {
 const SEEN_KEY = 'cmt_seen_id';
 const NOTIFY_SHOW = 5;
 
-/** 관리자가 페이지를 열 때마다 확인. 새 댓글이 없으면 null */
 export async function unseenComments(env) {
   const seenRow = await env.DB.prepare('SELECT v FROM settings WHERE k = ?').bind(SEEN_KEY).first();
   const seen = parseInt(seenRow && seenRow.v, 10) || 0;
   const where = 'c.is_admin = 0 AND c.is_deleted = 0 AND c.id > ?';
   const [cnt, list] = await env.DB.batch([
-    env.DB.prepare(`SELECT COUNT(*) AS n, MAX(c.id) AS maxId FROM comments c JOIN posts p ON p.id = c.post_id WHERE ${where}`).bind(seen),
+    env.DB.prepare(`SELECT COUNT(*) AS n, MAX(c.id) AS maxId FROM comments c JOIN posts p ON p.id = c.post_id WHERE ${where}`)
+      .bind(seen),
     env.DB.prepare(`SELECT c.id, c.post_id, c.name, c.content, c.is_secret, c.parent_id, c.created_at, p.title
                     FROM comments c JOIN posts p ON p.id = c.post_id WHERE ${where} ORDER BY c.id DESC LIMIT ?`).bind(seen, NOTIFY_SHOW),
   ]);
@@ -483,7 +442,6 @@ export async function unseenComments(env) {
   return n ? { count: n, maxId: cnt.results[0].maxId, items: list.results } : null;
 }
 
-/** 알림 팝업 HTML (오른쪽 위) */
 export function notifyHtml(c, n) {
   const items = n.items.map((r) => {
     const text = mbSubstr(String(r.content).replace(/\s+/g, ' '), 40);
@@ -504,9 +462,9 @@ export function notifyHtml(c, n) {
 </aside>`;
 }
 
-/** 확인 처리: 이 번호까지의 댓글은 다시 알리지 않음 */
 export async function markCommentsSeen(c) {
-  if (!c.session.admin || c.request.method !== 'POST') return new Response(null, { status: 403, headers: baseHeaders() });
+  if (!c.session.admin || c.request.method !== 'POST')
+    return new Response(null, { status: 403, headers: baseHeaders() });
   const f = await readForm(c);
   if (!(await csrfOk(c.session, f.get('csrf')))) return new Response(null, { status: 400, headers: baseHeaders() });
   const upto = parseInt(f.get('upto'), 10) || 0;
@@ -516,5 +474,6 @@ export async function markCommentsSeen(c) {
   return new Response(null, { status: 204, headers: baseHeaders({ 'Cache-Control': 'no-store' }) });
 }
 
-/** 글을 지울 때 그 글의 댓글도 지우는 문장 (글이 없으면 댓글을 볼 곳이 없으므로. 글 삭제와 같은 묶음에 넣음) */
-export const deleteCommentsStmt = (env, postId) => env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(postId);
+// 글 삭제와 같은 batch 에 넣음
+export const deleteCommentsStmt = (env, postId) => env.DB
+  .prepare('DELETE FROM comments WHERE post_id = ?').bind(postId);

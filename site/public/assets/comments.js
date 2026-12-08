@@ -1,10 +1,11 @@
-/* 댓글: 보기·수정·삭제·답글 버튼을 누르면 그 댓글 아래에 작은 입력칸을 펼침 */
+/* 댓글: 버튼을 누르면 그 댓글 아래에 입력칸을 펼침 */
 (function () {
   'use strict';
   var box = document.getElementById('comments');
   if (!box) return;
-  // 스크립트를 끈 브라우저용으로 열어 둔 칸(data-js-hidden)은 접어 두고 버튼으로 펼침
-  box.querySelectorAll('.cmt-inline[data-js-hidden]').forEach(function (f) { f.hidden = true; f.removeAttribute('data-js-hidden'); });
+  box.querySelectorAll('.cmt-inline[data-js-hidden]').forEach(function (f) {
+    f.hidden = true; f.removeAttribute('data-js-hidden');
+  });
 
   function closeAll() {
     box.querySelectorAll('.cmt-inline').forEach(function (f) { f.hidden = true; });
@@ -42,7 +43,7 @@
     if (badge) badge.hidden = false;
   }
 
-  // 비밀 댓글 열람: 비밀번호 확인 → 내용·관리자 답글 표시, 수정 버튼 활성화
+  // 비밀 댓글 열람
   box.addEventListener('submit', function (e) {
     var form = e.target;
     if (form.dataset.for === 'unlock') {
@@ -63,7 +64,6 @@
             var rli = document.getElementById('c' + rep.id);
             if (rli) reveal(rli, rep.content);
           });
-          // 수정 칸에 내용과 비밀번호를 채워 둠
           var edit = li.querySelector(':scope > form[data-for="edit"]');
           if (edit) {
             edit.querySelector('textarea').value = j.content;
@@ -83,15 +83,15 @@
         .finally(function () { btn.disabled = false; });
       return;
     }
-    // 같은 버튼 두 번 누름 방지
+    // 두 번 누름 방지 (15초 뒤 다시 누를 수 있게)
     var b = form.querySelector('button[type=submit]');
     if (b) {
       if (b.disabled) { e.preventDefault(); return; }
       setTimeout(function () { b.disabled = true; }, 0);
-      setTimeout(function () { b.disabled = false; }, 15000); // 보내기를 멈췄거나 연결이 끊겨 다음 화면이 뜨지 않아도 15초 뒤 다시 누를 수 있게
+      setTimeout(function () { b.disabled = false; }, 15000);
     }
   });
-  // 뒤로 가기로 이 화면에 돌아오면(브라우저가 꺼 둔 버튼 상태 그대로 되살림. 파이어폭스는 새로고침에도) 다시 누를 수 있게 켬
+  // 뒤로 가기로 돌아오면 꺼 둔 버튼이 그대로 되살아나므로 다시 켬
   window.addEventListener('pageshow', function () {
     box.querySelectorAll('button[type=submit]').forEach(function (x) { x.disabled = false; });
   });
