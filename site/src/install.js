@@ -1,9 +1,8 @@
 // 설치 (최초 1회): 테이블 만들기 + 관리자 비밀번호 정하기
 import { THUMB_WIDTH } from './config.js';
 import { migrate } from './migrate.js';
-import {
-  h, getSetting, randomHex, hashPassword, sameOrigin,
-} from './lib.js';
+import { h, getSetting, randomHex } from './lib.js';
+import { hashPassword, sameOrigin } from './security.js';
 import { HttpError, page, redirect, readForm } from './http.js';
 import { LOGIN_FAILS_SQL } from './auth.js';
 import { ensureCommentsTable } from './comments.js';

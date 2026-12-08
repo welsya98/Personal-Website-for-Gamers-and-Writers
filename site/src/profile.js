@@ -1,8 +1,6 @@
 // 프로필 페이지: 정해진 틀(사진·닉네임·소개·좋아하는 것·키워드·기록)로 쓰고 보여주기
 import { ASSET_VER } from './config.js';
-import {
-  h, errorList, mbSubstr, getSetting, upsertStmt, normColor, colorField, DEFAULT_PF_SOFT, DEFAULT_PF_INK,
-} from './lib.js';
+import { h, errorList, mbSubstr, getSetting, upsertStmt, normColor, colorField, DEFAULT_PF_SOFT, DEFAULT_PF_INK } from './lib.js';
 import { page, notFound, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
 
 const LIMITS = {

@@ -18,11 +18,11 @@ async function addColumn(env, table, column, type) {
 }
 
 const MIGRATIONS = [
-  // 1: 검색용 본문 칸 (본문 HTML 에서 태그를 뺀 글자. 예전 글은 검색할 때 조금씩 채움 — app.js 의 fillBodyText)
+  // 1: 검색용 본문 칸 (본문 HTML 에서 태그를 뺀 글자. 예전 글은 검색할 때 조금씩 채움 — posts.js 의 fillBodyText)
   { v: 1, run: (env) => addColumn(env, 'posts', 'body_text', 'TEXT') },
   // 2: 글마다 "우클릭 금지" (방문자가 본문을 드래그·우클릭·복사하지 못하게)
   { v: 2, run: (env) => addColumn(env, 'posts', 'no_copy', 'INTEGER NOT NULL DEFAULT 0') },
-  // 3: 새 글의 일회용 저장 번호 (같은 글쓰기 화면에서 두 번 보낸 저장을 그 글 고치기로 처리 — app.js 의 writeSave). 한 번호는 한 글에만
+  // 3: 새 글의 일회용 저장 번호 (같은 글쓰기 화면에서 두 번 보낸 저장을 그 글 고치기로 처리 — write.js 의 writeSave). 한 번호는 한 글에만
   { v: 3, run: async (env) => {
     await addColumn(env, 'posts', 'submit_tok', 'TEXT');
     await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_submit ON posts (submit_tok)').run();

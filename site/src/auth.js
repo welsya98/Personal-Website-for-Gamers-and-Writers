@@ -1,8 +1,6 @@
 // 관리자 로그인·로그아웃·비밀번호 변경·모든 기기 로그아웃
-import {
-  h, setSetting, upsertStmt, ipSaltOf, randomHex, hashPassword, verifyPassword, makeSessionCookie, clearSessionCookie, csrfOk, sameOrigin, ipHash,
-  makeTrustCookie, isTrustedDevice, sessionSecret, tooOften,
-} from './lib.js';
+import { h, setSetting, upsertStmt, randomHex } from './lib.js';
+import { ipSaltOf, hashPassword, verifyPassword, makeSessionCookie, clearSessionCookie, csrfOk, sameOrigin, ipHash, makeTrustCookie, isTrustedDevice, sessionSecret, tooOften } from './security.js';
 import { HttpError, page, redirect, isSecure, safeNext, requireAdmin, requireCsrf, readForm } from './http.js';
 
 // ---------- 로그인 / 로그아웃 ----------

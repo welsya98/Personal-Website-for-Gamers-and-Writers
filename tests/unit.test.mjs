@@ -511,7 +511,7 @@ test('WebP: 전체 크기 뒤에 덧붙은 내용·C2PA 청크를 지움 / PNG: 
 });
 
 test('IP 묶음: IPv6 는 기본 /64, 댓글은 /48 로', async () => {
-  const { ipGroup } = await import('../site/src/lib.js');
+  const { ipGroup } = await import('../site/src/security.js');
   assert.equal(ipGroup('2001:db8:1:2:3:4:5:6'), '2001:db8:1:2::/64');
   assert.equal(ipGroup('2001:db8:1:2:3:4:5:6', 48), '2001:db8:1::/48');
   assert.equal(ipGroup('2001:db8:1:ffff::9', 48), ipGroup('2001:db8:1:2::1', 48));
@@ -793,7 +793,7 @@ test('서명 도구: 구분값에 넣는 확장자는 wrangler 와 같은 방식
 });
 
 test('방문자 요청 횟수 제한(tooOften): 1분에 한도까지, 넘은 뒤의 요청은 기억하지 않음', async () => {
-  const { tooOften } = await import('../site/src/lib.js');
+  const { tooOften } = await import('../site/src/security.js');
   const req = (ip) => new Request('https://a.example/', { headers: { 'CF-Connecting-IP': ip } });
   const name = 'unit-' + Math.random();
   for (let i = 0; i < 3; i++) assert.equal(tooOften(name, req('2001:db8::1'), 3), false);

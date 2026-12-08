@@ -1,8 +1,6 @@
 // 방문자 댓글: 이름 + 비밀번호로 작성·수정·삭제, 비밀 댓글은 비밀번호로 열람, 관리자만 답글
-import {
-  h, mbSubstr, nowKst, minutesAgo, fmtDate, hashPassword, verifyPassword, csrfOk, sameOrigin, baseHeaders, ipHash, ipSaltOf, tooOften,
-  json,
-} from './lib.js';
+import { h, mbSubstr, nowKst, minutesAgo, fmtDate } from './lib.js';
+import { hashPassword, verifyPassword, csrfOk, sameOrigin, baseHeaders, ipHash, ipSaltOf, tooOften, json } from './security.js';
 import { readForm } from './http.js';
 
 const NAME_MAX = 20;

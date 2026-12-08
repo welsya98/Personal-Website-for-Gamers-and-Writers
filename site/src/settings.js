@@ -1,9 +1,7 @@
 // 사이트 설정 화면(디자인·프로필·카테고리·관리 탭)과 저장, 안 쓰는 사진 정리
 import { ASSET_VER } from './config.js';
 import { VERSION } from './version.js';
-import {
-  h, errorList, findCat, mbSubstr, randomHex, normColor, colorField, DEFAULT_ACCENT, upsertStmt, countsStaleStmt, TITLE_FONTS, HAND_FONTS, titleFontOf, subTabs, loadSite,
-} from './lib.js';
+import { h, errorList, findCat, mbSubstr, randomHex, normColor, colorField, DEFAULT_ACCENT, upsertStmt, countsStaleStmt, TITLE_FONTS, HAND_FONTS, titleFontOf, subTabs, loadSite } from './lib.js';
 import { titleFontClass } from './layout.js';
 import { page, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
 import { pwError } from './auth.js';

@@ -1,7 +1,6 @@
 // 사진 올리기(편집기 → R2)와 사진 내보내기(R2 → 브라우저, 비공개 글 사진은 관리자에게만)
-import {
-  loadSite, readSession, sessionSecret, nowKst, randomHex, csrfOk, baseHeaders, json, hasSessionCookie,
-} from './lib.js';
+import { loadSite, nowKst, randomHex } from './lib.js';
+import { readSession, sessionSecret, csrfOk, baseHeaders, json, hasSessionCookie } from './security.js';
 import { stripMetadata } from './strip.js';
 import { imageVisibility } from './images.js';
 

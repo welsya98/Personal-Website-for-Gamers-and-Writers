@@ -1,5 +1,5 @@
 // 응답 도우미 (화면 파일들이 함께 씀): HTML 응답·주소 이동·로그인/보안 토큰 확인
-import { baseHeaders, csrfOk, pageCsp } from './lib.js';
+import { baseHeaders, csrfOk, pageCsp } from './security.js';
 import { layout } from './layout.js';
 
 // ---------- 응답 도우미 ----------
