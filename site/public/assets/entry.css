@@ -24,8 +24,7 @@
     --code-bg: #222429;
   }
 }
-:root[data-theme="dark"],
-body.mce-content-body.is-dark {
+:root[data-theme="dark"] {
   --bg: #16171a;
   --text: #d9dadd;
   --text-strong: #f2f2f3;

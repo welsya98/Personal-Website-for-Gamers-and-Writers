@@ -1,6 +1,6 @@
 // 보안 공통 함수: 응답 보안 헤더, 방문자 IP 해시·요청 한도, 비밀번호 해시, 로그인 쿠키, CSRF
 import { siteConfig } from './config.js';
-import { getSetting, randomHex } from './lib.js';
+import { getSetting, randomHex, toHex, fromB64 } from './lib.js';
 
 const enc = new TextEncoder();
 
@@ -47,7 +47,7 @@ export async function ipHash(request, secret, purpose, v6Bits = 64) {
     'SHA-256',
     enc.encode(`${purpose}|${secret || ''}|${ipGroup(request.headers.get('CF-Connecting-IP') || '', v6Bits)}`),
   );
-  return [...new Uint8Array(d)].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');
+  return toHex(d).slice(0, 24);
 }
 
 // 같은 곳에서 1분에 limit 번 넘게 오면 true. DB 에 닿기 전에 거르려고 이 서버 메모리에만 셈
@@ -89,9 +89,6 @@ export function ipGroup(ip, v6Bits = 64) {
 function toB64(buf) {
   return btoa(String.fromCharCode(...new Uint8Array(buf)));
 }
-function fromB64(s) {
-  return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-}
 
 function safeEqual(a, b) {
   a = String(a); b = String(b);
@@ -106,7 +103,7 @@ async function hmacHex(secret, msg) {
     'raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
   );
   const sig = await crypto.subtle.sign('HMAC', key, enc.encode(msg));
-  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return toHex(sig);
 }
 
 // 무료 요금제 CPU 한도(10ms) 안에 들게 정한 값. 횟수는 해시에 저장되므로 바꿔도 기존 비밀번호는 동작

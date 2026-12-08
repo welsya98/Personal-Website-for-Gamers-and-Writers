@@ -1,3 +1,4 @@
 # 정적 파일로 내보내지 않을 파일 (_headers 는 캐시 규칙 설정 파일이라 wrangler 가 따로 읽음)
 _headers
 .assetsignore
+README.txt

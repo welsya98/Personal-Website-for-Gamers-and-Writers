@@ -15,6 +15,6 @@ export async function countRows(c) {
       ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE settings.v IS ?`)
     .bind(JSON.stringify({ at: Date.now(), rows }), raw).run()
     .catch((e) => console.error(e && e.stack || e));
-  if (c.ctx && c.ctx.waitUntil) c.ctx.waitUntil(save); else await save;
+  c.ctx.waitUntil(save);
   return (c.countRows = rows);
 }

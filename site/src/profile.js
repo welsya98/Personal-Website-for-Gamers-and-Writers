@@ -1,7 +1,7 @@
 // 프로필 페이지: 정해진 틀(사진·닉네임·소개·좋아하는 것·키워드·기록)로 쓰고 보여주기
 import { ASSET_VER } from './config.js';
 import {
-  h, errorList, mbSubstr, getSetting, upsertStmt, normColor, colorField, DEFAULT_PF_SOFT, DEFAULT_PF_INK,
+  h, textToHtml, UPLOAD_IMG_RE, errorList, mbSubstr, getSetting, upsertStmt, normColor, colorField, DEFAULT_PF_SOFT, DEFAULT_PF_INK,
 } from './lib.js';
 import { page, notFound, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
 
@@ -12,7 +12,6 @@ const LIMITS = {
   records: 50, year: 20, recTitle: 100, recDesc: 500,
 };
 const DEFAULT_TITLES = { intro: '소개', likes: '좋아하는 것', keywords: '키워드', records: '지금까지의 기록' };
-const PHOTO_RE = /^\/uploads\/\d{4}\/\d{2}\/[\w-]+\.(jpg|png|gif|webp|avif)$/;
 
 const clean = (v, max) => mbSubstr(String(v ?? '').replace(/\r\n/g, '\n').trim(), max);
 const oneLine = (v, max) => clean(v, max).replace(/\s+/g, ' ');
@@ -28,7 +27,7 @@ function normalize(d) {
   const col = d.colors || {};
   return {
     colors: { soft: normColor(col.soft) || DEFAULT_PF_SOFT, ink: normColor(col.ink) || DEFAULT_PF_INK },
-    photo: PHOTO_RE.test(String(d.photo || '')) ? String(d.photo) : '',
+    photo: UPLOAD_IMG_RE.test(String(d.photo || '')) ? String(d.photo) : '',
     eyebrow: oneLine(d.eyebrow, LIMITS.eyebrow),
     nickname: oneLine(d.nickname, LIMITS.nickname),
     tagline: oneLine(d.tagline, LIMITS.tagline),
@@ -56,12 +55,11 @@ function normalize(d) {
 
 const hasContent = (p) => !!(p && (p.photo || p.nickname || p.tagline || p.intro
   || p.likes.length || p.keywords.length || p.records.length));
-const br = (s) => h(s).replace(/\n/g, '<br>');
 
 // ---------- 보기 ----------
 function renderProfileHtml(c, p) {
   const sections = [];
-  if (p.intro) sections.push([p.titles.intro, `<div class="pf-intro">${br(p.intro)}</div>`]);
+  if (p.intro) sections.push([p.titles.intro, `<div class="pf-intro">${textToHtml(p.intro)}</div>`]);
   if (p.likes.length) {
     sections.push([p.titles.likes, `<dl class="pf-likes">${p.likes.map((x) =>
       `<div><dt>${h(x.label)}</dt><dd>${h(x.text)}</dd></div>`).join('')}</dl>`]);
@@ -71,7 +69,7 @@ function renderProfileHtml(c, p) {
   }
   if (p.records.length) {
     sections.push([p.titles.records, `<ol class="pf-records">${p.records.map((x) =>
-      `<li><span class="pf-year">${h(x.year)}</span><div>${x.title ? `<b>${h(x.title)}</b>` : ''}${x.desc ? `<p>${br(x.desc)}</p>` : ''}</div></li>`).join('')}</ol>`]);
+      `<li><span class="pf-year">${h(x.year)}</span><div>${x.title ? `<b>${h(x.title)}</b>` : ''}${x.desc ? `<p>${textToHtml(x.desc)}</p>` : ''}</div></li>`).join('')}</ol>`]);
   }
   const name = p.nickname || c.site.adminNick;
   const initial = Array.from(name)[0];

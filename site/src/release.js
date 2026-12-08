@@ -1,7 +1,6 @@
 // 릴리스 확인: update.json 의 서명과 받은 파일마다의 SHA-256 지문 (지문이 다르면 쓰지 않음)
 
-const fromB64 = (s) => Uint8Array.from(atob(String(s).trim()), (ch) => ch.charCodeAt(0));
-const toHex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+import { h, toHex, fromB64 } from './lib.js';
 
 export async function verifySignature(manifestBytes, signatureB64, publicKeyB64) {
   if (!publicKeyB64 || !signatureB64) return false;
@@ -52,12 +51,10 @@ export const NOTES_MAX = 32 * 1024;
 
 // 릴리스 설명(마크다운) → HTML. 서명 대상이 아니므로 전부 이스케이프한 뒤 정해 둔 모양만 태그로 바꿈
 export function notesToHtml(md) {
-  const esc = (s) => String(s).replace(/[&<>"']/g,
-    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[ch]);
   // 코드(`…`)는 자리표로 잠시 빼 두고 굵게·링크를 바꾼 뒤 되돌림 (링크 주소엔 자리표·태그 금지)
   const inline = (s) => {
     const codes = [];
-    return esc(String(s).replace(/\0/g, ''))
+    return h(String(s).replace(/\0/g, ''))
       .replace(/`([^`]+)`/g, (m, code) => `\0${codes.push(code) - 1}\0`)
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
       .replace(/\[([^\]]+)\]\((https:\/\/[^\s)\0<]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')

@@ -1,9 +1,9 @@
 // 방문자 댓글: 이름 + 비밀번호로 작성·수정·삭제, 비밀 댓글은 비밀번호로 열람, 관리자만 답글
-import { h, mbSubstr, nowKst, minutesAgo, fmtDate } from './lib.js';
+import { h, mbSubstr, nowKst, minutesAgo, fmtDate, textToHtml } from './lib.js';
 import {
   hashPassword, verifyPassword, csrfOk, sameOrigin, baseHeaders, ipHash, ipSaltOf, tooOften, json,
 } from './security.js';
-import { readForm } from './http.js';
+import { readForm, redirect } from './http.js';
 
 const NAME_MAX = 20;
 const CONTENT_MAX = 2000;
@@ -91,14 +91,6 @@ const ERRORS = {
   denied: '권한이 없습니다.',
 };
 
-function adminName(c) {
-  return c.site.adminNick;
-}
-
-function textToHtml(s) {
-  return h(s).replace(/\r?\n/g, '<br>');
-}
-
 // ---------- 목록 + 작성 폼 ----------
 export async function renderComments(c, post, back) {
   const admin = c.session.admin;
@@ -120,7 +112,7 @@ export async function renderComments(c, post, back) {
   const item = (r, parent) => {
     if (r.is_deleted) {
       return `<li class="cmt cmt-deleted${parent ? ' cmt-reply' : ''}" id="c${r.id}">
-      <div class="cmt-head"><span class="cmt-name">${h(r.is_admin ? adminName(c) : r.name)}</span><span class="cmt-date">${h(fmtDate(r.created_at))}</span></div>
+      <div class="cmt-head"><span class="cmt-name">${h(r.is_admin ? c.site.adminNick : r.name)}</span><span class="cmt-date">${h(fmtDate(r.created_at))}</span></div>
       <div class="cmt-text">${DELETED_TEXT}</div>
     </li>`;
     }
@@ -185,7 +177,7 @@ export async function renderComments(c, post, back) {
 
     return `<li class="cmt${parent ? ' cmt-reply' : ''}${r.is_admin ? ' cmt-admin' : ''}" id="c${r.id}"${secret ? ' data-secret="1"' : ''}>
       <div class="cmt-head">
-        <span class="cmt-name">${h(r.is_admin ? adminName(c) : r.name)}</span>${r.is_admin ? '<span class="cmt-badge">관리자</span>' : ''}${secret ? `<span class="cmt-badge lock"${canRead ? '' : ' hidden'}>비밀</span>` : ''}
+        <span class="cmt-name">${h(r.is_admin ? c.site.adminNick : r.name)}</span>${r.is_admin ? '<span class="cmt-badge">관리자</span>' : ''}${secret ? `<span class="cmt-badge lock"${canRead ? '' : ' hidden'}>비밀</span>` : ''}
         <span class="cmt-date">${h(fmtDate(r.created_at))}${edited}</span>
         ${btns.length ? `<span class="cmt-btns">${btns.join('')}</span>` : ''}
       </div>
@@ -199,7 +191,7 @@ export async function renderComments(c, post, back) {
   const form = `<form class="cmt-form" method="post" action="/comment">
       ${hidden}<input type="hidden" name="action" value="create">
       <input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
-      ${admin ? `<p class="hint">${h(adminName(c))}(관리자)로 작성됩니다.</p>` : `<div class="cmt-row">
+      ${admin ? `<p class="hint">${h(c.site.adminNick)}(관리자)로 작성됩니다.</p>` : `<div class="cmt-row">
         <input type="text" name="name" placeholder="이름" required maxlength="${NAME_MAX}" autocomplete="nickname">
         <input type="password" name="password" placeholder="비밀번호" title="댓글 수정·삭제, 비밀 댓글 열람에 씁니다 (${PW_MIN}자 이상)" required minlength="${PW_MIN}" autocomplete="new-password">
       </div>`}
@@ -225,11 +217,7 @@ function safeBack(back, postId) {
 }
 
 function go(url, hash, errCode) {
-  const u = errCode ? `${url}&cerr=${errCode}` : url;
-  return new Response(null, {
-    status: 303,
-    headers: baseHeaders({ Location: u + (hash ?? '#comments'), 'Cache-Control': 'no-store' }),
-  });
+  return redirect((errCode ? `${url}&cerr=${errCode}` : url) + (hash ?? '#comments'));
 }
 
 export async function handleComment(c) {
@@ -266,7 +254,7 @@ export async function handleComment(c) {
       // 글이 그사이 지워졌으면 넣지 않음
       const r = await db.prepare(
         'INSERT INTO comments (post_id, name, content, is_admin, created_at) SELECT ?, ?, ?, 1, ? WHERE EXISTS (SELECT 1 FROM posts WHERE id = ?)'
-      ).bind(postId, adminName(c), content, now, postId).run();
+      ).bind(postId, c.site.adminNick, content, now, postId).run();
       if (!r.meta.changes) return go('/', '');
       return go(back, '#c' + r.meta.last_row_id);
     }
@@ -275,7 +263,7 @@ export async function handleComment(c) {
     const pw = String(f.get('password') ?? '');
     if (!name || !bareName(name) || !pw) return fail('empty');
     if (Array.from(pw).length < PW_MIN) return fail('pwshort');
-    if ([adminName(c), '관리자', '운영자', 'admin'].some((x) => bareName(x) === bareName(name))) return fail('name');
+    if ([c.site.adminNick, '관리자', '운영자', 'admin'].some((x) => bareName(x) === bareName(name))) return fail('name');
 
     if (tooOften('cmtnew', c.request, 10) || tooOften('cmtnew48', c.request, 30, 48)) return fail('rate');
     const since = minutesAgo(RATE_WINDOW_MIN);
@@ -416,7 +404,7 @@ export async function handleComment(c) {
     const r = await db.prepare(
       `INSERT INTO comments (post_id, parent_id, name, content, is_admin, created_at)
        SELECT ?, ?, ?, ?, 1, ? WHERE EXISTS (SELECT 1 FROM comments WHERE id = ? AND post_id = ? AND is_deleted = 0)`
-    ).bind(postId, id, adminName(c), content, now, id, postId).run();
+    ).bind(postId, id, c.site.adminNick, content, now, id, postId).run();
     if (!r.meta.changes) return fail('gone');
     return go(back, '#c' + r.meta.last_row_id);
   }

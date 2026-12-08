@@ -92,9 +92,9 @@ export async function serveUpload(c, path) {
   if (c.request.method !== 'GET' && c.request.method !== 'HEAD') {
     return new Response(null, { status: 405, headers: baseHeaders({ Allow: 'GET, HEAD' }) });
   }
-  const edge = typeof caches !== 'undefined' ? caches.default : null;
+  const edge = caches.default;
   const edgeKey = `${c.url.origin}/uploads/${key}`;
-  const useEdge = edge && c.request.method === 'GET' && !c.request.headers.has('Range');
+  const useEdge = c.request.method === 'GET' && !c.request.headers.has('Range');
   if (useEdge) {
     const hit = await edge.match(edgeKey).catch(() => null);
     if (hit) {
@@ -145,7 +145,7 @@ export async function serveUpload(c, path) {
     const eh = new Headers(headers);
     eh.set('Cache-Control', `public, max-age=${EDGE_TTL}`);
     const put = edge.put(edgeKey, new Response(toEdge, { headers: eh })).catch((e) => console.error(e && e.stack || e));
-    if (c.ctx && c.ctx.waitUntil) c.ctx.waitUntil(put);
+    c.ctx.waitUntil(put);
     headers.set('X-Site-Cache', 'miss');
     return new Response(toVisitor, { headers });
   }

@@ -6,6 +6,8 @@ const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039
 export function h(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
 }
+export const textToHtml = (s) => h(s).replace(/\r?\n/g, '<br>');
+export const UPLOAD_IMG_RE = /^\/uploads\/\d{4}\/\d{2}\/[\w-]+\.(jpg|png|gif|webp|avif)$/;
 
 // ---------- 사이트 설정 ----------
 export const TITLE_FONTS = [
@@ -45,7 +47,7 @@ export async function loadSite(env) {
     profileEnabled: s.profile_enabled == null ? DEFAULT_SITE.profileEnabled : s.profile_enabled === '1',
     profileHasContent: s.profile_has_content === '1',
     adminNick: String(pf.nickname || '').trim() || '무명',
-    adminPhoto: /^\/uploads\/\d{4}\/\d{2}\/[\w-]+\.(jpg|png|gif|webp|avif)$/.test(String(pf.photo || ''))
+    adminPhoto: UPLOAD_IMG_RE.test(String(pf.photo || ''))
       ? String(pf.photo) : '',
     adminPhotoRing: normColor((pf.colors || {}).soft) || DEFAULT_PF_SOFT,
     accentColor: /^#[0-9a-f]{6}$/i.test(s.accent_color || '') ? s.accent_color.toLowerCase() : '',
@@ -232,7 +234,9 @@ export async function setSetting(env, key, value) {
   await upsertStmt(env, key, value).run();
 }
 
+export const toHex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const fromB64 = (s) => Uint8Array.from(atob(String(s).trim()), (ch) => ch.charCodeAt(0));
+
 export function randomHex(bytes = 16) {
-  const a = crypto.getRandomValues(new Uint8Array(bytes));
-  return [...a].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return toHex(crypto.getRandomValues(new Uint8Array(bytes)));
 }

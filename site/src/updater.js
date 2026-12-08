@@ -457,7 +457,7 @@ export function updateNotice(c) {
   try { n = JSON.parse(c.site.updateNotice || '{}') || {}; } catch { /* 처음 */ }
   if (!(Date.now() - (n.at || 0) < NOTICE_EVERY)) {
     const job = refreshNotice(c.env, c.url, n).catch((e) => console.error(e && e.stack || e));
-    if (c.ctx && c.ctx.waitUntil) c.ctx.waitUntil(job);
+    c.ctx.waitUntil(job);
   }
   const v = n.latest;
   if (!v || compareVersions(v, VERSION) <= 0 || v === c.site.updateDismissed) return '';

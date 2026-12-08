@@ -102,10 +102,8 @@ function prepareBuild(top, dest) {
   }
 }
 
-// 0. 저장소·커밋 확인 (제작자가 직접)
+// 0. 저장소 확인 (커밋·버전 형식은 위 manifestShape 가 확인)
 if (manifest.repo !== REPO) fail(`❌ 서명하지 않았습니다: 다른 저장소(${manifest.repo})의 릴리스입니다.`);
-if (!/^[0-9a-f]{40}$/.test(manifest.commit || '')) fail('❌ 서명하지 않았습니다: update.json 의 커밋 정보가 올바르지 않습니다.');
-if (!/^\d+\.\d+\.\d+$/.test(manifest.version || '')) fail('❌ 서명하지 않았습니다: update.json 의 버전 정보가 올바르지 않습니다.');
 {
   const gh = async (path) => {
     // (연결 자체가 안 되면 fetch 가 오류를 던짐: 프록시를 거쳐야 하는 곳에서 흔함 → 같은 안내로)

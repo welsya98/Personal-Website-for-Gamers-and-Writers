@@ -91,7 +91,6 @@
       var ed = window.tinymce && tinymce.get('editor-area');
       if (ed && ed.getBody()) ed.getBody().classList.toggle('nv-indent', isNovel);
     };
-    window.siteSyncCategory = syncGame;
     cat.addEventListener('change', syncGame);
     syncGame();
   }
@@ -311,7 +310,7 @@
       'https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;700&display=swap',
       form.dataset.contentCss
     ],
-    body_class: 'entry' + (dark ? ' is-dark' : ''),
+    body_class: 'entry',
     content_style: 'body{max-width:760px;margin:28px auto;padding:0 20px}',
     plugins: (phone ? 'autoresize ' : '')
       + 'autosave code link lists advlist image media table charmap wordcount fullscreen searchreplace quickbars accordion',
@@ -373,6 +372,9 @@
 
     setup: function (editor) {
       var bySelf = false;
+      editor.on('PreInit', function () {
+        editor.getDoc().documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      });
       editor.on('init', function () {
         contentField.name = 'content';
         document.getElementById('editor-area').removeAttribute('name');
@@ -389,7 +391,7 @@
           };
           if (mq.addEventListener) mq.addEventListener('change', onMq); else if (mq.addListener) mq.addListener(onMq);
         }
-        if (window.siteSyncCategory) window.siteSyncCategory();
+        if (syncGame) syncGame();
       });
       // 편집기는 빈 내용을 저장하지 않으므로 예전 임시 저장본을 직접 지움
       editor.on('change', function () { dropIfEmpty(editor); });

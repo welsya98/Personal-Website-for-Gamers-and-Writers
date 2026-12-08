@@ -1,6 +1,6 @@
 // 소설 연재 카테고리: 작품 목록 → 작품 목차 → 회차 읽기 화면
 import { ASSET_VER } from './config.js';
-import { h, mbSubstr, fmtDate, decodeEntities, findCat, categoryName } from './lib.js';
+import { h, textToHtml, UPLOAD_IMG_RE, mbSubstr, fmtDate, decodeEntities, findCat, categoryName } from './lib.js';
 import { HttpError, page, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
 
 const STATUSES = ['연재중', '완결', '휴재'];
@@ -115,7 +115,7 @@ export async function seriesPage(c, cat, series) {
     <div class="nv-hero-txt">
       <h1>${h(series)}</h1>
       <p class="nv-hero-meta"><span class="nv-status s-${h(status)}">${h(status)}</span> 총 ${num(eps.length)}화 · 공백 포함 ${num(total)}자</p>
-      ${i.synopsis ? `<p class="nv-syn">${h(i.synopsis).replace(/\r?\n/g, '<br>')}</p>` : ''}
+      ${i.synopsis ? `<p class="nv-syn">${textToHtml(i.synopsis)}</p>` : ''}
       <div class="nv-hero-btns">
         <a class="btn primary" href="/post?id=${first.id}">처음부터 읽기</a>
         <a class="btn" href="#" data-continue hidden>이어서 읽기</a>
@@ -195,7 +195,7 @@ export async function seriesEdit(c) {
     const status = STATUSES.includes(String(f.get('status'))) ? String(f.get('status')) : '연재중';
     const synopsis = mbSubstr(String(f.get('synopsis') || '').replace(/\r\n/g, '\n').trim(), 2000);
     const coverIn = String(f.get('cover') || '').trim();
-    const cover = /^\/uploads\/\d{4}\/\d{2}\/[\w-]+\.(jpg|png|gif|webp|avif)$/.test(coverIn) ? coverIn : null;
+    const cover = UPLOAD_IMG_RE.test(coverIn) ? coverIn : null;
     // 바꾼 이름의 작품이 이미 있으면 합치기 확인을 받고, 그 작품의 정보를 남김
     const target = newName && newName !== series
       ? await db.prepare('SELECT 1 AS x FROM posts WHERE category = ? AND series = ? LIMIT 1').bind(cat, newName).first()

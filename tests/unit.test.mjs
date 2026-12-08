@@ -903,12 +903,13 @@ test('서명 도구: 저장소의 실제 정적 파일 수가 update.json 을 �
   const pub = fileURLToPath(new URL('../site/public/', import.meta.url));
   const ai = assetIgnore(readFileSync(new URL('../site/public/.assetsignore', import.meta.url), 'utf8'));
   const n = listAssets(pub, ai.names).length;
-  // 폴더 안의 모든 파일에서 .assetsignore 에 적힌 맨 위 파일(_headers·.assetsignore 등)만 뺀 수와 같아야 함
-  const { readdirSync, lstatSync, existsSync } = await import('node:fs');
-  const all = (d) => readdirSync(d).reduce((sum, x) => sum + (lstatSync(join(d, x)).isDirectory() ? all(join(d, x)) : 1), 0);
-  const ignored = [...ai.names].filter((x) => existsSync(join(pub, x)) && !lstatSync(join(pub, x)).isDirectory()).length;
-  assert.ok(ignored >= 2); // (적어도 _headers·.assetsignore 둘)
-  assert.equal(n, all(pub) - ignored);
+  // 폴더 안의 모든 파일에서 .assetsignore 에 적힌 이름의 파일(어느 폴더에 있든)만 뺀 수와 같아야 함
+  const { readdirSync, lstatSync } = await import('node:fs');
+  const count = (d, hit) => readdirSync(d).reduce((sum, x) => sum + (lstatSync(join(d, x)).isDirectory() ? count(join(d, x), hit) : hit(x) ? 1 : 0), 0);
+  const all = count(pub, () => true);
+  const ignored = count(pub, (x) => ai.names.has(x));
+  assert.ok(ignored >= 3); // (_headers·.assetsignore·tinymce 의 README.txt)
+  assert.equal(n, all - ignored);
 });
 
 test('서명 도구: main 의 기록에 든 커밋인지 (GitHub compare/<커밋>...main 결과 읽기)', async () => {

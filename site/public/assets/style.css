@@ -29,7 +29,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .entry img[role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .side-photo { display: block; width: 100px; margin: 0 auto 14px; border-radius: 50%; }
 .side-photo img { display: block; width: 100px; height: 100px; border-radius: 50%; object-fit: cover;
-  border: 4px solid var(--pf-soft, #efe8fb); box-sizing: border-box; }
+  border: 4px solid var(--pf-soft, #efe8fb); }
 
 .gnb { display: flex; flex-direction: column; align-items: flex-end; padding-right: 14px; }
 .gnb a { padding: 8px 0; color: var(--sub); font-size: 15px; font-weight: 500; text-decoration: none; white-space: nowrap; }
@@ -398,7 +398,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .write-bar .opts { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--sub); }
 .write-bar .opts label { display: inline-flex; gap: 6px; align-items: center; }
 .write-bar .opts select, .write-bar .opts input { padding: 6px 8px; font-size: 13px; }
-.write-bar .opts select, .write-bar .opts input[type=datetime-local] { width: 228px; box-sizing: border-box; }
+.write-bar .opts select, .write-bar .opts input[type=datetime-local] { width: 228px; }
 .write-bar .opt-checks { display: inline-flex; gap: 14px; align-items: center; }
 .write-bar .actions { display: flex; gap: 8px; align-items: center; margin-left: auto; }
 .upload-status { font-size: 13px; color: var(--accent); }
@@ -487,7 +487,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
   padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
 }
 .cat-row .cat-name { min-width: 0; width: 100%; }
-.cat-row .check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--sub); white-space: nowrap; }
+.stack .cat-row .check { font-size: 13px; color: var(--sub); white-space: nowrap; }
 .cat-count { font-size: 12px; color: var(--sub); white-space: nowrap; }
 .cat-move { display: flex; flex-direction: column; }
 .icon-btn.sm { width: 24px; height: 18px; border-radius: 4px; font-size: 10px; }
@@ -764,7 +764,7 @@ article.post > .entry:not(.nv-entry), article.post > .game-card { max-width: 760
 
 /* ---------- 소개 페이지 ---------- */
 .pf-top { text-align: center; padding-bottom: 40px; border-bottom: 1px solid var(--line); }
-.pf-photo { display: block; width: 120px; height: 120px; margin: 0 auto; border-radius: 50%; object-fit: cover; border: 4px solid var(--pf-soft, #efe8fb); box-sizing: border-box; }
+.pf-photo { display: block; width: 120px; height: 120px; margin: 0 auto; border-radius: 50%; object-fit: cover; border: 4px solid var(--pf-soft, #efe8fb); }
 .pf-photo-empty { display: grid; place-items: center; background: var(--soft); color: var(--sub); font-size: 44px; font-weight: 700; }
 .pf-eyebrow { margin: 20px 0 4px; font-size: 13px; letter-spacing: 2px; color: var(--accent); }
 .pf-name { margin: 0; font-size: 32px; font-weight: 700; color: var(--text-strong); letter-spacing: -0.01em; line-height: 1.35; }
@@ -822,7 +822,7 @@ article.post > .entry:not(.nv-entry), article.post > .game-card { max-width: 760
 .color-field input[type=text] { width: 110px; font-family: Consolas, monospace; text-transform: uppercase; letter-spacing: .03em; }
 .color-field input.bad { border-color: #b3261e !important; color: #b3261e; }
 .pe-color-preview { display: flex; align-items: center; gap: 16px; margin: 4px 0 0; padding: 14px; border: 1px dashed var(--line); border-radius: 10px; }
-.pf-prev-photo { width: 52px; height: 52px; border-radius: 50%; background: var(--soft); border: 4px solid var(--pf-soft, #efe8fb); box-sizing: border-box; }
+.pf-prev-photo { width: 52px; height: 52px; border-radius: 50%; background: var(--soft); border: 4px solid var(--pf-soft, #efe8fb); }
 .pf-prev-tag { display: inline-block; padding: 4px 14px; background: var(--pf-soft, #efe8fb); color: var(--pf-ink, #5a2ead); border-radius: 20px; font-size: 14px; line-height: 1.7; }
 
 .home-tools { display: flex; justify-content: flex-end; margin: 0 0 12px; }

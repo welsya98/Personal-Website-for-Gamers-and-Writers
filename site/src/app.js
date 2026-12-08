@@ -98,14 +98,14 @@ export async function handle(request, env, ctx) {
     if (e instanceof HttpError && e.location) return redirect(e.location);
     const msg = String(e && e.message || e);
     // 표가 없음: 설치 전일 때만 설치 안내 (설치된 사이트면 일반 오류로 기록)
-    if (/no such table/i.test(msg) && !(c && c.site && c.site.adminHash)) {
+    if (/no such table/i.test(msg) && !(c.site && c.site.adminHash)) {
       return htmlResponse(c,
         errorPage('데이터베이스 테이블이 없습니다. 처음이라면 <a href="/install">/install</a> 에 접속해 설치를 마치세요.'), 500);
     }
     if (e instanceof HttpError) return htmlResponse(c, errorPage(h(msg)), e.status);
     console.error(e && e.stack || e);
     const rec = recordError(env, url, e);
-    if (ctx && ctx.waitUntil) ctx.waitUntil(rec); else await rec;
+    ctx.waitUntil(rec);
     return htmlResponse(c,
       errorPage('잠시 후 다시 시도하세요. 계속되면 Cloudflare 대시보드의 로그(Workers 및 Pages → 이 사이트 → 로그)를 확인하세요.'), 500);
   }

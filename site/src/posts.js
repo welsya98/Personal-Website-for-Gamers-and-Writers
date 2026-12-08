@@ -1,7 +1,7 @@
 // 글 목록·글 보기
 import { ASSET_VER } from './config.js';
 import {
-  h, findCat, categoryName, stars, mbSubstr, excerpt, plainText, firstImageSrc, renderContent, fmtDate, isoKst,
+  h, findCat, categoryName, stars, mbSubstr, plainText, firstImageSrc, renderContent, fmtDate, isoKst,
 } from './lib.js';
 import { getCookie, tooOften } from './security.js';
 import { HttpError, htmlResponse, isSecure, page, notFound } from './http.js';
@@ -75,8 +75,6 @@ const SEARCH_LIMIT = 30;
 
 const DEEP_ROWS = 300;
 
-const searchTooOften = (request) => tooOften('search', request, SEARCH_LIMIT);
-
 export async function listPage(c) {
   const p = c.url.searchParams;
   let cat = p.get('cat') || '';
@@ -85,7 +83,7 @@ export async function listPage(c) {
   const game = (p.get('game') || '').trim();
   // 쪽 번호 상한: 너무 큰 수는 DB 오류
   let pageNo = Math.min(100000, Math.max(1, parseInt(p.get('page'), 10) || 1));
-  if (!c.session.admin && (q || (pageNo - 1) * c.cfg.postsPerPage >= DEEP_ROWS) && searchTooOften(c.request)) {
+  if (!c.session.admin && (q || (pageNo - 1) * c.cfg.postsPerPage >= DEEP_ROWS) && tooOften('search', c.request, SEARCH_LIMIT)) {
     throw new HttpError(429, q
       ? '검색을 너무 자주 했습니다. 1분쯤 뒤에 다시 시도하세요.'
       : '목록을 너무 빨리 넘겼습니다. 1분쯤 뒤에 다시 시도하세요.');
@@ -242,7 +240,7 @@ export async function postPage(c) {
   if (c.request.method === 'GET' && !c.session.admin && !NOT_A_VISITOR.test(ua) && ua.length >= 10
     && !seen.some(([id]) => id === String(post.id))
     && !tooOften('view', c.request, 30)) {
-    await countView(c.env, post.id);
+    await c.env.DB.prepare('UPDATE posts SET views = views + 1 WHERE id = ?').bind(post.id).run();
     views += 1;
     seen.push([String(post.id), nowMin]);
     seenCookie = `site_seen=${seen.slice(-50).map(([id, t]) => `${id}-${t.toString(36)}`).join('.')}; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax${isSecure(c.request) ? '; Secure' : ''}`;
@@ -347,7 +345,3 @@ const NOT_A_VISITOR = new RegExp([
   'curl', 'wget', 'python', 'httpie', 'httpclient', 'okhttp', 'java/', 'go-http', 'libwww', 'perl', 'ruby', 'php/',
   'axios', 'node', 'undici', 'postman', 'insomnia', 'powershell', 'headless', 'phantomjs', 'lighthouse', 'pagespeed',
 ].join('|'), 'i');
-
-async function countView(env, id) {
-  await env.DB.prepare('UPDATE posts SET views = views + 1 WHERE id = ?').bind(id).run();
-}
