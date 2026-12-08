@@ -601,9 +601,9 @@
   entry.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
     var img = e.target;
-    if (!img || img.tagName !== 'IMG' || img.closest('a') || img.closest('.spoiler:not(.open)')) return;
+    if (!img || img.tagName !== 'IMG' || img.closest('a')) return;
     e.preventDefault();
-    open(img, true);
+    if (img.closest('.spoiler:not(.open)')) img.click(); else open(img, true);
   });
   document.addEventListener('keydown', function (e) {
     if (!box || !box.classList.contains('open')) return;
@@ -653,7 +653,7 @@
     var sp = outer(e.target);
     if (!sp) return;
     var link = e.target.closest('a');
-    if (link && sp.contains(link) && sp.classList.contains('open')) return;
+    if (link && sp.classList.contains('open')) return;
     if (!link && e.target.closest('img')) {
       if (sp.classList.contains('open')) return;
       e.stopPropagation();

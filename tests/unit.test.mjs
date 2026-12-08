@@ -257,6 +257,9 @@ test('스포일러: 요약문·검색 글자에는 막대만, 가린 사진은 �
   assert.equal(plainText('<span class="spoiler">닫는 태그 없음 <p>계속'), '■■■■■');
   assert.equal(plainText('<span class="spoilers">보임</span>'), '보임');
   assert.equal(firstImageSrc('<span class="spoiler"><img src="/b.png"></span><img src="/a.png">'), '/a.png');
+  // 닫히지 않은 <span 이 많아도 느려지지 않음 (글 볼 때마다 돎)
+  const t0 = performance.now(); firstImageSrc('<span '.repeat(100000));
+  assert.ok(performance.now() - t0 < 300, String(performance.now() - t0));
 });
 
 test('plainText·excerpt: 태그·유튜브 표시를 빼고 글자만', () => {

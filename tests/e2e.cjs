@@ -1418,7 +1418,8 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const nameOf = (u) => u.split('/').pop().replace(/\.\w+$/, '');
     const html = `<p>스포공개문장 <span class="spoiler">SPOILERSECRET7 <span style="color: red;">빨강</span></span> 끝</p>`
       + `<p><span class="spoiler"><img src="${iB}" alt=""></span></p><p><img src="${iA}" alt=""></p>`
-      + '<p><span class=spoiler>UNQUOTEDSEC</span> <span class="spoiler">바깥 <span class="spoiler">INNERSEC</span></span></p>';
+      + '<p><span class=spoiler>UNQUOTEDSEC</span> <span class="spoiler">바깥 <span class="spoiler">INNERSEC</span></span></p>'
+      + '<p><a href="/list?cat=' + DIARY + '">링크 <span class="spoiler">LINKSEC</span></a></p>';
     const spUrl = await A.evaluate(async ([cat, content]) => {
       const fd = new FormData();
       fd.append('csrf', document.querySelector('input[name=csrf]').value);
@@ -1466,8 +1467,17 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await V.keyboard.press('Escape');
     check('스포일러: 사진만 든 스포일러는 처음 누르면 열기만, 다시 누르면 크게 보기', p1 === 'false,true' && p2.includes(nameOf(iB)) && p2.endsWith(',true'), p1 + ' | ' + p2);
     await V.locator('.entry .spoiler:has-text("바깥")').first().click();
-    const nest = await V.evaluate(() => Array.prototype.slice.call(document.querySelectorAll('.entry .spoiler')).slice(3).map((x) => x.classList.contains('open')).join());
+    const nest = await V.evaluate(() => Array.prototype.slice.call(document.querySelectorAll('.entry .spoiler')).slice(3, 5).map((x) => x.classList.contains('open')).join());
     check('스포일러: 겹친 스포일러는 함께 열림', nest === 'true,true', nest);
+    await V.reload();
+    await imgB.focus(); await V.keyboard.press('Enter');
+    const kb = await V.evaluate(() => [!!document.querySelector('.lightbox.open'), document.querySelectorAll('.entry .spoiler')[1].classList.contains('open')].join());
+    check('스포일러: 가린 사진에 Tab 으로 가서 Enter → 스포일러가 열림', kb === 'false,true', kb);
+    const linkSp = V.locator('.entry a .spoiler');
+    await linkSp.click();
+    const stay = V.url();
+    await Promise.all([V.waitForNavigation(), linkSp.click()]);
+    check('스포일러: 링크 안의 스포일러는 처음엔 열기만, 열린 뒤 누르면 링크로 이동', /\/post\?id=/.test(stay) && /\/list\?cat=/.test(V.url()), stay + ' → ' + V.url());
 
     await A.goto(B + '/list?q=SPOILERSECRET7');
     const hidN = await A.locator('.post-list .post-item').count();
@@ -1481,10 +1491,19 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
       const e = tinymce.get('editor-area'), sp = e.getBody().querySelector('.spoiler');
       const color = e.getWin().getComputedStyle(sp).color;
       sp.classList.add('open'); sp.setAttribute('role', 'button'); sp.setAttribute('tabindex', '0');
-      return { color, out: e.getContent() };
+      const out = e.getContent();
+      e.setContent('<p><span class="spoiler open" role="button" tabindex="0" title="t">X</span></p>');
+      return { color, out: out + e.getContent() };
     });
     check('스포일러: 편집기 안에서는 가리지 않고, 글 화면용 표시는 저장 안 함',
-      inEd.color !== 'rgb(167, 170, 176)' && inEd.out.includes('<span class="spoiler">SPOILERSECRET7') && !/role=|tabindex|open/.test(inEd.out), JSON.stringify(inEd).slice(0, 300));
+      inEd.color !== 'rgb(167, 170, 176)' && inEd.out.includes('<span class="spoiler">SPOILERSECRET7') && inEd.out.includes('<span class="spoiler">X</span>') && !/role=|tabindex|open|title=/.test(inEd.out), JSON.stringify(inEd).slice(0, 300));
+    const edBg = () => A.evaluate(() => getComputedStyle(tinymce.get('editor-area').getBody()).backgroundColor);
+    const bg0 = await edBg();
+    await A.click('#theme-toggle'); await A.waitForTimeout(300);
+    const bg1 = await edBg(), skin1 = await A.evaluate(() => !!document.querySelector('link[href*="/skins/ui/oxide-dark/"]'));
+    await A.click('#theme-toggle'); await A.waitForTimeout(300);
+    const bg2 = await edBg();
+    check('글쓰기 화면에서 달 버튼 → 편집기 바탕·도구 모양도 바로 바뀜', bg0 !== bg1 && bg2 === bg0 && skin1, [bg0, bg1, bg2, skin1].join(' | '));
   }
 
   // ---------- 23. "비밀번호를 잊었어요"로 다시 설치하면 예전 로그인은 모두 끊김 ----------

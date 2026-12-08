@@ -293,8 +293,11 @@
   WEIGHTS.forEach(function (w) { weightFormats['fw' + w[1]] = { inline: 'span', styles: { 'font-weight': w[1] } }; });
   weightFormats.spoiler = { inline: 'span', classes: 'spoiler' };
 
-  var dark = document.documentElement.getAttribute('data-theme') === 'dark' ||
-    (!document.documentElement.getAttribute('data-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  var isDark = function () {
+    var t = document.documentElement.getAttribute('data-theme');
+    return t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  };
+  var dark = isDark();
 
   var phone = window.matchMedia('(max-width: 767px)').matches;
 
@@ -376,6 +379,18 @@
       editor.on('PreInit', function () {
         editor.getDoc().documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
       });
+      // 달 버튼: 편집기 색·도구 모양도 새로고침 없이 따라 바꿈
+      editor.on('init', function () {
+        new MutationObserver(function () {
+          var d = isDark();
+          editor.getDoc().documentElement.setAttribute('data-theme', d ? 'dark' : 'light');
+          [document, editor.getDoc()].forEach(function (doc) {
+            Array.prototype.forEach.call(doc.querySelectorAll('link[href*="/skins/ui/oxide"]'), function (l) {
+              l.href = l.href.replace(/\/skins\/ui\/oxide(-dark)?\//, d ? '/skins/ui/oxide-dark/' : '/skins/ui/oxide/');
+            });
+          });
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+      });
       editor.ui.registry.addToggleButton('spoiler', {
         text: '스포일러',
         tooltip: '스포일러 (글 화면에서 회색 막대로 가리고, 누르면 보임)',
@@ -390,7 +405,7 @@
       editor.on('PreProcess', function (e) {
         Array.prototype.forEach.call(e.node.querySelectorAll('span.spoiler'), function (el) {
           el.classList.remove('open');
-          ['role', 'tabindex', 'aria-expanded', 'title'].forEach(function (k) { el.removeAttribute(k); });
+          ['role', 'tabindex', 'data-mce-tabindex', 'aria-expanded', 'title'].forEach(function (k) { el.removeAttribute(k); });
         });
       });
       editor.on('init', function () {

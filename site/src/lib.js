@@ -135,7 +135,7 @@ export function excerpt(text, len = 160) {
 // 늘 같은 길이: 막대 길이로 가린 내용의 길이가 드러나지 않게
 const SPOILER_BAR = '■■■■■';
 // 따옴표 안의 '>' 는 태그 끝으로 보지 않음
-const SPAN_TAG = /<(\/?)span\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi;
+const SPAN_TAG = /<(\/?)span\b(?:"[^"]*"|'[^']*'|[^'"<>])*>/gi;
 // 따옴표 없는 class=spoiler 도 (HTML 탭에서 손으로 쓴 것)
 const CLASS_ATTR = /\sclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
 const isSpoilerTag = (tag) => {
