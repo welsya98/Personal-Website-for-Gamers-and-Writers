@@ -1,7 +1,3 @@
-/* =========================================================
-   본문(글 내용) 스타일 — 글 보기 화면과 에디터 안에서 똑같이 쓰입니다.
-   티스토리 인기 스킨처럼 넉넉한 행간 + 좁은 본문 폭으로 가독성 위주.
-   ========================================================= */
 :root {
   --bg: #ffffff;
   --text: #222222;
@@ -9,7 +5,7 @@
   --sub: #8a8a8a;
   --line: #ececec;
   --soft: #f6f6f6;
-  --accent: #7044c4;   /* 포인트 색 (보라) — 흰 배경에서 작은 글씨도 잘 읽히는 진하기 (명암비 6.3:1) */
+  --accent: #7044c4; /* 명암비 6.3:1 (흰 배경의 작은 글씨) */
   --link: #2f6fde;
   --quote: #555555;
   --code-bg: #f4f4f5;
@@ -52,20 +48,14 @@ body.mce-content-body {
   line-height: 1.85;
   letter-spacing: -0.01em;
   color: var(--text);
-  /* 기본 정렬: 양쪽 정렬. 문단별로 왼쪽/가운데/오른쪽 정렬을 고르면 그 문단만 바뀝니다.
-     양쪽 정렬에서 띄어쓰기 간격이 들쭉날쭉해지지 않도록:
-     - 한글은 글자 단위로 줄을 바꿈(word-break: normal, 책 조판 방식). 단어째 넘기면(keep-all) 줄 끝 빈 공간이 커서 띄어쓰기가 크게 벌어짐
-     - 영어 단어는 통째로 유지하고, 줄보다 긴 것만 잘라서 넘김
-     - 자간은 늘리지 않음(inter-word): 남는 공간은 띄어쓰기에만 고르게 나눔 */
+  /* keep-all 을 쓰면 양쪽 정렬에서 띄어쓰기가 크게 벌어짐 */
   word-break: normal;
   line-break: strict;
   overflow-wrap: anywhere;
   text-align: justify;
   text-justify: inter-word;
 }
-/* 소설 연재 본문: 문단 첫 줄 들여쓰기 (사진·영상이 든 문단, 가운데·오른쪽 정렬 문단은 제외)
-   .nv-entry = 글 보기 화면, body.nv-indent = 글쓰기 에디터에서 소설 카테고리를 골랐을 때
-   > div:not([class]) = 예전에 메모장 글을 붙여 넣어 문단이 <div>로 저장된 글 (지금은 붙여 넣을 때 <p>로 바뀜) */
+/* > div:not([class]) = 예전에 붙여 넣어 <div> 로 저장된 글 */
 .nv-entry p, body.nv-indent p, .nv-entry > div:not([class]), body.nv-indent > div:not([class]) { text-indent: 1em; }
 .nv-entry p:has(img, iframe, video), body.nv-indent p:has(img, iframe, video),
 .nv-entry > div:has(img, iframe, video), body.nv-indent > div:has(img, iframe, video),
@@ -74,12 +64,11 @@ body.mce-content-body {
 .nv-entry p[style*="text-align: right"], body.nv-indent p[style*="text-align: right"],
 .nv-entry > div[style*="text-align: right"], body.nv-indent > div[style*="text-align: right"] { text-indent: 0; }
 
-/* 링크·주소·긴 영문 덩어리는 아무 글자에서나 줄을 바꿔, 통째로 넘어가면서 앞 줄이 벌어지지 않게 */
+/* 긴 주소가 통째로 넘어가 앞 줄이 벌어지지 않게 */
 .entry a, .entry .brk { word-break: break-all; overflow-wrap: anywhere; }
 
-/* 티스토리 방식: Enter 한 번 = 한 줄, 빈 줄로 문단 간격 */
+/* Enter 한 번 = 한 줄 (빈 줄이 문단 간격) */
 .entry p { margin: 0; min-height: 1.85em; }
-/* 본문의 "#유튜브주소" → 영상 (가로 꽉 차게, 16:9) */
 .entry .yt-embed { position: relative; width: 100%; aspect-ratio: 16 / 9; margin: 1em 0; border-radius: 8px; overflow: hidden; background: #000; }
 .entry .yt-embed iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .entry h2, .entry h3, .entry h4 { color: var(--text-strong); font-weight: 700; letter-spacing: -0.02em; line-height: 1.45; }
@@ -147,7 +136,6 @@ body.mce-content-body {
 .entry th, .entry td { border: 1px solid var(--line); padding: .6em .8em; text-align: left; }
 .entry th { background: var(--soft); font-weight: 600; }
 
-/* 접기/펼치기 영역 */
 .entry details {
   margin: 1.4em 0;
   border: 1px solid var(--line);
