@@ -1,6 +1,6 @@
 // 방문자 댓글: 이름 + 비밀번호로 작성·수정·삭제, 비밀 댓글은 비밀번호로 열람, 관리자만 답글
 import {
-  h, mbSubstr, nowKst, fmtDate, hashPassword, verifyPassword, csrfOk, sameOrigin, baseHeaders, ipHash, ipSaltOf, tooOften,
+  h, mbSubstr, nowKst, minutesAgo, fmtDate, hashPassword, verifyPassword, csrfOk, sameOrigin, baseHeaders, ipHash, ipSaltOf, tooOften,
   json,
 } from './lib.js';
 import { readForm } from './http.js';
@@ -246,10 +246,6 @@ export async function renderComments(c, post, back) {
 }
 
 // ---------- 작성 / 열람 / 수정 / 삭제 / 답글 처리 ----------
-
-function minutesAgo(min) {
-  return new Date(Date.now() + 9 * 3600e3 - min * 60e3).toISOString().slice(0, 19).replace('T', ' ');
-}
 
 function safeBack(back, postId) {
   return typeof back === 'string' && /^\/post\?id=\d+(&list=all)?$/.test(back) ? back : `/post?id=${postId}`;

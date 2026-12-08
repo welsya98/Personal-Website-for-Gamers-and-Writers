@@ -229,16 +229,7 @@
         ctx.imageSmoothingQuality = 'high';
         // 가운데 정사각형만 잘라서 그림 (배경을 칠하지 않아 투명 부분은 그대로)
         ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, SIZE, SIZE);
-        var blob = await new Promise(function (r) { c.toBlob(r, 'image/png'); });
-        if (!blob) throw new Error('그림을 바꾸지 못했습니다.');
-        var fd = new FormData();
-        fd.append('file', blob, 'favicon.png');
-        fd.append('width', SIZE); fd.append('height', SIZE);
-        var res = await fetch('/upload', { method: 'POST', headers: { 'X-CSRF-Token': favCsrf }, body: fd });
-        var j = {};
-        try { j = await res.json(); } catch (e2) { /* 서버 오류 화면(HTML) 등: 아래에서 '업로드 실패'로 안내 */ }
-        if (!res.ok || !j.location) throw new Error(j.error || '업로드 실패');
-        favShow(j.location);
+        favShow(await window.siteUploadCanvas(c, 'image/png', undefined, 'favicon.png', favCsrf));
         favStatus.textContent = '올렸습니다. 저장을 눌러야 적용됩니다.';
       } catch (e) {
         favStatus.textContent = e.message || '올리지 못했습니다.';

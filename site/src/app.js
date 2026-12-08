@@ -6,7 +6,7 @@ import { VERSION } from './version.js';
 import { recordError, errorNotice, errorsPage } from './errors.js';
 import {
   h, loadSite, findCat, categoryName, stars, mbSubstr, excerpt, plainText, firstImageSrc, renderContent,
-  nowKst, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, sessionSecret, readSessionSecret, csrfToken, getCookie, countsStaleStmt, tooOften, baseHeaders,
+  nowKst, minutesAgo, errorList, fmtDate, isoKst, getSetting, setSetting, randomHex, readSession, sessionSecret, readSessionSecret, csrfToken, getCookie, countsStaleStmt, tooOften, baseHeaders,
 } from './lib.js';
 import { HttpError, htmlResponse, redirect, isSecure, requireAdmin, requireCsrf, page, notFound, readForm } from './http.js';
 import { settingsForm, settingsSave, cleanImages } from './settings.js';
@@ -158,8 +158,10 @@ function errorPage(msgHtml) {
 // 카테고리·공개 여부별 글 수는 세어 둔 값을 씀 (counts.js 의 countRows)
 
 /** 목록에 보이는 글 수 (목록 쿼리와 같은 기준). cat: 카테고리 키, 없으면 "전체"(소설 연재 카테고리 제외) */
+const novelKeysOf = (c) => c.site.categories.filter((x) => x.novel).map((x) => x.key);
+
 async function listTotal(c, cat) {
-  const novelKeys = c.site.categories.filter((x) => x.novel).map((x) => x.key);
+  const novelKeys = novelKeysOf(c);
   return (await countRows(c))
     .filter((r) => (c.session.admin || !r.is_private) && (cat ? r.category === cat : !novelKeys.includes(r.category)))
     .reduce((a, r) => a + r.n, 0);
@@ -214,7 +216,7 @@ async function homeForm(c, draft = null, errors = []) {
   <input type="hidden" id="content-field" value="${h(content)}">
   <h1 class="home-edit-title">첫 페이지 편집</h1>
   <p class="hint">여기에 쓴 내용이 사이트 첫 페이지(헤더의 사이트 이름을 누르면 오는 곳)에 그대로 나옵니다. 글쓰기와 같은 에디터라 사진·영상·표·접기도 넣을 수 있어요. 모두 지우고 저장하면 빈 페이지가 됩니다.</p>
-  ${errors.map((e) => `<p class="error">${h(e)}</p>`).join('')}
+  ${errorList(errors)}
 
   ${editorBlock(content)}
 
@@ -315,7 +317,7 @@ async function listPage(c) {
   if (!c.session.admin) where.push('is_private = 0');
   // "전체" 목록에는 소설 연재 카테고리 글을 넣지 않음 (검색 결과에는 넣음)
   if (!cat && !q) {
-    const novelKeys = c.site.categories.filter((x) => x.novel).map((x) => x.key);
+    const novelKeys = novelKeysOf(c);
     if (novelKeys.length) { where.push(`category NOT IN (${novelKeys.map(() => '?').join(', ')})`); params.push(...novelKeys); }
   }
   if (cat)  { where.push('category = ?');   params.push(cat); }
@@ -436,7 +438,7 @@ async function postPage(c) {
   const fromAll = c.url.searchParams.get('list') === 'all';
   const vis = c.session.admin ? '' : 'AND is_private = 0';
   // "전체" 기준 이동에서도 소설 연재 글은 건너뜀
-  const novelKeys = c.site.categories.filter((x) => x.novel).map((x) => x.key);
+  const novelKeys = novelKeysOf(c);
   const scope = fromAll
     ? (novelKeys.length ? `AND category NOT IN (${novelKeys.map(() => '?').join(', ')})` : '')
     : 'AND category = ?';
@@ -672,7 +674,7 @@ async function writeForm(c, post = null, errors = []) {
   <input type="hidden" name="base_place" value="${h(post.base_place ?? JSON.stringify([post.category, post.series || '']))}">` : ''}
   <input type="hidden" id="content-field" value="${h(post.content)}">
 
-  ${errors.map((e) => `<p class="error">${h(e)}</p>`).join('')}
+  ${errorList(errors)}
 
   <div class="write-top">
     <select name="category" id="category" aria-label="카테고리">${catOpts}</select>
@@ -752,7 +754,7 @@ async function writeSave(c) {
   let staleTokOf = 0;
   if (tok) {
     const ex = await c.env.DB.prepare('SELECT id, updated_at FROM posts WHERE submit_tok = ?').bind(tok).first();
-    const tenMinAgo = new Date(Date.now() + 9 * 3600e3 - 10 * 60e3).toISOString().slice(0, 19).replace('T', ' '); // (nowKst 와 같은 모양)
+    const tenMinAgo = minutesAgo(10);
     if (ex && String(ex.updated_at || '') >= tenMinAgo) id = ex.id;
     else if (ex) staleTokOf = ex.id;
   }

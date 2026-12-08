@@ -3,7 +3,7 @@
 //   - 관리자가 화면을 열면 오른쪽 위에 "서버 오류 N건" 팝업 → /settings/errors 에서 내용 확인
 //   - (선택) 비밀값 ALERT_WEBHOOK 에 디스코드·슬랙 웹후크 주소를 넣으면 그쪽으로도 알림 (10분에 한 번까지)
 // 방문자 정보(IP·쿠키·검색어 등)는 남기지 않음: 주소는 경로만, 오류는 메시지 앞부분만
-import { h, upsertStmt } from './lib.js';
+import { h, upsertStmt, kstAt } from './lib.js';
 import { page, redirect, requireCsrf, readForm } from './http.js';
 
 const LOG_KEY = 'error_log';
@@ -104,12 +104,11 @@ export async function errorsPage(c) {
   let log = [];
   try { const v = JSON.parse(val(LOG_KEY) || '[]'); if (Array.isArray(v)) log = v; } catch { /* 깨진 기록 → 빈 목록 */ }
   const n = parseInt(val(UNSEEN_KEY), 10) || 0;
-  const fmt = (t) => new Date(t + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
   const body = `<div class="form-page settings-page">
   <h1>서버 오류 기록</h1>
   <p class="hint">사이트가 처리하지 못한 오류 최근 ${KEEP}건입니다. 같은 오류가 계속되면 이 내용을 제작자에게 알려 주세요.
     (방문자 정보는 남기지 않습니다)</p>
-  ${log.length ? `<ul class="error-log">${log.map((x, i) => `<li${i < n ? ' class="new"' : ''}><b>${h(fmt(x.at))}</b> · <code>${h(x.path)}</code><br>${h(x.msg)}</li>`).join('')}</ul>` : '<p class="notice">기록된 오류가 없습니다.</p>'}
+  ${log.length ? `<ul class="error-log">${log.map((x, i) => `<li${i < n ? ' class="new"' : ''}><b>${h(kstAt(x.at, 16))}</b> · <code>${h(x.path)}</code><br>${h(x.msg)}</li>`).join('')}</ul>` : '<p class="notice">기록된 오류가 없습니다.</p>'}
   <form method="post" class="actions">
     <input type="hidden" name="csrf" value="${h(c.csrf)}">
     <input type="hidden" name="seen" value="${n}">

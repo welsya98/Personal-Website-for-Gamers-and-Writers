@@ -4,6 +4,20 @@
   var root = document.documentElement;
   var side = document.querySelector('.side'); // 왼쪽 메뉴 (1200px 미만에서는 맨 위 줄)
 
+  // 캔버스 그림을 /upload 로 올리고 주소를 돌려줌 (파비콘·작품 표지·프로필 사진)
+  window.siteUploadCanvas = async function (canvas, type, quality, name, csrf) {
+    var blob = await new Promise(function (r) { canvas.toBlob(r, type, quality); });
+    if (!blob) throw new Error('그림을 바꾸지 못했습니다.');
+    var fd = new FormData();
+    fd.append('file', blob, name);
+    fd.append('width', canvas.width); fd.append('height', canvas.height);
+    var res = await fetch('/upload', { method: 'POST', headers: { 'X-CSRF-Token': csrf }, body: fd });
+    var j = {};
+    try { j = await res.json(); } catch (e) { /* HTML 오류 화면 */ }
+    if (!res.ok || !j.location) throw new Error(j.error || '업로드 실패');
+    return j.location;
+  };
+
   // ---------- 되돌릴 수 없는 버튼 확인 ----------
   // 지우기·로그아웃 같은 버튼: data-confirm 의 문구로 한 번 더 묻기
   // (콘텐츠 보안 정책 때문에 HTML 안의 onsubmit·onclick 은 실행되지 않으므로 여기서 처리)

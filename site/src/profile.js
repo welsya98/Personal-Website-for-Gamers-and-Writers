@@ -1,7 +1,7 @@
 // 프로필 페이지: 정해진 틀(사진·닉네임·소개·좋아하는 것·키워드·기록)로 쓰고 보여주기
 import { ASSET_VER } from './config.js';
 import {
-  h, mbSubstr, getSetting, upsertStmt, normColor, colorField, DEFAULT_PF_SOFT, DEFAULT_PF_INK,
+  h, errorList, mbSubstr, getSetting, upsertStmt, normColor, colorField, DEFAULT_PF_SOFT, DEFAULT_PF_INK,
 } from './lib.js';
 import { page, notFound, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
 
@@ -120,7 +120,7 @@ export async function profileForm(c, errors = []) {
   // (data-fresh: 이 화면의 오류는 보낸 내용이 아니라 저장된 내용으로 다시 그린 것 → "고친 것 있음"으로 보지 않게. site.js 의 siteUnsaved)
   const body = `<div class="form-page settings-page pe"${errors.length ? ' data-fresh' : ''}>
   <h1>프로필 페이지 편집</h1>
-  ${errors.map((e) => `<p class="error">${h(e)}</p>`).join('')}
+  ${errorList(errors)}
   ${!saved ? '<p class="notice">저장하면 프로필 페이지가 이 틀(사진·닉네임·소개·좋아하는 것·키워드·기록)로 바뀝니다. 비워 둔 칸과 항목은 페이지에 나오지 않습니다.</p>' : '<p class="hint">비워 둔 칸과 항목은 페이지에 나오지 않습니다. 섹션 제목도 바꿀 수 있습니다.</p>'}
   <form id="profile-form" method="post" action="/about/edit" class="stack" autocomplete="off" data-csrf="${h(c.csrf)}">
     <input type="hidden" name="csrf" value="${h(c.csrf)}">

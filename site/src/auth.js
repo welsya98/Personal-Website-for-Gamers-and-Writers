@@ -72,19 +72,18 @@ async function checkAdminPassword(c, password, bucket, trusted = false) {
   const lockKey = 'lock:' + bucket;
   // 먼저 읽기만 해서 이미 잠겼거나 한도에 닿았으면 아무것도 쓰지 않고 거절
   // (잠긴 뒤에도 계속 보내는 요청이 매번 기록을 쓰고 지워 D1 의 하루 쓰기 한도를 바닥내지 못하게. 그러면 관리자도 글을 저장하지 못함)
-  const [preCount, preAll, preLock] = await db.batch([
+  const counts = () => [
     db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(bucket, since),
     db.prepare("SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash != ? AND ip_hash NOT LIKE 'lock:%' AND t >= ?").bind(PW_CHANGE_BUCKET, since),
     db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(lockKey, since),
-  ]);
+  ];
+  const [preCount, preAll, preLock] = await db.batch(counts());
   if (preLock.results[0].n > 0 || preCount.results[0].n >= LOGIN_MAX_FAILS
     || (bucket !== PW_CHANGE_BUCKET && !trusted && preAll.results[0].n >= LOGIN_GLOBAL_MAX)) return { ok: false, wasLocked: true, left: 0 };
   const [mine, , counted, all, lock] = await db.batch([
     db.prepare('INSERT INTO login_fails (ip_hash, t) VALUES (?, ?) RETURNING rowid AS id').bind(bucket, now),
-    db.prepare('DELETE FROM login_fails WHERE t < ?').bind(since - 3600), // 오래된 기록 정리
-    db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(bucket, since),
-    db.prepare("SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash != ? AND ip_hash NOT LIKE 'lock:%' AND t >= ?").bind(PW_CHANGE_BUCKET, since), // 사이트 전체 (로그인만)
-    db.prepare('SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash = ? AND t >= ?').bind(lockKey, since),
+    db.prepare('DELETE FROM login_fails WHERE t < ?').bind(since - 3600),
+    ...counts(),
   ]);
   const n = counted.results[0].n; // 이번 시도 포함
   const global = bucket !== PW_CHANGE_BUCKET && !trusted && all.results[0].n > LOGIN_GLOBAL_MAX;

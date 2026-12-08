@@ -12,7 +12,7 @@
 //   CF_API_TOKEN  (비밀값) : "Workers Scripts: Edit" 권한만 준 API 토큰
 //   CF_ACCOUNT_ID (변수)   : Cloudflare 계정 ID
 //   CF_WORKER_NAME(변수, 선택) : 이 사이트의 Worker 이름. 비우면 *.workers.dev 주소에서 알아냄
-import { h, getSetting, setSetting, upsertStmt, csrfOk, json } from './lib.js';
+import { h, kstAt, getSetting, setSetting, upsertStmt, csrfOk, json } from './lib.js';
 import { VERSION, RELEASE_REPO, RELEASE_PUBLIC_KEY } from './version.js';
 import { verifySignature, sha256Hex, compareVersions, checkManifest, notesToHtml, NOTES_MAX } from './release.js';
 import { updateClient } from './update-client.js';
@@ -556,7 +556,6 @@ export async function updatePage(c) {
   const s = updateSetup(c.env, c.url);
   const hist = await history(c.env);
   const job = await loadJob(c.env);
-  const fmt = (t) => new Date(t + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
   const why = (k) => (s.why[k] ? `<br><small class="why">${h(s.why[k])}</small>` : '');
   const step = (ok, text) => `<li class="${ok ? 'ok' : 'ng'}">${text}</li>`;
   const ready = !s.missing.length;
@@ -596,7 +595,7 @@ export async function updatePage(c) {
 
   ${hist.length ? `<section class="set-group">
     <h2>기록</h2>
-    <ul class="update-history">${hist.map((x) => `<li>${h(fmt(x.at))} · ${x.to === 'rollback' ? `${h(x.from)}에서 ${x.back ? h(x.back) : '이전 배포'}(으)로 되돌림` : x.from === x.to ? `${h(x.to)} 다시 설치` : `${h(x.from)} → ${h(x.to)}${x.manual ? ' (직접 배포)' : ''}`}</li>`).join('')}</ul>
+    <ul class="update-history">${hist.map((x) => `<li>${h(kstAt(x.at, 16))} · ${x.to === 'rollback' ? `${h(x.from)}에서 ${x.back ? h(x.back) : '이전 배포'}(으)로 되돌림` : x.from === x.to ? `${h(x.to)} 다시 설치` : `${h(x.from)} → ${h(x.to)}${x.manual ? ' (직접 배포)' : ''}`}</li>`).join('')}</ul>
     ${ready && canRollback ? `<p><button type="button" class="btn" data-update-rollback data-version="${h(lastUpdate.from)}">업데이트 전 버전(${h(lastUpdate.from)})으로 되돌리기</button></p>` : ''}
     <p class="hint">되돌려도 글·사진·설정은 그대로입니다.</p>
   </section>` : ''}

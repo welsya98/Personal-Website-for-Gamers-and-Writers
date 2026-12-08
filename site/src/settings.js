@@ -2,7 +2,7 @@
 import { ASSET_VER } from './config.js';
 import { VERSION } from './version.js';
 import {
-  h, findCat, mbSubstr, randomHex, normColor, colorField, DEFAULT_ACCENT, upsertStmt, countsStaleStmt, TITLE_FONTS, HAND_FONTS, titleFontOf, subTabs, loadSite,
+  h, errorList, findCat, mbSubstr, randomHex, normColor, colorField, DEFAULT_ACCENT, upsertStmt, countsStaleStmt, TITLE_FONTS, HAND_FONTS, titleFontOf, subTabs, loadSite,
 } from './lib.js';
 import { titleFontClass } from './layout.js';
 import { page, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
@@ -78,7 +78,7 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
   const body = `<div class="form-page settings-page" data-settings-tabs data-tab="${tab}">
   <h1>설정</h1>
   ${saved ? '<p class="notice">저장했습니다.</p>' : ''}
-  ${errors.map((e) => `<p class="error">${h(e)}</p>`).join('')}
+  ${errorList(errors)}
   <form id="settings-form" method="post" action="/settings" class="stack" autocomplete="off">
     <input type="hidden" name="csrf" value="${h(c.csrf)}">
     <!-- 카테고리 목록: 스크립트가 저장 직전에 화면의 목록으로 채움. 스크립트가 없으면 지금 목록 그대로 보냄(카테고리는 바뀌지 않음) -->

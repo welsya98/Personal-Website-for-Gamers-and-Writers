@@ -21,7 +21,8 @@ const normalize = (s) => s
   .replace(/(nonce=")[^"]*/g, '$1~')
   .replace(/('nonce-)[^']*/g, '$1~')
   .replace(/\b20\d\d-\d\d-\d\dT\d\d:\d\d\b/g, '~dt')
-  .replace(/(name="base_updated" value=")[^"]*/g, '$1~');
+  .replace(/(name="base_updated" value=")[^"]*/g, '$1~')
+  .replace(/\?v=\d+/g, '?v=~');
 
 async function diff(a, b) {
   const names = [...new Set([...fs.readdirSync(a), ...fs.readdirSync(b)])].sort();

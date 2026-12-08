@@ -233,9 +233,11 @@ function wrapPlainUrls(html) {
 }
 
 // ---------- 날짜 (DB에는 한국 시간 'YYYY-MM-DD HH:MM:SS' 문자열로 저장) ----------
-export function nowKst() {
-  return new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
-}
+export const kstAt = (ms, len = 19) => new Date(ms + 9 * 3600e3).toISOString().slice(0, len).replace('T', ' ');
+export const nowKst = () => kstAt(Date.now());
+export const minutesAgo = (min) => kstAt(Date.now() - min * 60e3);
+
+export const errorList = (errors) => errors.map((e) => `<p class="error">${h(e)}</p>`).join('');
 
 export function fmtDate(dt, withTime = true) {
   const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(String(dt));
