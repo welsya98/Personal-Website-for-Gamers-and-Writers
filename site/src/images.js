@@ -79,6 +79,15 @@ async function isSiteImage(env, key) {
 
 // all: 넘기면 버킷의 모든 키를 담음 (미리보기 고르기용)
 export async function findUnusedImages(env, all = null) {
+  // 저장소 목록을 먼저 읽음: 쓰임 확인과 삭제 사이를 줄임 (그 사이 저장한 글의 사진을 놓치지 않게)
+  const objects = [];
+  let cursor;
+  do {
+    const page = await env.BUCKET.list({ cursor, limit: 1000 });
+    objects.push(...page.objects);
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+
   const used = new Set();
   const { results } = await env.DB.prepare('SELECT DISTINCT key FROM post_images').all();
   for (const r of results) used.add(r.key);
@@ -93,26 +102,21 @@ export async function findUnusedImages(env, all = null) {
 
   const cutoff = Date.now() - CLEAN_MIN_AGE_DAYS * 86400e3;
   const unused = [];
-  let cursor;
-  do {
-    const page = await env.BUCKET.list({ cursor, limit: 1000 });
-    for (const o of page.objects) {
-      if (all) all.add(o.key);
-      if (!used.has(o.key) && new Date(o.uploaded).getTime() < cutoff) unused.push({ key: o.key, size: o.size });
-    }
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
+  for (const o of objects) {
+    if (all) all.add(o.key);
+    if (!used.has(o.key) && new Date(o.uploaded).getTime() < cutoff) unused.push({ key: o.key, size: o.size });
+  }
   return unused;
 }
 
-// 사진 한 장 = 같은 이름의 원본·_t·_m. 업로드 이름 형식만 다룸 (버킷의 다른 파일은 건드리지 않음)
-const UPLOAD_KEY = /^\d{4}\/\d{2}\/[\w-]+\.(?:jpg|png|gif|webp|avif)$/;
+// 사진 한 장 = 업로드 한 번에 생긴 원본·_t·_m. 업로더가 만드는 이름만 다룸 (버킷의 다른 파일은 건드리지 않음)
+const UPLOAD_KEY = /^\d{4}\/\d{2}\/\d{8}_[0-9a-f]{10}(?:_[tm]\.(?:webp|jpg)|\.(?:jpg|png|gif|webp|avif))$/;
 const SIDE = /_[tm]\.\w+$/;
-export const bundleOf = (key) => key.replace(/(?:_[tm])?\.\w+$/, '');
+const bundleOf = (key) => key.replace(/(?:_[tm])?\.\w+$/, '');
 
-// 원본이 쓰이는 묶음(남은 _m 등)은 빼고 이름순
+// 원본이 쓰이거나 3일이 안 된 묶음은 빼고 이름순
 export function unusedBundles(unused, all) {
-  const unusedKeys = new Set(unused.map((x) => x.key));
+  const size = new Map(unused.map((x) => [x.key, x.size]));
   const keysOf = new Map();
   for (const k of all) {
     if (!UPLOAD_KEY.test(k)) continue;
@@ -120,21 +124,14 @@ export function unusedBundles(unused, all) {
     if (!keysOf.has(b)) keysOf.set(b, []);
     keysOf.get(b).push(k);
   }
-  const bundles = new Map();
-  for (const x of unused) {
-    if (!UPLOAD_KEY.test(x.key)) continue;
-    const b = bundleOf(x.key);
-    const keys = keysOf.get(b) || [x.key];
-    if (keys.some((k) => !SIDE.test(k) && !unusedKeys.has(k))) continue;
-    if (!bundles.has(b)) {
-      const pick = (re) => keys.find((k) => re.test(k));
-      bundles.set(b, { name: b, keys: [], size: 0, preview: pick(/_t\.\w+$/) || pick(/_m\.\w+$/) || keys.find((k) => !SIDE.test(k)) || x.key });
-    }
-    const e = bundles.get(b);
-    e.keys.push(x.key);
-    e.size += x.size;
+  const out = [];
+  for (const [name, keys] of keysOf) {
+    const gone = keys.filter((k) => size.has(k));
+    if (!gone.length || keys.some((k) => !SIDE.test(k) && !size.has(k))) continue;
+    const pick = (re) => keys.find((k) => re.test(k));
+    out.push({ name, keys: gone, size: gone.reduce((a, k) => a + size.get(k), 0), preview: pick(/_t\./) || pick(/_m\./) || keys[0] });
   }
-  return [...bundles.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
 export async function deleteImages(env, keys) {

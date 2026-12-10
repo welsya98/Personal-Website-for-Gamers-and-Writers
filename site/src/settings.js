@@ -437,7 +437,8 @@ export async function cleanImages(c) {
   ${done ? `<p class="notice">${h(done)}</p>` : ''}
   <p class="hint">어느 글·프로필 페이지에서도 쓰지 않는 사진입니다. 등록하지 않고 임시 저장된 글의 첨부 사진도 포함됩니다. 삭제할 사진을 선택해 주세요.</p>
   <p class="hint" data-draft-hint hidden>임시 저장된 글의 첨부 사진에는 「임시 저장」 표시가 붙습니다. (브라우저 저장)</p>
-  ${bundles.length ? `
+  ${!bundles.length ? `<p class="notice">정리할 사진이 없습니다.</p><p><a class="btn" href="/settings#manage">돌아가기</a></p>`
+    : !shown.length ? `<p class="notice">더 이상 정리할 사진이 없습니다.</p><p class="actions"><a class="btn" href="/settings/images">처음으로</a><a class="btn" href="/settings#manage">돌아가기</a></p>` : `
   <p><b>사진 ${bundles.length}장</b> · ${fmtSize(total)} <span class="hint">(목록 썸네일 포함)</span>${bundles.length > per ? ` <span class="hint">· ${from + 1}~${from + shown.length}번째</span>` : ''}</p>
   <form method="post" action="/settings/images" autocomplete="off" data-img-clean>
     <input type="hidden" name="csrf" value="${h(c.csrf)}">
@@ -446,7 +447,7 @@ export async function cleanImages(c) {
     <ul class="img-grid img-pick">${shown.map((b) => `<li><label><input type="checkbox" name="pick" value="${h(b.name)}"><img src="/uploads/${h(b.preview)}" alt="" loading="lazy"></label></li>`).join('')}</ul>
     ${nav}
     <div class="actions"><a class="btn" href="/settings#manage">돌아가기</a><button type="submit" class="btn danger" data-pick-submit>고른 사진 지우기</button></div>
-  </form>` : `<p class="notice">정리할 사진이 없습니다.</p>${after ? '<p><a class="btn" href="/settings/images">처음으로</a></p>' : ''}<p><a class="btn" href="/settings#manage">돌아가기</a></p>`}
+  </form>`}
 </div>`;
   return page(c, { title: '사진 정리', noIndex: true, mainClass: 'container' }, body);
 }

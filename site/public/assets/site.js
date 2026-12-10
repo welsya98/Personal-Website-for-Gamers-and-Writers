@@ -680,36 +680,52 @@
   var submit = form.querySelector('[data-pick-submit]');
   var all = form.querySelector('[data-pick-all]');
   var hint = document.querySelector('[data-draft-hint]');
-  var inDraft = {};
-  try {
-    var re = /\/uploads\/(\d{4}\/\d{2}\/[\w-]+?)(?:_[tm])?\.(?:jpg|png|gif|webp|avif)/gi, m;
-    for (var i = 0; i < localStorage.length; i++) {
-      var k = localStorage.key(i);
-      if (!k || (k.indexOf('site-draft-') !== 0 && k.indexOf('unsaved-') !== 0)) continue;
-      var v = String(localStorage.getItem(k) || '');
-      while ((m = re.exec(v))) inDraft[m[1]] = true;
-    }
-  } catch (e) {}
-  boxes.forEach(function (b) {
-    if (!inDraft[b.value]) return;
-    b.dataset.draft = '1';
-    var tag = document.createElement('span');
-    tag.className = 'draft-tag';
-    tag.textContent = '임시 저장';
-    b.parentNode.appendChild(tag);
-  });
-  if (hint) hint.hidden = false;
-  if (all) all.hidden = false;
+  // 임시 저장본에 든 묶음 이름들 (못 읽으면 null)
+  function drafts() {
+    var found = {};
+    try {
+      var re = /\/uploads\/(\d{4}\/\d{2}\/\d{8}_[0-9a-f]{10})(?:_[tm])?\.(?:jpg|png|gif|webp|avif)(?![\w.-])/g, m;
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (!k || (k.indexOf('site-draft-') !== 0 && k.indexOf('unsaved-') !== 0)) continue;
+        var v = String(localStorage.getItem(k) || '');
+        while ((m = re.exec(v))) found[m[1]] = true;
+      }
+    } catch (e) { return null; }
+    return found;
+  }
+  function mark(found) {
+    boxes.forEach(function (b) {
+      if (!found[b.value] || b.dataset.draft) return;
+      b.dataset.draft = '1';
+      var tag = document.createElement('span');
+      tag.className = 'draft-tag';
+      tag.textContent = '임시 저장';
+      b.parentNode.appendChild(tag);
+    });
+  }
   function update() {
     var n = boxes.filter(function (b) { return b.checked; }).length;
     submit.disabled = n === 0;
     submit.textContent = '고른 사진 지우기 (' + n + '장)';
     submit.dataset.confirm = '고른 사진 ' + n + '장을 지울까요? 되돌릴 수 없습니다.';
   }
+  var found = drafts();
+  if (found) {
+    mark(found);
+    if (hint) hint.hidden = false;
+    if (all) {
+      all.hidden = false;
+      // 화면을 연 뒤 다른 탭에서 임시 저장했을 수 있어 누를 때 다시 읽음
+      all.addEventListener('click', function () {
+        var now = drafts();
+        if (!now) return;
+        mark(now);
+        boxes.forEach(function (b) { if (!b.dataset.draft) b.checked = true; });
+        update();
+      });
+    }
+  }
   form.addEventListener('change', update);
-  if (all) all.addEventListener('click', function () {
-    boxes.forEach(function (b) { if (!b.dataset.draft) b.checked = true; });
-    update();
-  });
   update();
 })();

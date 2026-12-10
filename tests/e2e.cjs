@@ -982,6 +982,41 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   await other.goto(B + '/settings/images');
   check('사진 정리 화면 열림', (await other.content()).includes('사진 정리'));
 
+  // 사진 정리 화면 스크립트 (서버에 3일 지난 사진을 만들 수 없어 같은 꼴의 가짜 화면으로)
+  {
+    const n = ['2026/01/01000000_aaaaabbbbb', '2026/01/02000000_aaaaabbbbb', '2026/01/03000000_aaaaabbbbb'];
+    const page = `<!doctype html><meta charset="utf-8"><p data-draft-hint hidden>안내</p><form data-img-clean>
+      <button type="button" data-pick-all hidden>모두 고르기</button>
+      ${n.map((v) => `<label><input type="checkbox" name="pick" value="${v}"></label>`).join('')}
+      <button type="submit" data-pick-submit>고른 사진 지우기</button></form><script src="/assets/site.js"></script>`;
+    const ic = await b.newContext({ userAgent: UA }); const P = await ic.newPage(); watch(P, 'img-clean');
+    await P.route(B + '/__img-clean', (r) => r.fulfill({ contentType: 'text/html', body: page }));
+    await P.addInitScript((v) => {
+      if (sessionStorage.getItem('seeded')) return; sessionStorage.setItem('seeded', '1');
+      localStorage.setItem('site-draft-new-time', String(Date.now()));
+      localStorage.setItem('site-draft-new-draft', `<img src="/uploads/${v[0]}_m.webp"> <a href="/uploads/${v[1]}.webp-copy">x</a>`);
+    }, n);
+    await P.goto(B + '/__img-clean');
+    const draft = async (i) => P.$eval(`input[value="${n[i]}"]`, (e) => e.dataset.draft || '');
+    check('사진 정리: 임시 저장본의 사진에 표시', (await draft(0)) === '1' && (await P.isVisible('[data-draft-hint]')));
+    check('사진 정리: 주소 끝이 다른 것(.webp-copy)엔 표시 안 함', (await draft(1)) === '');
+    check('사진 정리: 0장이면 지우기 버튼 꺼짐', await P.$eval('[data-pick-submit]', (e) => e.disabled && e.textContent === '고른 사진 지우기 (0장)'));
+    // 화면을 연 뒤 다른 탭에서 임시 저장 → 모두 고르기 때 다시 읽어 뺌
+    await P.evaluate((v) => { localStorage.setItem('site-draft-9-time', String(Date.now())); localStorage.setItem('site-draft-9-draft', `<img src="/uploads/${v}.jpg">`); }, n[2]);
+    await P.click('[data-pick-all]');
+    const picked = await P.$$eval('input[name=pick]', (xs) => xs.map((x) => x.checked));
+    check('사진 정리: 모두 고르기는 임시 저장 사진을 뺌 (화면을 연 뒤 저장한 것도)', JSON.stringify(picked) === '[false,true,false]', JSON.stringify(picked));
+    check('사진 정리: 버튼·확인 창 장수', await P.$eval('[data-pick-submit]', (e) => !e.disabled && e.textContent === '고른 사진 지우기 (1장)' && e.dataset.confirm === '고른 사진 1장을 지울까요? 되돌릴 수 없습니다.'));
+    await ic.close();
+    // 저장소를 못 읽는 브라우저: 모두 고르기·안내를 숨김
+    const bc = await b.newContext({ userAgent: UA }); const Q = await bc.newPage();
+    await Q.route(B + '/__img-clean', (r) => r.fulfill({ contentType: 'text/html', body: page }));
+    await Q.addInitScript(() => { Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } }); });
+    await Q.goto(B + '/__img-clean');
+    check('사진 정리: 저장소를 못 읽으면 모두 고르기·안내 숨김', !(await Q.isVisible('[data-pick-all]')) && !(await Q.isVisible('[data-draft-hint]')));
+    await bc.close();
+  }
+
   // ---------- 15. 휴대폰 화면 가로 넘침 (320px·390px) ----------
   for (const d of ['iPhone SE', 'iPhone 13']) {
     const mctx = await b.newContext({ ...devices[d] }); const mp = await mctx.newPage(); watch(mp, d);

@@ -1020,8 +1020,10 @@ async function cleanSetup(files) {
   const old = new Date(Date.now() - 10 * 86400e3).toISOString();
   const store = new Map(files.map((k) => [k, { key: k, size: 1000, uploaded: old }]));
   const deleted = [];
+  const hooks = { onList: null };
   env.BUCKET = {
     list: async ({ cursor } = {}) => {
+      if (hooks.onList) { const f = hooks.onList; hooks.onList = null; f(); }
       const all = [...store.values()].sort((a, b) => (a.key < b.key ? -1 : 1));
       const start = cursor ? Number(cursor) : 0;
       const objects = all.slice(start, start + 2);
@@ -1042,81 +1044,105 @@ async function cleanSetup(files) {
     const { cleanImages } = await import('../site/src/settings.js');
     return (await cleanImages(await ctx(new Request('https://a.example/settings/images' + q, { headers: ua ? { 'User-Agent': ua } : {} })))).text();
   };
-  return { store, deleted, use, post, get };
+  return { store, deleted, use, post, get, hooks };
 }
 
 test('사진 정리: 아무것도 고르지 않으면 아무것도 안 지움', async () => {
-  const s = await cleanSetup(['2026/01/01000000_aaaaa.jpg', '2026/01/01000000_aaaaa_t.webp']);
+  const s = await cleanSetup(['2026/01/01000000_aaaaabbbbb.jpg', '2026/01/01000000_aaaaabbbbb_t.webp']);
   await s.post([]);
   assert.deepEqual(s.deleted, []);
 });
 
 test('사진 정리: 고른 묶음만 지우고 고르지 않은 사진은 남음', async () => {
-  const s = await cleanSetup(['2026/01/01000000_aaaaa.jpg', '2026/01/01000000_aaaaa_m.webp', '2026/01/01000000_aaaaa_t.webp', '2026/01/02000000_bbbbb.png']);
-  await s.post(['2026/01/01000000_aaaaa']);
-  assert.deepEqual(s.deleted.sort(), ['2026/01/01000000_aaaaa.jpg', '2026/01/01000000_aaaaa_m.webp', '2026/01/01000000_aaaaa_t.webp']);
-  assert.ok(s.store.has('2026/01/02000000_bbbbb.png'));
+  const s = await cleanSetup(['2026/01/01000000_aaaaabbbbb.jpg', '2026/01/01000000_aaaaabbbbb_m.webp', '2026/01/01000000_aaaaabbbbb_t.webp', '2026/01/02000000_bbbbbccccc.png']);
+  await s.post(['2026/01/01000000_aaaaabbbbb']);
+  assert.deepEqual(s.deleted.sort(), ['2026/01/01000000_aaaaabbbbb.jpg', '2026/01/01000000_aaaaabbbbb_m.webp', '2026/01/01000000_aaaaabbbbb_t.webp']);
+  assert.ok(s.store.has('2026/01/02000000_bbbbbccccc.png'));
 });
 
 test('사진 정리: 원본을 골라도 쓰이는 썸네일은 남음', async () => {
-  const s = await cleanSetup(['2026/01/01000000_aaaaa.jpg', '2026/01/01000000_aaaaa_m.webp', '2026/01/01000000_aaaaa_t.webp']);
-  s.use('2026/01/01000000_aaaaa_t.webp'); // 글 목록 썸네일로만 쓰임
-  await s.post(['2026/01/01000000_aaaaa']);
-  assert.deepEqual(s.deleted.sort(), ['2026/01/01000000_aaaaa.jpg', '2026/01/01000000_aaaaa_m.webp']);
-  assert.ok(s.store.has('2026/01/01000000_aaaaa_t.webp'));
+  const s = await cleanSetup(['2026/01/01000000_aaaaabbbbb.jpg', '2026/01/01000000_aaaaabbbbb_m.webp', '2026/01/01000000_aaaaabbbbb_t.webp']);
+  s.use('2026/01/01000000_aaaaabbbbb_t.webp'); // 글 목록 썸네일로만 쓰임
+  await s.post(['2026/01/01000000_aaaaabbbbb']);
+  assert.deepEqual(s.deleted.sort(), ['2026/01/01000000_aaaaabbbbb.jpg', '2026/01/01000000_aaaaabbbbb_m.webp']);
+  assert.ok(s.store.has('2026/01/01000000_aaaaabbbbb_t.webp'));
 });
 
 test('사진 정리: 원본 없는 썸네일 묶음도 목록에 나오고 고르면 지워짐', async () => {
-  const s = await cleanSetup(['2026/01/01000000_aaaaa_m.jpg', '2026/01/01000000_aaaaa_t.jpg']);
+  const s = await cleanSetup(['2026/01/01000000_aaaaabbbbb_m.jpg', '2026/01/01000000_aaaaabbbbb_t.jpg']);
   const html = await s.get();
-  assert.ok(html.includes('value="2026/01/01000000_aaaaa"'), '목록에 묶음이 나옴');
-  assert.ok(html.includes('/uploads/2026/01/01000000_aaaaa_t.jpg'), '미리보기는 _t');
-  await s.post(['2026/01/01000000_aaaaa']);
+  assert.ok(html.includes('value="2026/01/01000000_aaaaabbbbb"'), '목록에 묶음이 나옴');
+  assert.ok(html.includes('/uploads/2026/01/01000000_aaaaabbbbb_t.jpg'), '미리보기는 _t');
+  await s.post(['2026/01/01000000_aaaaabbbbb']);
   assert.equal(s.store.size, 0);
 });
 
 test('사진 정리: 안 쓰는 목록에 없는 묶음·형식이 다른 키는 지우지 않음', async () => {
-  const s = await cleanSetup(['2026/01/01000000_aaaaa.jpg', 'backup/notes.txt', 'backup/2026.jpg']);
-  s.use('2026/01/01000000_aaaaa.jpg');
-  await s.post(['2026/01/01000000_aaaaa', 'backup/notes', 'backup/2026']);
+  const s = await cleanSetup(['2026/01/01000000_aaaaabbbbb.jpg', 'backup/notes.txt', 'backup/2026.jpg']);
+  s.use('2026/01/01000000_aaaaabbbbb.jpg');
+  await s.post(['2026/01/01000000_aaaaabbbbb', 'backup/notes', 'backup/2026']);
   assert.deepEqual(s.deleted, []);
   const html = await s.get();
   assert.ok(!html.includes('backup/'), '형식이 다른 키는 목록에도 없음');
 });
 
 test('사진 정리: 고른 뒤 그 사이 글에 쓰인 사진은 남음', async () => {
-  const s = await cleanSetup(['2026/01/01000000_aaaaa.jpg', '2026/01/01000000_aaaaa_t.webp']);
-  assert.ok((await s.get()).includes('value="2026/01/01000000_aaaaa"'));
-  s.use('2026/01/01000000_aaaaa.jpg');
-  s.use('2026/01/01000000_aaaaa_t.webp');
-  await s.post(['2026/01/01000000_aaaaa']);
+  const s = await cleanSetup(['2026/01/01000000_aaaaabbbbb.jpg', '2026/01/01000000_aaaaabbbbb_t.webp']);
+  assert.ok((await s.get()).includes('value="2026/01/01000000_aaaaabbbbb"'));
+  s.use('2026/01/01000000_aaaaabbbbb.jpg');
+  s.use('2026/01/01000000_aaaaabbbbb_t.webp');
+  await s.post(['2026/01/01000000_aaaaabbbbb']);
   assert.deepEqual(s.deleted, []);
 });
 
 test('사진 정리: 원본이 쓰이고 _m 만 안 쓰이는 묶음은 목록에 안 나옴', async () => {
-  const s = await cleanSetup(['2026/01/01000000_aaaaa.jpg', '2026/01/01000000_aaaaa_m.webp', '2026/01/01000000_aaaaa_t.webp']);
-  s.use('2026/01/01000000_aaaaa.jpg'); s.use('2026/01/01000000_aaaaa_t.webp');
+  const s = await cleanSetup(['2026/01/01000000_aaaaabbbbb.jpg', '2026/01/01000000_aaaaabbbbb_m.webp', '2026/01/01000000_aaaaabbbbb_t.webp']);
+  s.use('2026/01/01000000_aaaaabbbbb.jpg'); s.use('2026/01/01000000_aaaaabbbbb_t.webp');
   const html = await s.get();
-  assert.ok(!html.includes('2026/01/01000000_aaaaa'));
-  await s.post(['2026/01/01000000_aaaaa']);
+  assert.ok(!html.includes('2026/01/01000000_aaaaabbbbb'));
+  await s.post(['2026/01/01000000_aaaaabbbbb']);
   assert.deepEqual(s.deleted, []);
 });
 
 test('사진 정리: 미리보기는 쓰이는 _t 라도 씀, 100장씩 after 로 나눔', async () => {
   const files = [];
-  for (let i = 0; i < 105; i++) files.push(`2026/01/01${String(i).padStart(6, '0')}_aaaaa.jpg`);
-  files.push('2026/01/01000000_aaaaa_t.webp');
+  for (let i = 0; i < 105; i++) files.push(`2026/01/01${String(i).padStart(6, '0')}_aaaaabbbbb.jpg`);
+  files.push('2026/01/01000000_aaaaabbbbb_t.webp');
   const s = await cleanSetup(files);
-  s.use('2026/01/01000000_aaaaa_t.webp');
+  s.use('2026/01/01000000_aaaaabbbbb_t.webp');
   const p1 = await s.get();
   assert.equal((p1.match(/name="pick"/g) || []).length, 100);
-  assert.ok(p1.includes('src="/uploads/2026/01/01000000_aaaaa_t.webp"'));
-  const p2 = await s.get('?after=' + encodeURIComponent('2026/01/01000099_aaaaa'));
+  assert.ok(p1.includes('src="/uploads/2026/01/01000000_aaaaabbbbb_t.webp"'));
+  const p2 = await s.get('?after=' + encodeURIComponent('2026/01/01000099_aaaaabbbbb'));
   assert.equal((p2.match(/name="pick"/g) || []).length, 5);
-  assert.ok(p2.includes('name="pick" value="2026/01/01000100_aaaaa"') && !p2.includes('name="pick" value="2026/01/01000099_aaaaa"'));
+  assert.ok(p2.includes('name="pick" value="2026/01/01000100_aaaaabbbbb"') && !p2.includes('name="pick" value="2026/01/01000099_aaaaabbbbb"'));
   // 휴대폰은 30장씩
   const phone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
   const m1 = await s.get('', phone);
   assert.equal((m1.match(/name="pick"/g) || []).length, 30);
-  assert.ok(m1.includes('after=' + encodeURIComponent('2026/01/01000029_aaaaa') + '">다음 30장'));
+  assert.ok(m1.includes('after=' + encodeURIComponent('2026/01/01000029_aaaaabbbbb') + '">다음 30장'));
+});
+
+test('사진 정리: 업로더가 만들지 않는 이름은 목록에도 안 나오고 지워지지 않음', async () => {
+  const s = await cleanSetup(['2026/01/backup-photo.jpg', '2026/01/01000000_aaaaa.jpg', '2026/01/01000000_ABCDEF0123.jpg',
+    '2026/01/01000000_aaaaabbbbb.JPG', '2026/01/01000000_cccccddddd_t.png', '2026/01/01000000_cccccddddd.jpg']);
+  const html = await s.get();
+  for (const n of ['backup-photo', '01000000_aaaaa"', 'ABCDEF0123', 'aaaaabbbbb']) assert.ok(!html.includes(n), n);
+  assert.ok(html.includes('src="/uploads/2026/01/01000000_cccccddddd.jpg"'), '_t.png 는 미리보기로도 안 씀');
+  await s.post(['2026/01/backup-photo', '2026/01/01000000_aaaaa', '2026/01/01000000_ABCDEF0123', '2026/01/01000000_aaaaabbbbb', '2026/01/01000000_cccccddddd']);
+  assert.deepEqual(s.deleted, ['2026/01/01000000_cccccddddd.jpg']);
+});
+
+test('사진 정리: 저장소 목록을 읽는 사이 다른 탭에서 저장한 글의 사진은 남음', async () => {
+  const s = await cleanSetup(['2026/01/01000000_aaaaabbbbb.jpg', '2026/01/01000000_aaaaabbbbb_t.webp']);
+  s.hooks.onList = () => { s.use('2026/01/01000000_aaaaabbbbb.jpg'); s.use('2026/01/01000000_aaaaabbbbb_t.webp'); };
+  await s.post(['2026/01/01000000_aaaaabbbbb']);
+  assert.deepEqual(s.deleted, []);
+});
+
+test('사진 정리: 마지막 쪽 뒤가 비면 빈 쪽 안내와 처음으로만', async () => {
+  const s = await cleanSetup(['2026/01/01000000_aaaaabbbbb.jpg', '2026/01/02000000_aaaaabbbbb.jpg']);
+  const html = await s.get('?after=' + encodeURIComponent('2026/01/02000000_aaaaabbbbb'));
+  assert.ok(!html.includes('번째') && !html.includes('name="pick"') && !html.includes('data-img-clean'));
+  assert.ok(html.includes('더 이상 정리할 사진이 없습니다.') && html.includes('href="/settings/images">처음으로'));
 });
