@@ -694,7 +694,9 @@
     } catch (e) { return null; }
     return found;
   }
+  // 새로 표시가 붙은 칸은 체크를 풂 (고를 때는 몰랐으니). 푼 수를 돌려줌
   function mark(found) {
+    var n = 0;
     boxes.forEach(function (b) {
       if (!found[b.value] || b.dataset.draft) return;
       b.dataset.draft = '1';
@@ -702,7 +704,9 @@
       tag.className = 'draft-tag';
       tag.textContent = '임시 저장';
       b.parentNode.appendChild(tag);
+      if (b.checked) { b.checked = false; n++; }
     });
+    return n;
   }
   function update() {
     var n = boxes.filter(function (b) { return b.checked; }).length;
@@ -726,6 +730,15 @@
       });
     }
   }
+  // 지우기 직전에도 다시 읽음 (문서 전체의 확인 창보다 먼저 실행됨)
+  form.addEventListener('submit', function (e) {
+    var now = drafts();
+    var n = now ? mark(now) : 0;
+    if (!n) return;
+    e.preventDefault(); e.stopPropagation();
+    update();
+    alert('선택한 사진 중 ' + n + '장이 임시 저장글에 신규 추가되어 선택에서 제외했습니다. 「임시 저장」 표시를 확인한 뒤 다시 눌러 주세요.');
+  });
   form.addEventListener('change', update);
   update();
 })();

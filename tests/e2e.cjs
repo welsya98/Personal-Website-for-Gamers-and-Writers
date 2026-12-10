@@ -984,7 +984,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
 
   // 사진 정리 화면 스크립트 (서버에 3일 지난 사진을 만들 수 없어 같은 꼴의 가짜 화면으로)
   {
-    const n = ['2026/01/01000000_aaaaabbbbb', '2026/01/02000000_aaaaabbbbb', '2026/01/03000000_aaaaabbbbb'];
+    const n = ['2026/01/01000000_aaaaabbbbb', '2026/01/02000000_aaaaabbbbb', '2026/01/03000000_aaaaabbbbb', '2026/01/04000000_aaaaabbbbb'];
     const page = `<!doctype html><meta charset="utf-8"><p data-draft-hint hidden>안내</p><form data-img-clean>
       <button type="button" data-pick-all hidden>모두 고르기</button>
       ${n.map((v) => `<label><input type="checkbox" name="pick" value="${v}"></label>`).join('')}
@@ -1005,8 +1005,27 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await P.evaluate((v) => { localStorage.setItem('site-draft-9-time', String(Date.now())); localStorage.setItem('site-draft-9-draft', `<img src="/uploads/${v}.jpg">`); }, n[2]);
     await P.click('[data-pick-all]');
     const picked = await P.$$eval('input[name=pick]', (xs) => xs.map((x) => x.checked));
-    check('사진 정리: 모두 고르기는 임시 저장 사진을 뺌 (화면을 연 뒤 저장한 것도)', JSON.stringify(picked) === '[false,true,false]', JSON.stringify(picked));
-    check('사진 정리: 버튼·확인 창 장수', await P.$eval('[data-pick-submit]', (e) => !e.disabled && e.textContent === '고른 사진 지우기 (1장)' && e.dataset.confirm === '고른 사진 1장을 지울까요? 되돌릴 수 없습니다.'));
+    check('사진 정리: 모두 고르기는 임시 저장 사진을 뺌 (화면을 연 뒤 저장한 것도)', JSON.stringify(picked) === '[false,true,false,true]', JSON.stringify(picked));
+    check('사진 정리: 버튼·확인 창 장수', await P.$eval('[data-pick-submit]', (e) => !e.disabled && e.textContent === '고른 사진 지우기 (2장)' && e.dataset.confirm === '고른 사진 2장을 지울까요? 되돌릴 수 없습니다.'));
+    const save = (k, v) => P.evaluate(([k, v]) => { localStorage.setItem(`site-draft-${k}-time`, String(Date.now())); localStorage.setItem(`site-draft-${k}-draft`, `<img src="/uploads/${v}_t.webp">`); }, [k, v]);
+    const checked = () => P.$$eval('input[name=pick]', (xs) => JSON.stringify(xs.map((x) => x.checked)));
+    // 고른 뒤 다른 탭에서 임시 저장 → 모두 고르기를 다시 누르면 그 칸의 체크를 풂
+    await save(10, n[1]);
+    await P.click('[data-pick-all]');
+    check('사진 정리: 다시 누른 모두 고르기는 새로 임시 저장된 사진의 체크를 풂', (await checked()) === '[false,false,false,true]' && (await draft(1)) === '1'
+      && await P.$eval('[data-pick-submit]', (e) => e.textContent === '고른 사진 지우기 (1장)'), await checked());
+    // 고른 뒤 다른 탭에서 임시 저장 → 바로 지우기: 멈추고 체크를 풀고 알림
+    await save(11, n[3]);
+    const said = [];
+    const onDialog = (d) => { said.push(d.message()); d.dismiss(); };
+    P.on('dialog', onDialog);
+    await P.click('[data-pick-submit]');
+    await P.waitForTimeout(300);
+    P.off('dialog', onDialog);
+    check('사진 정리: 지우기 순간 새로 임시 저장된 사진이 있으면 멈추고 빼고 알림',
+      JSON.stringify(said) === JSON.stringify(['선택한 사진 중 1장이 임시 저장글에 신규 추가되어 선택에서 제외했습니다. 「임시 저장」 표시를 확인한 뒤 다시 눌러 주세요.'])
+      && (await checked()) === '[false,false,false,false]' && (await draft(3)) === '1'
+      && await P.$eval('[data-pick-submit]', (e) => e.disabled && e.textContent === '고른 사진 지우기 (0장)'), JSON.stringify(said));
     await ic.close();
     // 저장소를 못 읽는 브라우저: 모두 고르기·안내를 숨김
     const bc = await b.newContext({ userAgent: UA }); const Q = await bc.newPage();

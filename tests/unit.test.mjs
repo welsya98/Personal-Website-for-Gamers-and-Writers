@@ -1044,8 +1044,20 @@ async function cleanSetup(files) {
     const { cleanImages } = await import('../site/src/settings.js');
     return (await cleanImages(await ctx(new Request('https://a.example/settings/images' + q, { headers: ua ? { 'User-Agent': ua } : {} })))).text();
   };
-  return { store, deleted, use, post, get, hooks };
+  return { store, deleted, use, post, get, hooks, db: DB.raw };
 }
+
+test('사진 정리: 프로필·첫 화면·파비콘·표지에 쓰인 사진은 목록에 안 나옴', async () => {
+  const k = (d) => `2026/01/0${d}000000_aaaaabbbbb`;
+  const s = await cleanSetup([1, 2, 3, 4, 5].map((d) => k(d) + '.jpg'));
+  const set = (key, v) => s.db.prepare('INSERT INTO settings (k, v) VALUES (?, ?)').run(key, v);
+  set('profile_data', JSON.stringify({ html: `<img src="/uploads/${k(1)}.jpg">` }));
+  set('home_html', `<p><img src="/uploads/${k(2)}.jpg"></p>`);
+  set('favicon', `/uploads/${k(3)}.jpg`);
+  s.db.prepare('INSERT INTO series_info (category, name, cover) VALUES (?, ?, ?)').run('c', 's', `/uploads/${k(4)}.jpg`);
+  const listed = [...(await s.get()).matchAll(/name="pick" value="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(listed, [k(5)]);
+});
 
 test('사진 정리: 아무것도 고르지 않으면 아무것도 안 지움', async () => {
   const s = await cleanSetup(['2026/01/01000000_aaaaabbbbb.jpg', '2026/01/01000000_aaaaabbbbb_t.webp']);
