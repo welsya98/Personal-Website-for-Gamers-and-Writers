@@ -1006,3 +1006,117 @@ test('설치: 비밀번호와 로그인 서명 비밀값을 한 묶음으로 저
   assert.notEqual(get('admin_hash'), hash1);
   assert.ok(/^[0-9a-f]{64}$/.test(get('secret')) && get('secret') !== secret1);
 });
+
+// ---------- 사진 정리: 고른 묶음만 지움 (가짜 R2 + 실제 SQL) ----------
+async function cleanSetup(files) {
+  const { ensurePostImages } = await import('../site/src/images.js');
+  const { loadSite } = await import('../site/src/lib.js');
+  const { csrfToken } = await import('../site/src/security.js');
+  const DB = await sqliteD1();
+  DB.raw.exec('CREATE TABLE series_info (category TEXT, name TEXT, cover TEXT)');
+  DB.raw.exec('CREATE TABLE posts (id INTEGER PRIMARY KEY, category TEXT, series TEXT, is_private INTEGER DEFAULT 0)');
+  const env = { DB };
+  await ensurePostImages(env);
+  const old = new Date(Date.now() - 10 * 86400e3).toISOString();
+  const store = new Map(files.map((k) => [k, { key: k, size: 1000, uploaded: old }]));
+  const deleted = [];
+  env.BUCKET = {
+    list: async ({ cursor } = {}) => {
+      const all = [...store.values()].sort((a, b) => (a.key < b.key ? -1 : 1));
+      const start = cursor ? Number(cursor) : 0;
+      const objects = all.slice(start, start + 2);
+      return { objects, truncated: start + 2 < all.length, cursor: String(start + 2) };
+    },
+    delete: async (keys) => { for (const k of [].concat(keys)) { deleted.push(k); store.delete(k); } },
+  };
+  const use = (key, postId = 1) => DB.raw.prepare('INSERT INTO post_images (key, post_id, is_private) VALUES (?, ?, 0)').run(key, postId);
+  const session = { admin: true, secret: 's', nonce: 'n' };
+  const csrf = await csrfToken(session);
+  const ctx = async (request) => ({ request, env, url: new URL(request.url), cfg: siteConfig({}), session, csrf, nonce: 'n', site: await loadSite(env) });
+  const post = async (picks, after = '') => {
+    const body = new URLSearchParams([['csrf', csrf], ['after', after], ...picks.map((p) => ['pick', p])]);
+    const { cleanImages } = await import('../site/src/settings.js');
+    return cleanImages(await ctx(new Request('https://a.example/settings/images', { method: 'POST', body })));
+  };
+  const get = async (q = '', ua = '') => {
+    const { cleanImages } = await import('../site/src/settings.js');
+    return (await cleanImages(await ctx(new Request('https://a.example/settings/images' + q, { headers: ua ? { 'User-Agent': ua } : {} })))).text();
+  };
+  return { store, deleted, use, post, get };
+}
+
+test('사진 정리: 아무것도 고르지 않으면 아무것도 안 지움', async () => {
+  const s = await cleanSetup(['2026/01/01000000_aaaaa.jpg', '2026/01/01000000_aaaaa_t.webp']);
+  await s.post([]);
+  assert.deepEqual(s.deleted, []);
+});
+
+test('사진 정리: 고른 묶음만 지우고 고르지 않은 사진은 남음', async () => {
+  const s = await cleanSetup(['2026/01/01000000_aaaaa.jpg', '2026/01/01000000_aaaaa_m.webp', '2026/01/01000000_aaaaa_t.webp', '2026/01/02000000_bbbbb.png']);
+  await s.post(['2026/01/01000000_aaaaa']);
+  assert.deepEqual(s.deleted.sort(), ['2026/01/01000000_aaaaa.jpg', '2026/01/01000000_aaaaa_m.webp', '2026/01/01000000_aaaaa_t.webp']);
+  assert.ok(s.store.has('2026/01/02000000_bbbbb.png'));
+});
+
+test('사진 정리: 원본을 골라도 쓰이는 썸네일은 남음', async () => {
+  const s = await cleanSetup(['2026/01/01000000_aaaaa.jpg', '2026/01/01000000_aaaaa_m.webp', '2026/01/01000000_aaaaa_t.webp']);
+  s.use('2026/01/01000000_aaaaa_t.webp'); // 글 목록 썸네일로만 쓰임
+  await s.post(['2026/01/01000000_aaaaa']);
+  assert.deepEqual(s.deleted.sort(), ['2026/01/01000000_aaaaa.jpg', '2026/01/01000000_aaaaa_m.webp']);
+  assert.ok(s.store.has('2026/01/01000000_aaaaa_t.webp'));
+});
+
+test('사진 정리: 원본 없는 썸네일 묶음도 목록에 나오고 고르면 지워짐', async () => {
+  const s = await cleanSetup(['2026/01/01000000_aaaaa_m.jpg', '2026/01/01000000_aaaaa_t.jpg']);
+  const html = await s.get();
+  assert.ok(html.includes('value="2026/01/01000000_aaaaa"'), '목록에 묶음이 나옴');
+  assert.ok(html.includes('/uploads/2026/01/01000000_aaaaa_t.jpg'), '미리보기는 _t');
+  await s.post(['2026/01/01000000_aaaaa']);
+  assert.equal(s.store.size, 0);
+});
+
+test('사진 정리: 안 쓰는 목록에 없는 묶음·형식이 다른 키는 지우지 않음', async () => {
+  const s = await cleanSetup(['2026/01/01000000_aaaaa.jpg', 'backup/notes.txt', 'backup/2026.jpg']);
+  s.use('2026/01/01000000_aaaaa.jpg');
+  await s.post(['2026/01/01000000_aaaaa', 'backup/notes', 'backup/2026']);
+  assert.deepEqual(s.deleted, []);
+  const html = await s.get();
+  assert.ok(!html.includes('backup/'), '형식이 다른 키는 목록에도 없음');
+});
+
+test('사진 정리: 고른 뒤 그 사이 글에 쓰인 사진은 남음', async () => {
+  const s = await cleanSetup(['2026/01/01000000_aaaaa.jpg', '2026/01/01000000_aaaaa_t.webp']);
+  assert.ok((await s.get()).includes('value="2026/01/01000000_aaaaa"'));
+  s.use('2026/01/01000000_aaaaa.jpg');
+  s.use('2026/01/01000000_aaaaa_t.webp');
+  await s.post(['2026/01/01000000_aaaaa']);
+  assert.deepEqual(s.deleted, []);
+});
+
+test('사진 정리: 원본이 쓰이고 _m 만 안 쓰이는 묶음은 목록에 안 나옴', async () => {
+  const s = await cleanSetup(['2026/01/01000000_aaaaa.jpg', '2026/01/01000000_aaaaa_m.webp', '2026/01/01000000_aaaaa_t.webp']);
+  s.use('2026/01/01000000_aaaaa.jpg'); s.use('2026/01/01000000_aaaaa_t.webp');
+  const html = await s.get();
+  assert.ok(!html.includes('2026/01/01000000_aaaaa'));
+  await s.post(['2026/01/01000000_aaaaa']);
+  assert.deepEqual(s.deleted, []);
+});
+
+test('사진 정리: 미리보기는 쓰이는 _t 라도 씀, 100장씩 after 로 나눔', async () => {
+  const files = [];
+  for (let i = 0; i < 105; i++) files.push(`2026/01/01${String(i).padStart(6, '0')}_aaaaa.jpg`);
+  files.push('2026/01/01000000_aaaaa_t.webp');
+  const s = await cleanSetup(files);
+  s.use('2026/01/01000000_aaaaa_t.webp');
+  const p1 = await s.get();
+  assert.equal((p1.match(/name="pick"/g) || []).length, 100);
+  assert.ok(p1.includes('src="/uploads/2026/01/01000000_aaaaa_t.webp"'));
+  const p2 = await s.get('?after=' + encodeURIComponent('2026/01/01000099_aaaaa'));
+  assert.equal((p2.match(/name="pick"/g) || []).length, 5);
+  assert.ok(p2.includes('name="pick" value="2026/01/01000100_aaaaa"') && !p2.includes('name="pick" value="2026/01/01000099_aaaaa"'));
+  // 휴대폰은 30장씩
+  const phone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+  const m1 = await s.get('', phone);
+  assert.equal((m1.match(/name="pick"/g) || []).length, 30);
+  assert.ok(m1.includes('after=' + encodeURIComponent('2026/01/01000029_aaaaa') + '">다음 30장'));
+});

@@ -77,7 +77,8 @@ async function isSiteImage(env, key) {
       (SELECT 1 FROM posts p WHERE p.category = si.category AND p.series = si.name AND p.is_private = 0) LIMIT 1`).bind(path).first());
 }
 
-export async function findUnusedImages(env) {
+// all: 넘기면 버킷의 모든 키를 담음 (미리보기 고르기용)
+export async function findUnusedImages(env, all = null) {
   const used = new Set();
   const { results } = await env.DB.prepare('SELECT DISTINCT key FROM post_images').all();
   for (const r of results) used.add(r.key);
@@ -96,11 +97,44 @@ export async function findUnusedImages(env) {
   do {
     const page = await env.BUCKET.list({ cursor, limit: 1000 });
     for (const o of page.objects) {
+      if (all) all.add(o.key);
       if (!used.has(o.key) && new Date(o.uploaded).getTime() < cutoff) unused.push({ key: o.key, size: o.size });
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
   return unused;
+}
+
+// 사진 한 장 = 같은 이름의 원본·_t·_m. 업로드 이름 형식만 다룸 (버킷의 다른 파일은 건드리지 않음)
+const UPLOAD_KEY = /^\d{4}\/\d{2}\/[\w-]+\.(?:jpg|png|gif|webp|avif)$/;
+const SIDE = /_[tm]\.\w+$/;
+export const bundleOf = (key) => key.replace(/(?:_[tm])?\.\w+$/, '');
+
+// 원본이 쓰이는 묶음(남은 _m 등)은 빼고 이름순
+export function unusedBundles(unused, all) {
+  const unusedKeys = new Set(unused.map((x) => x.key));
+  const keysOf = new Map();
+  for (const k of all) {
+    if (!UPLOAD_KEY.test(k)) continue;
+    const b = bundleOf(k);
+    if (!keysOf.has(b)) keysOf.set(b, []);
+    keysOf.get(b).push(k);
+  }
+  const bundles = new Map();
+  for (const x of unused) {
+    if (!UPLOAD_KEY.test(x.key)) continue;
+    const b = bundleOf(x.key);
+    const keys = keysOf.get(b) || [x.key];
+    if (keys.some((k) => !SIDE.test(k) && !unusedKeys.has(k))) continue;
+    if (!bundles.has(b)) {
+      const pick = (re) => keys.find((k) => re.test(k));
+      bundles.set(b, { name: b, keys: [], size: 0, preview: pick(/_t\.\w+$/) || pick(/_m\.\w+$/) || keys.find((k) => !SIDE.test(k)) || x.key });
+    }
+    const e = bundles.get(b);
+    e.keys.push(x.key);
+    e.size += x.size;
+  }
+  return [...bundles.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
 export async function deleteImages(env, keys) {

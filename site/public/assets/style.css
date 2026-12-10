@@ -605,6 +605,12 @@ html:not(.js) .cmt-btns { display: none; }
 
 .img-grid { list-style: none; padding: 0; margin: 12px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 6px; }
 .img-grid img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); display: block; }
+.img-pick label { position: relative; display: block; cursor: pointer; }
+.img-pick input { position: absolute; top: 6px; left: 6px; width: 20px; height: 20px; margin: 0; }
+.img-pick input:checked + img { outline: 3px solid #b3261e; outline-offset: -3px; }
+.img-pick .draft-tag { position: absolute; left: 4px; right: 4px; bottom: 4px; padding: 2px 4px; border-radius: 4px; background: rgba(0, 0, 0, .7); color: #fff; font-size: 12px; text-align: center; }
+.img-pager { display: flex; gap: 8px; }
+.img-pager .next { margin-left: auto; }
 
 /* ---------- 설정: 카테고리 옵션 두 개 ---------- */
 .cat-row .cat-opts { display: flex; flex-wrap: wrap; gap: 4px 12px; }
@@ -834,6 +840,8 @@ article.post > .entry:not(.nv-entry), article.post > .game-card { max-width: 760
   :root:not([data-theme="light"]) .pf-tags li, :root:not([data-theme="light"]) .pf-prev-tag { background: color-mix(in srgb, var(--pf-ink, #5a2ead) 28%, transparent); color: color-mix(in srgb, var(--pf-ink, #5a2ead) 50%, #fff); }
   :root:not([data-theme="light"]) .post-item .title .cmt-n { color: #a0a3a9; }
   :root:not([data-theme="light"]) .nv-m-last { color: #ff7a63; }
+  :root:not([data-theme="light"]) [data-pick-submit] { color: #ff7a63; }
+  :root:not([data-theme="light"]) [data-pick-submit]:disabled { opacity: .6; }
   :root:not([data-theme="light"]) .site-banner .hd-light { display: none; }
   :root:not([data-theme="light"]) .site-banner .hd-dark { display: block; }
 }
@@ -841,5 +849,7 @@ article.post > .entry:not(.nv-entry), article.post > .game-card { max-width: 760
 :root[data-theme="dark"] .pf-tags li, :root[data-theme="dark"] .pf-prev-tag { background: color-mix(in srgb, var(--pf-ink, #5a2ead) 28%, transparent); color: color-mix(in srgb, var(--pf-ink, #5a2ead) 50%, #fff); }
 :root[data-theme="dark"] .post-item .title .cmt-n { color: #a0a3a9; }
 :root[data-theme="dark"] .nv-m-last { color: #ff7a63; }
+:root[data-theme="dark"] [data-pick-submit] { color: #ff7a63; }
+:root[data-theme="dark"] [data-pick-submit]:disabled { opacity: .6; }
 :root[data-theme="dark"] .site-banner .hd-light { display: none; }
 :root[data-theme="dark"] .site-banner .hd-dark { display: block; }

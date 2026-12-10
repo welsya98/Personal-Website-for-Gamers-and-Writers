@@ -9,7 +9,7 @@ import { titleFontClass } from './layout.js';
 import { page, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
 import { pwError } from './auth.js';
 import { countRows } from './counts.js';
-import { findUnusedImages, deleteImages, CLEAN_MIN_AGE_DAYS } from './images.js';
+import { findUnusedImages, deleteImages, unusedBundles } from './images.js';
 
 const MAX_CATEGORIES = 30;
 
@@ -395,39 +395,58 @@ export async function settingsSave(c) {
   return redirect(`/settings?saved=1#${form.tab}`);
 }
 
+const CLEAN_PAGE = 100;
+const CLEAN_PAGE_PHONE = 30;
+
 export async function cleanImages(c) {
   requireAdmin(c);
   const fmtSize = (n) => (n >= 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + 'MB'
     : Math.max(1, Math.round(n / 1024)) + 'KB');
+  const bundlesNow = async () => {
+    const all = new Set();
+    return unusedBundles(await findUnusedImages(c.env, all), all);
+  };
   if (c.request.method === 'POST') {
     const f = await readForm(c);
     await requireCsrf(c, f.get('csrf'));
-    // 지우기 직전에 다시 계산 (그 사이 새 글에 쓰인 사진은 지우지 않게)
-    const unusedNow = await findUnusedImages(c.env);
-    await deleteImages(c.env, unusedNow.map((x) => x.key));
-    return redirect(`/settings/images?deleted=${unusedNow.length}&bytes=${unusedNow.reduce((a, x) => a + x.size, 0)}`);
+    const picked = new Set(f.getAll('pick'));
+    // 고른 묶음만, 지우기 직전에 다시 계산한 목록과 대조 (그 사이 글에 쓰인 사진은 빠짐)
+    const gone = picked.size ? (await bundlesNow()).filter((b) => picked.has(b.name)) : [];
+    await deleteImages(c.env, gone.flatMap((b) => b.keys));
+    const after = String(f.get('after') || '');
+    return redirect(`/settings/images?deleted=${gone.length}&bytes=${gone.reduce((a, b) => a + b.size, 0)}`
+      + (after ? '&after=' + encodeURIComponent(after) : ''));
   }
   const deleted = parseInt(c.url.searchParams.get('deleted'), 10);
   const done = deleted >= 0
-    ? `사진 ${deleted}개(${fmtSize(parseInt(c.url.searchParams.get('bytes'), 10) || 0)})를 지웠습니다.`
+    ? `사진 ${deleted}장(${fmtSize(parseInt(c.url.searchParams.get('bytes'), 10) || 0)})을 지웠습니다.`
     : '';
-  const unused = await findUnusedImages(c.env);
-  const total = unused.reduce((a, x) => a + x.size, 0);
-  const photos = unused.filter((x) => !/_[tm]\.\w+$/.test(x.key));
-  const preview = photos.slice(0, 24);
+  const bundles = await bundlesNow();
+  const total = bundles.reduce((a, b) => a + b.size, 0);
+  const after = c.url.searchParams.get('after') || '';
+  const from = after ? bundles.findIndex((b) => b.name > after) : 0;
+  // 휴대폰은 한 쪽을 짧게 (지우기 버튼까지 덜 내려가게)
+  const per = /Mobi/i.test(c.request.headers.get('User-Agent') || '') ? CLEAN_PAGE_PHONE : CLEAN_PAGE;
+  const shown = from < 0 ? [] : bundles.slice(from, from + per);
+  const last = shown.length ? shown[shown.length - 1].name : '';
+  const more = from >= 0 && from + per < bundles.length;
+  const nav = (after || more) ? `<p class="img-pager">${after ? '<a class="btn" href="/settings/images">처음으로</a>' : ''}${more ? `<a class="btn next" href="/settings/images?after=${encodeURIComponent(last)}">다음 ${per}장</a>` : ''}</p>` : '';
 
   const body = `<div class="form-page settings-page">
   <h1>사진 정리</h1>
   ${done ? `<p class="notice">${h(done)}</p>` : ''}
-  <p class="hint">어느 글·프로필 페이지에서도 쓰지 않는 사진입니다. 글을 쓰는 중에 올려 두고 아직 저장하지 않은 사진이 지워지지 않도록, 올린 지 ${CLEAN_MIN_AGE_DAYS}일이 안 된 사진은 빼고 찾습니다.</p>
-  ${unused.length ? `
-  <p><b>${unused.length}개</b> · ${fmtSize(total)} <span class="hint">(목록 썸네일 포함)</span></p>
-  <ul class="img-grid">${preview.map((x) => `<li><img src="/uploads/${h(x.key)}" alt="" loading="lazy"></li>`).join('')}</ul>
-  ${photos.length > preview.length ? `<p class="hint">사진 ${photos.length}장 중 ${preview.length}장만 미리 보여줍니다.</p>` : ''}
-  <form method="post" action="/settings/images" data-confirm="안 쓰는 사진 ${unused.length}개를 지울까요? 되돌릴 수 없습니다.">
+  <p class="hint">어느 글·프로필 페이지에서도 쓰지 않는 사진입니다. 등록하지 않고 임시 저장된 글의 첨부 사진도 포함됩니다. 삭제할 사진을 선택해 주세요.</p>
+  <p class="hint" data-draft-hint hidden>임시 저장된 글의 첨부 사진에는 「임시 저장」 표시가 붙습니다. (브라우저 저장)</p>
+  ${bundles.length ? `
+  <p><b>사진 ${bundles.length}장</b> · ${fmtSize(total)} <span class="hint">(목록 썸네일 포함)</span>${bundles.length > per ? ` <span class="hint">· ${from + 1}~${from + shown.length}번째</span>` : ''}</p>
+  <form method="post" action="/settings/images" autocomplete="off" data-img-clean>
     <input type="hidden" name="csrf" value="${h(c.csrf)}">
-    <div class="actions"><a class="btn" href="/settings#manage">돌아가기</a><button type="submit" class="btn danger">모두 지우기</button></div>
-  </form>` : `<p class="notice">정리할 사진이 없습니다.</p><p><a class="btn" href="/settings#manage">돌아가기</a></p>`}
+    <input type="hidden" name="after" value="${h(after)}">
+    <p><button type="button" class="btn" data-pick-all hidden>모두 고르기</button></p>
+    <ul class="img-grid img-pick">${shown.map((b) => `<li><label><input type="checkbox" name="pick" value="${h(b.name)}"><img src="/uploads/${h(b.preview)}" alt="" loading="lazy"></label></li>`).join('')}</ul>
+    ${nav}
+    <div class="actions"><a class="btn" href="/settings#manage">돌아가기</a><button type="submit" class="btn danger" data-pick-submit>고른 사진 지우기</button></div>
+  </form>` : `<p class="notice">정리할 사진이 없습니다.</p>${after ? '<p><a class="btn" href="/settings/images">처음으로</a></p>' : ''}<p><a class="btn" href="/settings#manage">돌아가기</a></p>`}
 </div>`;
   return page(c, { title: '사진 정리', noIndex: true, mainClass: 'container' }, body);
 }
