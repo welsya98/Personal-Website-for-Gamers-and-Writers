@@ -1035,16 +1035,21 @@ async function cleanSetup(files) {
   const session = { admin: true, secret: 's', nonce: 'n' };
   const csrf = await csrfToken(session);
   const ctx = async (request) => ({ request, env, url: new URL(request.url), cfg: siteConfig({}), session, csrf, nonce: 'n', site: await loadSite(env) });
+  const form = (picks, after = '') => new URLSearchParams([['csrf', csrf], ['after', after], ...picks.map((p) => ['pick', p])]);
   const post = async (picks, after = '') => {
-    const body = new URLSearchParams([['csrf', csrf], ['after', after], ...picks.map((p) => ['pick', p])]);
+    const { deletePickedImages } = await import('../site/src/settings.js');
+    return deletePickedImages(await ctx(new Request('https://a.example/settings/images/delete', { method: 'POST', body: form(picks, after) })));
+  };
+  // 예전 화면이 옛 주소로 보낸 요청
+  const postOld = async (picks) => {
     const { cleanImages } = await import('../site/src/settings.js');
-    return cleanImages(await ctx(new Request('https://a.example/settings/images', { method: 'POST', body })));
+    return cleanImages(await ctx(new Request('https://a.example/settings/images', { method: 'POST', body: form(picks) })));
   };
   const get = async (q = '', ua = '') => {
     const { cleanImages } = await import('../site/src/settings.js');
     return (await cleanImages(await ctx(new Request('https://a.example/settings/images' + q, { headers: ua ? { 'User-Agent': ua } : {} })))).text();
   };
-  return { store, deleted, use, post, get, hooks, db: DB.raw };
+  return { store, deleted, use, post, postOld, get, hooks, db: DB.raw };
 }
 
 test('사진 정리: 프로필·첫 화면·파비콘·표지에 쓰인 사진은 목록에 안 나옴', async () => {
@@ -1057,6 +1062,18 @@ test('사진 정리: 프로필·첫 화면·파비콘·표지에 쓰인 사진�
   s.db.prepare('INSERT INTO series_info (category, name, cover) VALUES (?, ?, ?)').run('c', 's', `/uploads/${k(4)}.jpg`);
   const listed = [...(await s.get()).matchAll(/name="pick" value="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(listed, [k(5)]);
+});
+
+test('사진 정리: 지우기 양식은 v1.5.2가 모르는 주소로 보내고, 옛 주소로 온 요청은 고른 것이 있어도 안 지움', async () => {
+  const k = '2026/01/01000000_aaaaabbbbb';
+  const s = await cleanSetup([k + '.jpg', k + '_t.webp']);
+  const html = await s.get();
+  assert.ok(html.includes('action="/settings/images/delete"') && !html.includes('action="/settings/images"'));
+  const r = await s.postOld([k]);
+  assert.equal(r.headers.get('Location'), '/settings/images?stale=1');
+  assert.deepEqual(s.deleted, []);
+  assert.equal(s.store.size, 2);
+  assert.ok((await s.get('?stale=1')).includes('「사진 정리」 페이지가 바뀌어 아무것도 지우지 않았습니다. 재시도해 주세요.'));
 });
 
 test('사진 정리: 아무것도 고르지 않으면 아무것도 안 지움', async () => {

@@ -981,11 +981,22 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   // ---------- 14. 사진 정리 화면 ----------
   await other.goto(B + '/settings/images');
   check('사진 정리 화면 열림', (await other.content()).includes('사진 정리'));
+  // 실제 서버: 선택 삭제는 새 주소, 옛 주소로 온 요청(예전 화면)은 지우지 않고 안내
+  {
+    await other.goto(B + '/settings');
+    const csrf = await other.$eval('input[name=csrf]', (e) => e.value);
+    const r1 = await other.request.post(B + '/settings/images/delete', { form: { csrf }, maxRedirects: 0 });
+    check('사진 정리: 새 주소로 지우기 요청을 받음', r1.status() === 303 && r1.headers().location === '/settings/images?deleted=0&bytes=0', r1.status() + ' ' + r1.headers().location);
+    const r2 = await other.request.post(B + '/settings/images', { form: { csrf }, maxRedirects: 0 });
+    check('사진 정리: 옛 주소로 온 요청은 지우지 않고 안내', r2.status() === 303 && r2.headers().location === '/settings/images?stale=1', r2.status() + ' ' + r2.headers().location);
+    await other.goto(B + '/settings/images?stale=1');
+    check('사진 정리: 옛 화면 안내 문구', (await other.content()).includes('「사진 정리」 페이지가 바뀌어 아무것도 지우지 않았습니다. 재시도해 주세요.'));
+  }
 
   // 사진 정리 화면 스크립트 (서버에 3일 지난 사진을 만들 수 없어 같은 꼴의 가짜 화면으로)
   {
     const n = ['2026/01/01000000_aaaaabbbbb', '2026/01/02000000_aaaaabbbbb', '2026/01/03000000_aaaaabbbbb', '2026/01/04000000_aaaaabbbbb'];
-    const page = `<!doctype html><meta charset="utf-8"><p data-draft-hint hidden>안내</p><form data-img-clean>
+    const page = `<!doctype html><meta charset="utf-8"><p data-draft-hint hidden>안내</p><form data-img-clean method="post" action="/__img-clean-done">
       <button type="button" data-pick-all hidden>모두 고르기</button>
       ${n.map((v) => `<label><input type="checkbox" name="pick" value="${v}"></label>`).join('')}
       <button type="submit" data-pick-submit>고른 사진 지우기</button></form><script src="/assets/site.js"></script>`;
@@ -1026,6 +1037,105 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
       JSON.stringify(said) === JSON.stringify(['선택한 사진 중 1장이 임시 저장글에 신규 추가되어 선택에서 제외했습니다. 「임시 저장」 표시를 확인한 뒤 다시 눌러 주세요.'])
       && (await checked()) === '[false,false,false,false]' && (await draft(3)) === '1'
       && await P.$eval('[data-pick-submit]', (e) => e.disabled && e.textContent === '고른 사진 지우기 (0장)'), JSON.stringify(said));
+    // 확인 창이 떠 있는 동안 다른 탭이 임시 저장 → 확인을 눌러도 보내지 않고 체크를 풀고 알림
+    const sent = [];
+    await P.route(B + '/__img-clean-done', (r) => { sent.push(r.request().postData()); r.fulfill({ contentType: 'text/html', body: 'done' }); });
+    await P.evaluate(() => ['10', '11'].forEach((k) => { localStorage.removeItem(`site-draft-${k}-time`); localStorage.removeItem(`site-draft-${k}-draft`); }));
+    await P.reload();
+    const P2 = await ic.newPage();
+    await P2.route(B + '/__blank', (r) => r.fulfill({ contentType: 'text/html', body: '' }));
+    await P2.goto(B + '/__blank');
+    await P.click('[data-pick-all]');
+    check('사진 정리: (반례 준비) 남은 2장 고름', (await checked()) === '[false,true,false,true]', await checked());
+    const said2 = [];
+    const onDialog2 = async (d) => {
+      said2.push(d.type() + ':' + d.message());
+      if (d.type() === 'confirm') {
+        await P2.evaluate((v) => { localStorage.setItem('site-draft-12-time', String(Date.now())); localStorage.setItem('site-draft-12-draft', `<img src="/uploads/${v}.png">`); }, n[1]);
+        await d.accept();
+      } else await d.dismiss();
+    };
+    P.on('dialog', onDialog2);
+    await P.click('[data-pick-submit]');
+    await P.waitForTimeout(500);
+    P.off('dialog', onDialog2);
+    check('사진 정리: 확인 창이 열린 사이 임시 저장되면 확인 뒤에도 보내지 않고 빼고 알림',
+      JSON.stringify(said2) === JSON.stringify(['confirm:고른 사진 2장을 지울까요? 되돌릴 수 없습니다.', 'alert:선택한 사진 중 1장이 임시 저장글에 신규 추가되어 선택에서 제외했습니다. 「임시 저장」 표시를 확인한 뒤 다시 눌러 주세요.'])
+      && !sent.length && (await checked()) === '[false,false,false,true]'
+      && await P.$eval('[data-pick-submit]', (e) => e.textContent === '고른 사진 지우기 (1장)'), JSON.stringify(said2) + ' sent=' + sent.length);
+    // 확인 창에서 취소 → 보내지 않음
+    P.once('dialog', (d) => d.dismiss());
+    await P.click('[data-pick-submit]');
+    await P.waitForTimeout(300);
+    check('사진 정리: 확인 창에서 취소하면 보내지 않음', !sent.length && (await checked()) === '[false,false,false,true]');
+    // 확인 뒤 기다리는 사이 체크를 풀고 다른 탭이 그 사진을 임시 저장 → 확인한 선택으로 되돌린 뒤 다시 읽어 걸러냄
+    const said3 = [];
+    const onDialog3 = async (d) => {
+      said3.push(d.type());
+      if (d.type() !== 'confirm') return d.dismiss();
+      await d.accept();
+      await P.$eval(`input[value="${n[3]}"]`, (e) => { e.checked = false; });
+      await P2.evaluate((v) => { localStorage.setItem('site-draft-13-time', String(Date.now())); localStorage.setItem('site-draft-13-draft', `<img src="/uploads/${v}.jpg">`); }, n[3]);
+    };
+    P.on('dialog', onDialog3);
+    await P.click('[data-pick-submit]');
+    await P.waitForTimeout(600);
+    P.off('dialog', onDialog3);
+    check('사진 정리: 확인 뒤 체크를 풀어도 그 사이 임시 저장된 사진은 걸러내고 알림',
+      JSON.stringify(said3) === '["confirm","alert"]' && !sent.length && (await checked()) === '[false,false,false,false]'
+      && await P.$eval('[data-pick-submit]', (e) => e.disabled && e.textContent === '고른 사진 지우기 (0장)'), JSON.stringify(said3) + ' sent=' + sent.length);
+    await P.evaluate(() => { localStorage.removeItem('site-draft-13-time'); localStorage.removeItem('site-draft-13-draft'); });
+    await P.reload();
+    await P.check(`input[value="${n[3]}"]`);
+    // 확인 뒤 기다리는 사이 확인한 사진이 임시 저장되고 「모두 고르기」를 눌러도: 되돌린 뒤 걸러내고 알림, 보내지 않음
+    // (다른 탭의 저장은 도착 시점이 들쭉날쭉해 같은 화면에서 저장해 순서를 고정)
+    const said5 = [];
+    const onDialog5 = async (d) => {
+      said5.push(d.type());
+      if (d.type() !== 'confirm') return d.dismiss();
+      await d.accept();
+      await P.evaluate((v) => {
+        localStorage.setItem('site-draft-14-time', String(Date.now()));
+        localStorage.setItem('site-draft-14-draft', `<img src="/uploads/${v}.jpg">`);
+        document.querySelector('[data-pick-all]').click();
+      }, n[3]);
+    };
+    P.on('dialog', onDialog5);
+    await P.click('[data-pick-submit]');
+    await P.waitForTimeout(600);
+    P.off('dialog', onDialog5);
+    const tagged = await P.$eval(`input[value="${n[3]}"]`, (e) => !e.checked && e.dataset.draft === '1' && !!e.parentNode.querySelector('.draft-tag')).catch(() => null);
+    check('사진 정리: 확인 뒤 기다리는 사이 임시 저장되고 모두 고르기를 눌러도 그 사진은 보내지 않고 알림',
+      JSON.stringify(said5) === '["confirm","alert"]' && !sent.length && tagged, `${JSON.stringify(said5)} sent=${sent.join('|')} tagged=${tagged}`);
+    sent.length = 0;
+    await P.evaluate(() => { localStorage.removeItem('site-draft-14-time'); localStorage.removeItem('site-draft-14-draft'); });
+    await P.goto(B + '/__img-clean');
+    await P.check(`input[value="${n[3]}"]`);
+    // 확인 뒤 기다리는 사이 체크·「모두 고르기」를 실제로 누르고 다시 눌러도: 버튼은 잠긴 채, 확인한 선택만, 확인 창·요청 1번
+    const said4 = [];
+    let during = null;
+    const onDialog4 = async (d) => {
+      said4.push(d.type());
+      if (d.type() !== 'confirm' || said4.length > 1) return d.type() === 'confirm' ? d.accept() : d.dismiss();
+      await d.accept();
+      during = await P.evaluate((v) => {
+        const btn = document.querySelector('[data-pick-submit]');
+        const box = (i) => document.querySelector(`input[value="${v[i]}"]`);
+        box(0).click(); box(3).click();
+        const a = btn.disabled;
+        document.querySelector('[data-pick-all]').click();
+        const b = btn.disabled;
+        btn.click();
+        return [a, b, btn.disabled];
+      }, n);
+    };
+    P.on('dialog', onDialog4);
+    await Promise.all([P.waitForURL(B + '/__img-clean-done').catch(() => {}), P.click('[data-pick-submit]')]);
+    await P.waitForTimeout(400);
+    P.off('dialog', onDialog4);
+    check('사진 정리: 확인 뒤 기다리는 사이 체크·모두 고르기를 눌러도 버튼은 잠긴 채, 확인한 사진만 1번 보냄',
+      JSON.stringify(during) === '[true,true,true]' && JSON.stringify(said4) === '["confirm"]' && sent.length === 1 && new URLSearchParams(sent[0]).getAll('pick').join() === n[3],
+      `${JSON.stringify(during)} ${JSON.stringify(said4)} ${sent.join('|')}`);
     await ic.close();
     // 저장소를 못 읽는 브라우저: 모두 고르기·안내를 숨김
     const bc = await b.newContext({ userAgent: UA }); const Q = await bc.newPage();

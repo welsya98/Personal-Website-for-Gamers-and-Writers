@@ -398,30 +398,38 @@ export async function settingsSave(c) {
 const CLEAN_PAGE = 100;
 const CLEAN_PAGE_PHONE = 30;
 
+const fmtSize = (n) => (n >= 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + 'MB'
+  : Math.max(1, Math.round(n / 1024)) + 'KB');
+async function bundlesNow(env) {
+  const all = new Set();
+  return unusedBundles(await findUnusedImages(env, all), all);
+}
+
+// 선택 삭제는 v1.5.2 이하가 모르는 주소로 받음
+// (되돌린 뒤나 배포가 퍼지는 동안 예전 코드가 받으면 404라 아무것도 안 지움. 예전 코드는 고른 것과 상관없이 전부 지움)
+export async function deletePickedImages(c) {
+  requireAdmin(c);
+  if (c.request.method !== 'POST') return redirect('/settings/images');
+  const f = await readForm(c);
+  await requireCsrf(c, f.get('csrf'));
+  const picked = new Set(f.getAll('pick'));
+  // 고른 묶음만, 지우기 직전에 다시 계산한 목록과 대조 (그 사이 글에 쓰인 사진은 빠짐)
+  const gone = picked.size ? (await bundlesNow(c.env)).filter((b) => picked.has(b.name)) : [];
+  await deleteImages(c.env, gone.flatMap((b) => b.keys));
+  const after = String(f.get('after') || '');
+  return redirect(`/settings/images?deleted=${gone.length}&bytes=${gone.reduce((a, b) => a + b.size, 0)}`
+    + (after ? '&after=' + encodeURIComponent(after) : ''));
+}
+
 export async function cleanImages(c) {
   requireAdmin(c);
-  const fmtSize = (n) => (n >= 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + 'MB'
-    : Math.max(1, Math.round(n / 1024)) + 'KB');
-  const bundlesNow = async () => {
-    const all = new Set();
-    return unusedBundles(await findUnusedImages(c.env, all), all);
-  };
-  if (c.request.method === 'POST') {
-    const f = await readForm(c);
-    await requireCsrf(c, f.get('csrf'));
-    const picked = new Set(f.getAll('pick'));
-    // 고른 묶음만, 지우기 직전에 다시 계산한 목록과 대조 (그 사이 글에 쓰인 사진은 빠짐)
-    const gone = picked.size ? (await bundlesNow()).filter((b) => picked.has(b.name)) : [];
-    await deleteImages(c.env, gone.flatMap((b) => b.keys));
-    const after = String(f.get('after') || '');
-    return redirect(`/settings/images?deleted=${gone.length}&bytes=${gone.reduce((a, b) => a + b.size, 0)}`
-      + (after ? '&after=' + encodeURIComponent(after) : ''));
-  }
+  // 예전 화면(「모두 지우기」)이 보낸 요청: 지우지 않음
+  if (c.request.method === 'POST') return redirect('/settings/images?stale=1');
   const deleted = parseInt(c.url.searchParams.get('deleted'), 10);
-  const done = deleted >= 0
-    ? `사진 ${deleted}장(${fmtSize(parseInt(c.url.searchParams.get('bytes'), 10) || 0)})을 지웠습니다.`
+  const done = c.url.searchParams.has('stale') ? '「사진 정리」 페이지가 바뀌어 아무것도 지우지 않았습니다. 재시도해 주세요.'
+    : deleted >= 0 ? `사진 ${deleted}장(${fmtSize(parseInt(c.url.searchParams.get('bytes'), 10) || 0)})을 지웠습니다.`
     : '';
-  const bundles = await bundlesNow();
+  const bundles = await bundlesNow(c.env);
   const total = bundles.reduce((a, b) => a + b.size, 0);
   const after = c.url.searchParams.get('after') || '';
   const from = after ? bundles.findIndex((b) => b.name > after) : 0;
@@ -440,7 +448,7 @@ export async function cleanImages(c) {
   ${!bundles.length ? `<p class="notice">정리할 사진이 없습니다.</p><p><a class="btn" href="/settings#manage">돌아가기</a></p>`
     : !shown.length ? `<p class="notice">더 이상 정리할 사진이 없습니다.</p><p class="actions"><a class="btn" href="/settings/images">처음으로</a><a class="btn" href="/settings#manage">돌아가기</a></p>` : `
   <p><b>사진 ${bundles.length}장</b> · ${fmtSize(total)} <span class="hint">(목록 썸네일 포함)</span>${bundles.length > per ? ` <span class="hint">· ${from + 1}~${from + shown.length}번째</span>` : ''}</p>
-  <form method="post" action="/settings/images" autocomplete="off" data-img-clean>
+  <form method="post" action="/settings/images/delete" autocomplete="off" data-img-clean>
     <input type="hidden" name="csrf" value="${h(c.csrf)}">
     <input type="hidden" name="after" value="${h(after)}">
     <p><button type="button" class="btn" data-pick-all hidden>모두 고르기</button></p>

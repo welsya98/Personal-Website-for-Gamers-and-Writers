@@ -708,9 +708,10 @@
     });
     return n;
   }
+  var sending = false;
   function update() {
     var n = boxes.filter(function (b) { return b.checked; }).length;
-    submit.disabled = n === 0;
+    submit.disabled = sending || n === 0;
     submit.textContent = '고른 사진 지우기 (' + n + '장)';
     submit.dataset.confirm = '고른 사진 ' + n + '장을 지울까요? 되돌릴 수 없습니다.';
   }
@@ -722,6 +723,7 @@
       all.hidden = false;
       // 화면을 연 뒤 다른 탭에서 임시 저장했을 수 있어 누를 때 다시 읽음
       all.addEventListener('click', function () {
+        if (sending) return;
         var now = drafts();
         if (!now) return;
         mark(now);
@@ -730,14 +732,30 @@
       });
     }
   }
-  // 지우기 직전에도 다시 읽음 (문서 전체의 확인 창보다 먼저 실행됨)
-  form.addEventListener('submit', function (e) {
+  // 임시 저장을 다시 읽어 새로 표시가 붙은 칸이 있으면 알리고 false
+  function recheck() {
     var now = drafts();
     var n = now ? mark(now) : 0;
-    if (!n) return;
-    e.preventDefault(); e.stopPropagation();
+    if (!n) return true;
     update();
     alert('선택한 사진 중 ' + n + '장이 임시 저장글에 신규 추가되어 선택에서 제외했습니다. 「임시 저장」 표시를 확인한 뒤 다시 눌러 주세요.');
+    return false;
+  }
+  // 확인 창은 이 화면이 직접 띄움 (창이 떠 있는 사이 다른 탭이 임시 저장할 수 있어 확인 뒤에도 다시 읽음)
+  // 다른 탭의 저장은 이 화면에 비동기로 반영되므로 잠깐 기다렸다가 읽음
+  form.addEventListener('submit', function (e) {
+    e.preventDefault(); e.stopPropagation();
+    if (sending || !recheck() || !window.confirm(submit.dataset.confirm)) return;
+    // 확인한 순간의 선택을 보냄 (기다리는 사이 바뀐 체크는 되돌린 뒤 다시 읽음)
+    var ok = boxes.filter(function (b) { return b.checked; });
+    sending = true;
+    submit.disabled = true;
+    setTimeout(function () {
+      boxes.forEach(function (b) { b.checked = ok.indexOf(b) >= 0; });
+      if (recheck()) return form.submit();
+      sending = false;
+      update();
+    }, 100);
   });
   form.addEventListener('change', update);
   update();
