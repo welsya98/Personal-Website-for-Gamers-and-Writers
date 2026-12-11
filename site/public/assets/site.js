@@ -727,7 +727,10 @@
         var now = drafts();
         if (!now) return;
         mark(now);
-        boxes.forEach(function (b) { if (!b.dataset.draft) b.checked = true; });
+        // 고를 수 있는 칸이 모두 체크돼 있으면 모두 풂, 아니면 모두 체크
+        var free = boxes.filter(function (b) { return !b.dataset.draft; });
+        var on = free.some(function (b) { return !b.checked; });
+        boxes.forEach(function (b) { if (on ? !b.dataset.draft : true) b.checked = on; });
         update();
       });
     }

@@ -1020,12 +1020,28 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     check('사진 정리: 버튼·확인 창 장수', await P.$eval('[data-pick-submit]', (e) => !e.disabled && e.textContent === '고른 사진 지우기 (2장)' && e.dataset.confirm === '고른 사진 2장을 지울까요? 되돌릴 수 없습니다.'));
     const save = (k, v) => P.evaluate(([k, v]) => { localStorage.setItem(`site-draft-${k}-time`, String(Date.now())); localStorage.setItem(`site-draft-${k}-draft`, `<img src="/uploads/${v}_t.webp">`); }, [k, v]);
     const checked = () => P.$$eval('input[name=pick]', (xs) => JSON.stringify(xs.map((x) => x.checked)));
-    // 고른 뒤 다른 탭에서 임시 저장 → 모두 고르기를 다시 누르면 그 칸의 체크를 풂
+    // 고를 수 있는 칸이 모두 체크된 채 다시 누르면 모두 풂 (직접 체크한 임시 저장 칸도)
+    await P.check(`input[value="${n[0]}"]`);
+    await P.click('[data-pick-all]');
+    check('사진 정리: 모두 체크된 채 다시 누른 모두 고르기는 모두 풂', (await checked()) === '[false,false,false,false]'
+      && await P.$eval('[data-pick-submit]', (e) => e.disabled && e.textContent === '고른 사진 지우기 (0장)'), await checked());
+    await P.click('[data-pick-all]');
+    check('사진 정리: 하나도 없을 때 누르면 모두 고름', (await checked()) === '[false,true,false,true]', await checked());
+    await P.uncheck(`input[value="${n[1]}"]`);
+    await P.click('[data-pick-all]');
+    check('사진 정리: 일부만 체크됐을 때 누르면 모두 고름', (await checked()) === '[false,true,false,true]'
+      && await P.$eval('[data-pick-submit]', (e) => e.textContent === '고른 사진 지우기 (2장)'), await checked());
+    // 안 고른 칸이 다른 탭에서 임시 저장 → 다시 읽은 뒤엔 남은 칸이 모두 체크돼 있으니 모두 풂
+    await P.uncheck(`input[value="${n[1]}"]`);
     await save(10, n[1]);
     await P.click('[data-pick-all]');
-    check('사진 정리: 다시 누른 모두 고르기는 새로 임시 저장된 사진의 체크를 풂', (await checked()) === '[false,false,false,true]' && (await draft(1)) === '1'
+    check('사진 정리: 모두 고르기는 임시 저장을 다시 읽은 뒤 모두 체크됐는지 판단', (await checked()) === '[false,false,false,false]' && (await draft(1)) === '1', await checked());
+    await P.click('[data-pick-all]');
+    check('사진 정리: 새로 임시 저장된 칸은 빼고 고름', (await checked()) === '[false,false,false,true]'
       && await P.$eval('[data-pick-submit]', (e) => e.textContent === '고른 사진 지우기 (1장)'), await checked());
     // 고른 뒤 다른 탭에서 임시 저장 → 바로 지우기: 멈추고 체크를 풀고 알림
+    for (const v of n.slice(0, 3)) await P.uncheck(`input[value="${v}"]`);
+    await P.check(`input[value="${n[3]}"]`);
     await save(11, n[3]);
     const said = [];
     const onDialog = (d) => { said.push(d.message()); d.dismiss(); };
@@ -1144,6 +1160,21 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await Q.goto(B + '/__img-clean');
     check('사진 정리: 저장소를 못 읽으면 모두 고르기·안내 숨김', !(await Q.isVisible('[data-pick-all]')) && !(await Q.isVisible('[data-draft-hint]')));
     await bc.close();
+    // 모든 칸이 임시 저장: 직접 체크한 칸이 있어도 모두 고르기를 누르면 모두 풂
+    const ac = await b.newContext({ userAgent: UA }); const A = await ac.newPage(); watch(A, 'img-clean-all-draft');
+    await A.route(B + '/__img-clean', (r) => r.fulfill({ contentType: 'text/html', body: page }));
+    await A.addInitScript((v) => {
+      localStorage.setItem('site-draft-all-time', String(Date.now()));
+      localStorage.setItem('site-draft-all-draft', v.map((x) => `<img src="/uploads/${x}.jpg">`).join(''));
+    }, n);
+    await A.goto(B + '/__img-clean');
+    await A.check(`input[value="${n[0]}"]`); await A.check(`input[value="${n[2]}"]`);
+    const before = await A.$$eval('input[name=pick]', (xs) => xs.map((x) => x.checked + ':' + (x.dataset.draft || '')).join());
+    await A.click('[data-pick-all]');
+    const after = await A.$$eval('input[name=pick]', (xs) => JSON.stringify(xs.map((x) => x.checked)));
+    check('사진 정리: 모든 칸이 임시 저장이면 모두 고르기는 모두 풂', before === 'true:1,false:1,true:1,false:1' && after === '[false,false,false,false]'
+      && await A.$eval('[data-pick-submit]', (e) => e.disabled && e.textContent === '고른 사진 지우기 (0장)'), before + ' ' + after);
+    await ac.close();
   }
 
   // ---------- 15. 휴대폰 화면 가로 넘침 (320px·390px) ----------
