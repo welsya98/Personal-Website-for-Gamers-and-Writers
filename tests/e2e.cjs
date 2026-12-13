@@ -986,7 +986,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await other.goto(B + '/settings');
     const csrf = await other.$eval('input[name=csrf]', (e) => e.value);
     const r1 = await other.request.post(B + '/settings/images/delete', { form: { csrf }, maxRedirects: 0 });
-    check('사진 정리: 새 주소로 지우기 요청을 받음', r1.status() === 303 && r1.headers().location === '/settings/images?deleted=0&bytes=0', r1.status() + ' ' + r1.headers().location);
+    check('사진 정리: 새 주소로 지우기 요청을 받음', r1.status() === 303 && r1.headers().location === '/settings/images?deleted=0&picked=0&bytes=0', r1.status() + ' ' + r1.headers().location);
     const r2 = await other.request.post(B + '/settings/images', { form: { csrf }, maxRedirects: 0 });
     check('사진 정리: 옛 주소로 온 요청은 지우지 않고 안내', r2.status() === 303 && r2.headers().location === '/settings/images?stale=1', r2.status() + ' ' + r2.headers().location);
     await other.goto(B + '/settings/images?stale=1');

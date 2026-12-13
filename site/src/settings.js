@@ -417,7 +417,7 @@ export async function deletePickedImages(c) {
   const gone = picked.size ? (await bundlesNow(c.env)).filter((b) => picked.has(b.name)) : [];
   await deleteImages(c.env, gone.flatMap((b) => b.keys));
   const after = String(f.get('after') || '');
-  return redirect(`/settings/images?deleted=${gone.length}&bytes=${gone.reduce((a, b) => a + b.size, 0)}`
+  return redirect(`/settings/images?deleted=${gone.length}&picked=${picked.size}&bytes=${gone.reduce((a, b) => a + b.size, 0)}`
     + (after ? '&after=' + encodeURIComponent(after) : ''));
 }
 
@@ -425,14 +425,19 @@ export async function cleanImages(c) {
   requireAdmin(c);
   // 예전 화면(「모두 지우기」)이 보낸 요청: 지우지 않음
   if (c.request.method === 'POST') return redirect('/settings/images?stale=1');
-  const deleted = parseInt(c.url.searchParams.get('deleted'), 10);
+  const num = (k) => { const v = c.url.searchParams.get(k) || ''; return /^\d{1,9}$/.test(v) ? Number(v) : -1; };
+  const deleted = num('deleted');
+  const skipped = deleted >= 0 ? num('picked') - deleted : 0;
   const done = c.url.searchParams.has('stale') ? '「사진 정리」 페이지가 바뀌어 아무것도 지우지 않았습니다. 재시도해 주세요.'
     : deleted >= 0 ? `사진 ${deleted}장(${fmtSize(parseInt(c.url.searchParams.get('bytes'), 10) || 0)})을 지웠습니다.`
     : '';
+  const failed = skipped >= 1 ? `선택한 사진 중 ${skipped}장은 글에 쓰이거나, 이미 지워져 지우지 못했습니다.` : '';
   const bundles = await bundlesNow(c.env);
   const total = bundles.reduce((a, b) => a + b.size, 0);
-  const after = c.url.searchParams.get('after') || '';
-  const from = after ? bundles.findIndex((b) => b.name > after) : 0;
+  let after = c.url.searchParams.get('after') || '';
+  let from = after ? bundles.findIndex((b) => b.name > after) : 0;
+  // 지우고 돌아온 쪽이 비었으면 첫 쪽
+  if (from < 0 && deleted >= 0) { after = ''; from = 0; }
   // 휴대폰은 한 쪽을 짧게 (지우기 버튼까지 덜 내려가게)
   const per = /Mobi/i.test(c.request.headers.get('User-Agent') || '') ? CLEAN_PAGE_PHONE : CLEAN_PAGE;
   const shown = from < 0 ? [] : bundles.slice(from, from + per);
@@ -442,7 +447,8 @@ export async function cleanImages(c) {
 
   const body = `<div class="form-page settings-page">
   <h1>사진 정리</h1>
-  ${done ? `<p class="notice">${h(done)}</p>` : ''}
+  ${done && !(deleted === 0 && failed) ? `<p class="notice">${h(done)}</p>` : ''}
+  ${failed ? `<p class="notice">${h(failed)}</p>` : ''}
   <p class="hint">어느 글·프로필 페이지에서도 쓰지 않는 사진입니다. 등록하지 않고 임시 저장된 글의 첨부 사진도 포함됩니다. 삭제할 사진을 선택해 주세요.</p>
   <p class="hint" data-draft-hint hidden>임시 저장된 글의 첨부 사진에는 「임시 저장」 표시가 붙습니다. (브라우저 저장)</p>
   ${!bundles.length ? `<p class="notice">정리할 사진이 없습니다.</p><p><a class="btn" href="/settings#manage">돌아가기</a></p>`
