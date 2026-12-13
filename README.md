@@ -329,8 +329,9 @@ DELETE FROM settings WHERE k='admin_hash'
 ### 버전 업데이트에 실패했어요
 사이트는 예전 버전 그대로이니 안심하세요. 알림 메시지에 따라 다른 원인이 존재합니다.
 - **API 토큰이 맞지 않거나 권한이 부족합니다**: 토큰을 지웠거나, 기한이 만료되었거나, 권한 설정이 잘못되었습니다.
-<br>업데이트용 API 토큰(**권한은 `Workers Scripts` · `Edit` 하나**)을 새로 만든 뒤, [대시보드](https://dash.cloudflare.com/) 내의 **`이름` Worker** → **설정** → **변수 및 비밀**에서 `CF_API_TOKEN`의 값을 새로운 토큰으로 바꿔 주세요.
-👉 [업데이트용 API 토큰 만들기](https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%5D&name=%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A%B8%EC%9A%A9%20API%20%ED%86%A0%ED%81%B0)를 누르면 `Workers Scripts` · `Edit` 하나만 체크된 화면이 열립니다.
+
+> 업데이트용 API 토큰(**권한은 `Workers Scripts` · `Edit` 하나**)을 새로 만든 뒤, [대시보드](https://dash.cloudflare.com/) 내의 **`이름` Worker** → **설정** → **변수 및 비밀**에서 `CF_API_TOKEN`의 값을 새로운 토큰으로 바꿔 주세요.
+<br>👉 [업데이트용 API 토큰 만들기](https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%5D&name=%EC%97%85%EB%8D%B0%EC%9D%B4%ED%8A%B8%EC%9A%A9%20API%20%ED%86%A0%ED%81%B0)를 누르면 `Workers Scripts` · `Edit` 하나만 체크된 화면이 열립니다.
 - **서명이 맞지 않아 설치하지 않습니다**: 제작자가 만든 파일이 아닐 수 있습니다. **절대로** 설치하지 말고 제작자에게 알려 주세요.
 - **GitHub·Cloudflare에 연결하지 못했습니다**: 일시적인 문제입니다. 잠시 후 다시 시도하세요.
 <br>
