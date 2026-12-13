@@ -29,7 +29,7 @@ const SETTINGS_TABS = [['design', '디자인'], ['profile', '프로필'], ['cate
 const DESIGN_SUBS = [['sitename', '사이트 이름'], ['corner', '모서리 장식'], ['favicon', '파비콘'], ['accent', '포인트 색상']];
 const MANAGE_SUBS = [['images', '사진 정리'], ['security', '보안'], ['update', '업데이트']];
 
-const CATS_STALE_MSG = '다른 창에서 카테고리가 바뀌었습니다. 아래는 지금의 카테고리 목록입니다. 카테고리를 다시 확인한 뒤 저장하세요. (다른 설정은 이 창에서 고친 그대로입니다)';
+const CATS_STALE_MSG = '다른 창에서 카테고리가 수정되었습니다. 아래는 현재 카테고리 목록입니다. 확인한 뒤 다시 저장해 주세요. (카테고리 외 설정은 이 창에서 수정한 그대로입니다)';
 // 카테고리 설정의 지문 (화면을 연 뒤 다른 창에서 바뀌었는지 비교용)
 const catsBase = (raw) => {
   let x = 0x811c9dc5;
@@ -58,7 +58,7 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
           <button type="button" class="icon-btn sm" data-act="up" aria-label="위로">▲</button>
           <button type="button" class="icon-btn sm" data-act="down" aria-label="아래로">▼</button>
         </span>
-        <input type="text" class="cat-name" value="${h(x.name)}" maxlength="30" required pattern=".*\\S.*" title="카테고리 이름을 입력하세요 (공백만은 안 됩니다)" aria-label="카테고리 이름">
+        <input type="text" class="cat-name" value="${h(x.name)}" maxlength="30" required pattern=".*\\S.*" title="카테고리 이름을 입력하세요. (공백만 입력할 수 없습니다)" aria-label="카테고리 이름">
         <span class="cat-opts">
           <label class="check"><input type="checkbox" class="cat-game" ${x.game ? 'checked' : ''}> 게임 정보</label>
           <label class="check"><input type="checkbox" class="cat-novel" ${x.novel ? 'checked' : ''}> 소설 연재</label>
@@ -86,7 +86,7 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
       <label>사이트 제목
         <input type="text" name="site_title" value="${h(s.title)}" maxlength="60" required>
       </label>
-      <label>사이트 설명 <small>검색 결과·링크 미리보기에 쓰입니다</small>
+      <label>사이트 설명 <small>검색 결과·링크 미리보기에 쓰입니다.</small>
         <input type="text" name="site_desc" value="${h(s.desc)}" maxlength="160">
       </label>
     </div>
@@ -101,8 +101,8 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
     <div class="sub-panel" id="subpanel-sitename" role="tabpanel" aria-labelledby="sub-sitename" data-subpanel="sitename">
     <section class="set-group" id="site-name">
       <h2 class="nojs-only">사이트 이름</h2>
-      <p class="hint">화면 맨 위 헤더에 나오는 사이트 이름의 모양입니다. 이름 자체는 맨 위 <b>사이트 제목</b>에서 바꿉니다.</p>
-      <label>사이트 이름 정렬 <small>헤더 안에 나오는 사이트 이름의 가로 위치</small>
+      <p class="hint">헤더에 표시되는 사이트 이름의 모양입니다. 이름은 맨 위 <b>사이트 제목</b>에서 변경합니다.</p>
+      <label>사이트 이름 정렬
         <select name="title_align">
           ${opt('left', s.titleAlign, '왼쪽')}${opt('center', s.titleAlign, '가운데')}${opt('right', s.titleAlign, '오른쪽')}
         </select>
@@ -120,8 +120,7 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
         </select>
       </div>
       <p class="tf-sample${titleFontClass(s.titleFont, s.titleBold, s.titleWave, s.titleWaveColor)}" data-tf-sample aria-label="사이트 이름 미리보기"><em data-tf-text>${h(s.title)}</em></p>
-      <p class="hint">나눔손글씨는 굵은 글꼴이 따로 없어, 굵게를 켜면 브라우저가 획을 두껍게 그려서 표현합니다.<br>
-        바꾼 뒤 아래 <b>저장</b>을 눌러야 사이트에 적용됩니다.</p>
+      <p class="hint">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
     </section>
     </div>
 
@@ -134,34 +133,34 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
         <span class="corner-box"><img src="/assets/header/transparent.png?v=${ASSET_VER}" alt="" width="100" height="100"><small>라이트 모드</small></span>
         <span class="corner-box dark"><img src="/assets/header/dark.png?v=${ASSET_VER}" alt="" width="100" height="100"><small>다크 모드</small></span>
       </div>
-      <p class="hint">바꾼 뒤 아래 <b>저장</b>을 눌러야 사이트에 적용됩니다.</p>
+      <p class="hint">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
     </section>
     </div>
 
     <div class="sub-panel" id="subpanel-favicon" role="tabpanel" aria-labelledby="sub-favicon" data-subpanel="favicon">
     <section class="set-group" id="favicon">
       <h2 class="nojs-only">파비콘</h2>
-      <p class="hint">브라우저 탭·즐겨찾기·휴대폰 홈 화면에 나오는 작은 사이트 아이콘입니다. 정사각형 그림이 가장 잘 어울리고,
-        아니면 가운데를 정사각형으로 잘라 씁니다. 올릴 때 192×192 PNG로 바꾸며 투명 배경은 그대로 남습니다.</p>
+      <p class="hint">브라우저 탭·즐겨찾기·휴대폰 홈 화면 등에 표시되는 아이콘입니다. 정사각형이 아닌 이미지는 가운데를 잘라 등록합니다.
+        192x192 PNG(투명 배경 유지)로 변환되며, 192px 이상의 이미지가 가장 선명합니다.</p>
       <input type="hidden" name="favicon" value="${h(s.favicon || '')}">
       <div class="fav-preview" data-fav-preview>
         <span class="fav-tab"><img src="${h(s.favicon)}" alt="" width="16" height="16" data-fav-img ${s.favicon ? '' : 'hidden'}><span>${h(c.site.title)}</span></span>
         <img class="fav-big" src="${h(s.favicon)}" alt="파비콘 미리보기" width="64" height="64" data-fav-img ${s.favicon ? '' : 'hidden'}>
-        <span class="hint" data-fav-default ${s.favicon ? 'hidden' : ''}>아직 파비콘이 없습니다. 올리기 전에는 탭에 아이콘이 나오지 않습니다.</span>
+        <span class="hint" data-fav-default ${s.favicon ? 'hidden' : ''}>등록된 파비콘이 없습니다.</span>
       </div>
       <div class="cmt-row">
-        <label class="btn sm">${s.favicon ? '다른 그림으로 바꾸기' : '그림 고르기'}<input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" data-fav-file hidden></label>
-        <button type="button" class="btn sm danger" data-fav-clear ${s.favicon ? '' : 'hidden'}>파비콘 지우기</button>
+        <label class="btn sm">이미지 업로드<input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" data-fav-file hidden></label>
+        <button type="button" class="btn sm danger" data-fav-clear ${s.favicon ? '' : 'hidden'}>파비콘 삭제</button>
         <span class="hint" data-fav-status></span>
       </div>
-      <p class="hint">바꾼 뒤에도 브라우저가 예전 아이콘을 한동안 기억할 수 있습니다. 바로 안 바뀌면 새로고침하거나 탭을 새로 여세요.</p>
+      <p class="hint">변경 뒤 브라우저에 예전 아이콘이 남을 수 있습니다. 바로 바뀌지 않으면 새로고침하거나 새 탭으로 접속해 주세요.</p>
     </section>
     </div>
 
     <div class="sub-panel" id="subpanel-accent" role="tabpanel" aria-labelledby="sub-accent" data-subpanel="accent">
     <section class="set-group" id="accent-color">
       <h2 class="nojs-only">포인트 색상</h2>
-      <p class="hint">프로필 버튼, 지금 보고 있는 카테고리, 글 수, 댓글 수, 링크 등 사이트 곳곳의 강조 색입니다. 사이트 이름의 물결 밑줄도 기본은 이 색입니다. 다크 모드에서는 같은 색을 조금 밝게 씁니다.</p>
+      <p class="hint">카테고리 이름·글 수·링크 등 사이트 곳곳에 적용되는 강조 색입니다. 다크 모드에서는 조금 더 밝게 표시됩니다.</p>
       ${colorField('accent_color', s.accentColor || DEFAULT_ACCENT, DEFAULT_ACCENT)}
     </section>
     </div>
@@ -170,12 +169,12 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
     <div class="tab-panel" id="panel-profile" role="tabpanel" aria-labelledby="tab-profile" data-panel="profile">
     <section class="set-group">
       <h2 class="nojs-only">프로필 페이지</h2>
-      <label class="check"><input type="checkbox" name="profile_enabled" value="1" ${s.profileEnabled ? 'checked' : ''}> 카테고리 위에 프로필 메뉴 표시</label>
+      <label class="check"><input type="checkbox" name="profile_enabled" value="1" ${s.profileEnabled ? 'checked' : ''}> 카테고리 위 프로필 메뉴 표시</label>
       <label>메뉴 이름
         <input type="text" name="profile_label" value="${h(s.profileLabel)}" maxlength="20" placeholder="프로필">
       </label>
       <p class="hint">프로필 페이지의 모든 항목이 비어 있으면 방문자에게는 프로필 메뉴 버튼이 보이지 않습니다. 관리자에게는 항시 보입니다.</p>
-      <p class="hint">프로필 페이지의 내용은 <a href="/about">프로필 페이지</a> 오른쪽 위의 <b>프로필 페이지 편집</b> 버튼으로 고칩니다.</p>
+      <p class="hint">프로필 내용은 <a href="/about">프로필 페이지</a> 오른쪽 상단의 <b>「프로필 페이지 편집」</b> 버튼으로 수정합니다.</p>
     </section>
     </div>
 
@@ -188,12 +187,12 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
       <ul class="cat-list" id="cat-list" data-removed="${s.removed || 0}" data-move="${Number.isInteger(s.moveTo) ? s.moveTo : ''}">${rows}
       </ul>
       <button type="button" class="btn" id="cat-add">+ 카테고리 추가</button>
-      <p class="hint"><b>게임 정보</b>에 체크한 카테고리는 글쓰기에서 게임명·플랫폼·플레이 시간·평점 입력란이 나옵니다.<br>
-        <b>소설 연재</b>에 체크한 카테고리는 작품 목록 → 목차 → 회차 읽기 화면으로 바뀌고, 글쓰기에서 작품명·화수를 입력합니다.</p>
-      <label id="move-wrap">글이 있는 카테고리를 삭제하면, 그 글을 옮길 카테고리
+      <p class="hint"><b>게임 정보</b>에 체크한 카테고리는 글 작성 시 게임명·플랫폼·플레이 시간·평점을 입력할 수 있습니다.<br>
+        <b>소설 연재</b>에 체크한 카테고리는 작품 목록 → 목차 → 회차 순으로 표시되며, 글 작성 시 작품명·화수를 입력할 수 있습니다.</p>
+      <label id="move-wrap">카테고리 삭제 시 글을 옮길 곳
         <select name="move_to" id="move-to"></select>
       </label>
-      ${orphan ? `<p class="hint orphan-note">어느 카테고리에도 속하지 않은 글이 ${orphan}개 있습니다. 저장하면 위에서 고른 카테고리로 옮겨집니다.</p>` : ''}
+      ${orphan ? `<p class="hint orphan-note">카테고리가 없는 글이 ${orphan}개 있습니다. 저장하면 위에서 선택한 카테고리로 옮겨집니다.</p>` : ''}
     </section>
     </div>
 
@@ -208,7 +207,7 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
   <div class="sub-panel" id="subpanel-images" role="tabpanel" aria-labelledby="sub-images" data-subpanel="images">
   <section class="set-group" id="images">
     <h2 class="nojs-only">사진 정리</h2>
-    <p class="hint">글을 지우거나 본문에서 뺀 사진도 저장소(R2)에는 남아 있습니다. 어느 글·프로필 페이지에서도 쓰지 않는 사진을 찾아 지울 수 있습니다.</p>
+    <p class="hint">게시물을 삭제하거나 본문에서 뺀 사진도 저장소(R2)에는 남습니다. 어느 페이지에서도 쓰지 않는 사진을 찾아 삭제할 수 있습니다.</p>
     <p><a class="btn" href="/settings/images">안 쓰는 사진 찾기</a></p>
   </section>
   </div>
@@ -224,20 +223,18 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
   <div class="sub-panel" id="subpanel-security" role="tabpanel" aria-labelledby="sub-security" data-subpanel="security">
   <section class="set-group" id="security">
     <h2 class="nojs-only">보안</h2>
-    ${c.url.searchParams.has('loggedout') ? '<p class="notice">다른 모든 기기에서 로그아웃했습니다. 이 기기는 로그인 상태가 유지됩니다.</p>' : ''}
-    <p class="hint">지금 보고 있는 이 브라우저에서만 로그아웃하려면 <b>톱니바퀴</b>를 눌러 아래에 펼쳐지는 <b>문</b> 아이콘을 누르세요. 아래 버튼은 PC방·다른 사람 기기 등에서 로그인해 두고 잊었을 때 사용하세요.</p>
+    ${c.url.searchParams.has('loggedout') ? '<p class="notice">다른 모든 기기에서 로그아웃되었습니다. 이 기기는 로그인 상태가 유지됩니다.</p>' : ''}
+    <p class="hint">PC방·타인의 기기 등에서 로그인해 두고 잊었을 때 사용해 주세요.</p>
     <noscript><form method="post" action="/logout" class="logout-all"><input type="hidden" name="csrf" value="${h(c.csrf)}"><button type="submit" class="btn">이 브라우저에서만 로그아웃</button></form></noscript>
     <form method="post" action="/settings/logout-all" class="logout-all">
       <input type="hidden" name="csrf" value="${h(c.csrf)}">
-      <button type="submit" class="btn" name="keep_this" value="1" data-confirm="이 기기를 뺀 다른 모든 기기에서 로그아웃할까요?">다른 모든 기기에서 로그아웃</button>
-      <button type="submit" class="btn danger" name="keep_this" value="0" data-confirm="이 기기를 포함해 모든 기기에서 로그아웃할까요?">이 기기 포함 모두 로그아웃</button>
+      <button type="submit" class="btn" name="keep_this" value="1" data-confirm="이 기기를 제외한 다른 모든 기기에서 로그아웃하시겠습니까?">다른 모든 기기에서 로그아웃</button>
+      <button type="submit" class="btn danger" name="keep_this" value="0" data-confirm="이 기기를 포함한 모든 기기에서 로그아웃하시겠습니까?">이 기기 포함 모두 로그아웃</button>
     </form>
-    <p class="hint">· 다른 모든 기기: 이 기기만 남기고 전부 로그아웃<br>
-      · 이 기기 포함 모두: 지금까지 로그인한 모든 기기 로그아웃</p>
   </section>
   <section class="set-group" id="password">
     <h2>비밀번호 변경</h2>
-    ${c.url.searchParams.has('pwchanged') ? '<p class="notice">비밀번호를 바꿨습니다. 다른 기기의 로그인은 모두 끊겼고, 이 기기는 로그인 상태가 유지됩니다.</p>' : ''}
+    ${c.url.searchParams.has('pwchanged') ? '<p class="notice">비밀번호를 변경했습니다. 다른 기기는 모두 로그아웃되었고, 이 기기는 로그인 상태가 유지됩니다.</p>' : ''}
     ${pwError(c.url.searchParams.get('pwerr')) ? `<p class="error">${pwError(c.url.searchParams.get('pwerr'))}</p>` : ''}
     <form method="post" action="/settings/password" class="stack pw-form">
       <input type="hidden" name="csrf" value="${h(c.csrf)}">
@@ -252,8 +249,8 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
       </label>
       <div><button type="submit" class="btn">비밀번호 변경</button></div>
     </form>
-    <p class="hint">비밀번호를 바꾸면 보안을 위해 다른 모든 기기의 로그인이 끊기고, 지금 이 기기만 로그인 상태가 유지됩니다.
-      현재 비밀번호를 틀리면 로그인 화면과 같은 시도 제한(10분 안에 5번)이 적용됩니다.</p>
+    <p class="hint">비밀번호 변경 시 다른 모든 기기가 로그아웃되고, 이 기기만 로그인 상태가 유지됩니다.
+      현재 비밀번호를 10분 안에 5번 틀릴 시 10분 동안 변경할 수 없습니다.</p>
   </section>
   </div>
   </div>
@@ -275,7 +272,7 @@ export async function settingsSave(c) {
   const errors = [];
   let input = [];
   try { input = JSON.parse(String(f.get('categories_json') || '[]')); } catch { input = null; }
-  if (!Array.isArray(input)) { errors.push('카테고리 정보를 읽지 못했습니다. 페이지를 새로고침한 뒤 다시 시도하세요.'); input = []; }
+  if (!Array.isArray(input)) { errors.push('카테고리 정보를 읽지 못했습니다. 페이지를 새로고침한 뒤 다시 시도해 주세요.'); input = []; }
 
   const CODE_KEY = /^c[0-9a-f]{8}$/;
   const used = new Set();
@@ -321,7 +318,7 @@ export async function settingsSave(c) {
     tab: SETTINGS_TABS.some(([k]) => k === f.get('tab')) ? String(f.get('tab')) : 'design',
   };
   if (String(f.get('accent_color') || '').trim() && !form.accentColor)
-    errors.push('포인트 색상 코드는 #7044C4 처럼 # 뒤에 6자리(0~9, A~F)로 입력하세요.');
+    errors.push('색상 코드는 #7044C4처럼 HEX 형식으로 입력해 주세요. (# 뒤에 숫자 0~9·영문 A~F 6자리)');
   if (!form.title) errors.push('사이트 제목을 입력하세요.');
   // 다른 창에서 카테고리가 바뀌었으면 지금 목록으로 다시 고르게 함 (새 카테고리의 글이 옮겨지지 않게)
   const catsStale = f.has('cats_base') && String(f.get('cats_base')) !== catsBase(c.site.categoriesRaw);
@@ -430,7 +427,7 @@ export async function cleanImages(c) {
   const skipped = deleted >= 0 ? num('picked') - deleted : 0;
   const done = c.url.searchParams.has('stale') ? '「사진 정리」 페이지가 바뀌어 아무것도 지우지 않았습니다. 재시도해 주세요.'
     : deleted === 0 && num('picked') === 0 ? '선택한 사진이 없습니다.'
-    : deleted >= 0 ? `사진 ${deleted}장(${fmtSize(parseInt(c.url.searchParams.get('bytes'), 10) || 0)})을 지웠습니다.`
+    : deleted >= 0 ? `사진 ${deleted}장(${fmtSize(parseInt(c.url.searchParams.get('bytes'), 10) || 0)})을 삭제했습니다.`
     : '';
   const failed = skipped >= 1 ? `선택한 사진 중 ${skipped}장은 글에 쓰이거나, 이미 지워져 지우지 못했습니다.` : '';
   const bundles = await bundlesNow(c.env);
@@ -450,7 +447,7 @@ export async function cleanImages(c) {
   <h1>사진 정리</h1>
   ${done && !(deleted === 0 && failed) ? `<p class="notice">${h(done)}</p>` : ''}
   ${failed ? `<p class="notice">${h(failed)}</p>` : ''}
-  <p class="hint">어느 글·프로필 페이지에서도 쓰지 않는 사진입니다. 등록하지 않고 임시 저장된 글의 첨부 사진도 포함됩니다. 삭제할 사진을 선택해 주세요.</p>
+  <p class="hint">어느 페이지에서도 쓰지 않는 사진입니다. 임시 저장글의 첨부 사진도 포함됩니다. 삭제할 사진을 선택해 주세요.</p>
   <p class="hint" data-draft-hint hidden>임시 저장된 글의 첨부 사진에는 「임시 저장」 표시가 붙습니다. (브라우저 저장)</p>
   ${!bundles.length ? `<p class="notice">정리할 사진이 없습니다.</p><p><a class="btn" href="/settings#manage">돌아가기</a></p>`
     : !shown.length ? `<p class="notice">더 이상 정리할 사진이 없습니다.</p><p class="actions"><a class="btn" href="/settings/images">처음으로</a><a class="btn" href="/settings#manage">돌아가기</a></p>` : `

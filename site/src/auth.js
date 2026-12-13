@@ -23,7 +23,7 @@ export async function login(c) {
     next = safeNext(f.get('next'));
     if (!sameOrigin(c.request)) throw new HttpError(400, '잘못된 요청입니다.');
     // DB 에 닿기 전에 거름 (잠긴 뒤 계속 보내 D1 쓰기 한도를 쓰지 못하게)
-    if (tooOften('login', c.request, 20)) throw new HttpError(429, '로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.');
+    if (tooOften('login', c.request, 20)) throw new HttpError(429, '로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.');
     // 믿는 기기는 사이트 전체 잠금을 건너뜀 (공격자가 관리자를 묶어 두지 못하게. IP 별 5번 제한은 그대로)
     const trusted = await isTrustedDevice(c.request, sessionSecret(c.site));
     const r = await checkAdminPassword(
@@ -32,9 +32,9 @@ export async function login(c) {
     if (r.ok) return withTrust(c, redirect(next, {
       'Set-Cookie': await makeSessionCookie(c.env, isSecure(c.request)),
     }));
-    err = r.wasLocked ? '로그인 시도가 너무 많습니다. 10분 후 다시 시도하세요.'
-      : r.left <= 0 ? '비밀번호를 5번 틀렸습니다. 10분 후 다시 시도하세요.'
-      : `비밀번호가 올바르지 않습니다. (${r.left}번 더 틀리면 10분간 잠깁니다)`;
+    err = r.wasLocked ? '로그인 시도가 너무 많습니다. 10분 뒤 다시 시도해 주세요.'
+      : r.left <= 0 ? '비밀번호를 5번 틀렸습니다. 10분 뒤 다시 시도해 주세요.'
+      : `틀린 비밀번호입니다. 로그인 실패 ${r.left}번 시 10분 동안 로그인할 수 없습니다.`;
   }
 
   return page(c, { title: '로그인', noIndex: true, mainClass: 'container' }, `<div class="form-page auth-page">
@@ -103,9 +103,9 @@ export const LOGIN_FAILS_SQL = [
 
 const PW_ERRORS = {
   wrong: '현재 비밀번호가 올바르지 않습니다.',
-  locked: '비밀번호를 여러 번 틀렸습니다. 10분 후 다시 시도하세요.',
+  locked: '비밀번호를 여러 번 틀렸습니다. 10분 뒤 다시 시도해 주세요.',
   short: '새 비밀번호는 8자 이상이어야 합니다.',
-  mismatch: '새 비밀번호 확인이 일치하지 않습니다.',
+  mismatch: '새 비밀번호가 일치하지 않습니다.',
 };
 // hasOwn: ?pwerr=constructor 같은 값 막기
 export const pwError = (k) => (k && Object.hasOwn(PW_ERRORS, k) ? PW_ERRORS[k] : '');
@@ -165,7 +165,7 @@ export async function logout(c) {
   }
   const f = await readForm(c).catch(() => null);
   if (!f || !(await csrfOk(c.session, f.get('csrf')))) throw new HttpError(
-    400, '화면이 오래되어 로그아웃하지 못했습니다. 새로고침한 뒤 다시 눌러 주세요.',
+    400, '로그아웃하지 못했습니다. 새로고침한 뒤 재시도해 주세요.',
   );
   return loggedOut(c);
 }

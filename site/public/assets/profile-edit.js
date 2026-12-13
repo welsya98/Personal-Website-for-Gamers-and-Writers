@@ -72,14 +72,14 @@
     }
   }
   form.querySelector('[data-photo-clear]').addEventListener('click', function () {
-    showPhoto(''); status.textContent = '저장을 눌러야 적용됩니다.';
+    showPhoto(''); status.textContent = '저장 버튼을 누르면 현재 이미지가 사라집니다.';
   });
   var uploading = 0; // 올리는 중이면 저장하지 않음
   fileIn.addEventListener('change', async function () {
     var f = fileIn.files && fileIn.files[0];
     if (!f) return;
     uploading++;
-    status.textContent = '올리는 중…';
+    status.textContent = '업로드 중';
     try {
       var bmp = await createImageBitmap(f);
       var side = Math.min(bmp.width, bmp.height);
@@ -91,9 +91,9 @@
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, out, out);
       showPhoto(await window.siteUploadCanvas(c, 'image/jpeg', 0.9, 'profile.jpg', form.dataset.csrf));
-      status.textContent = '올렸습니다. 저장을 눌러야 적용됩니다.';
+      status.textContent = '업로드했습니다. 저장 버튼을 눌러야 적용됩니다.';
     } catch (err) {
-      status.textContent = err.message || '올리지 못했습니다.';
+      status.textContent = err.message || '업로드하지 못했습니다.';
     } finally {
       fileIn.value = '';
       uploading--;
@@ -103,7 +103,7 @@
   // ---------- 저장 (JSON으로 모아 보냄) ----------
   function val(root, sel) { var el = root.querySelector(sel); return el ? el.value : ''; }
   form.addEventListener('submit', function (e) {
-    if (uploading) { e.preventDefault(); alert('사진을 올리는 중입니다. 끝난 뒤 저장해 주세요.'); return; }
+    if (uploading) { e.preventDefault(); alert('이미지를 올리는 중입니다. 끝난 뒤 저장해 주세요.'); return; }
     if (tagInput.value.trim()) addTag();
     pack();
   });

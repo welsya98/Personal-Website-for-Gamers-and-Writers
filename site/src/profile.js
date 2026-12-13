@@ -1,4 +1,4 @@
-// 프로필 페이지: 정해진 틀(사진·닉네임·소개·좋아하는 것·키워드·기록)로 쓰고 보여주기
+// 프로필 페이지: 정해진 틀(사진·닉네임·소개·취향·키워드·기록)로 쓰고 보여주기
 import { ASSET_VER } from './config.js';
 import {
   h, textToHtml, UPLOAD_IMG_RE, errorList, mbSubstr, getSetting, upsertStmt, normColor, colorField, DEFAULT_PF_SOFT, DEFAULT_PF_INK,
@@ -11,7 +11,7 @@ const LIMITS = {
   keywords: 30, keyword: 20,
   records: 50, year: 20, recTitle: 100, recDesc: 500,
 };
-const DEFAULT_TITLES = { intro: '소개', likes: '좋아하는 것', keywords: '키워드', records: '지금까지의 기록' };
+const DEFAULT_TITLES = { intro: '소개', likes: '취향', keywords: '키워드', records: '기록' };
 
 const clean = (v, max) => mbSubstr(String(v ?? '').replace(/\r\n/g, '\n').trim(), max);
 const oneLine = (v, max) => clean(v, max).replace(/\s+/g, ' ');
@@ -118,7 +118,7 @@ export async function profileForm(c, errors = []) {
   const body = `<div class="form-page settings-page pe"${errors.length ? ' data-fresh' : ''}>
   <h1>프로필 페이지 편집</h1>
   ${errorList(errors)}
-  ${!saved ? '<p class="notice">저장하면 프로필 페이지가 이 틀(사진·닉네임·소개·좋아하는 것·키워드·기록)로 바뀝니다. 비워 둔 칸과 항목은 페이지에 나오지 않습니다.</p>' : '<p class="hint">비워 둔 칸과 항목은 페이지에 나오지 않습니다. 섹션 제목도 바꿀 수 있습니다.</p>'}
+  ${!saved ? '<p class="notice">저장하면 프로필 페이지가 고정된 틀(소개 / 취향 / 키워드 / 기록)로 출력됩니다. 비워 둔 항목은 표시되지 않습니다.</p>' : '<p class="hint">비워 둔 항목은 표시되지 않습니다. 각 항목의 이름도 변경할 수 있습니다.</p>'}
   <form id="profile-form" method="post" action="/about/edit" class="stack" autocomplete="off" data-csrf="${h(c.csrf)}">
     <input type="hidden" name="csrf" value="${h(c.csrf)}">
     <input type="hidden" name="profile_json" id="profile-json">
@@ -129,12 +129,12 @@ export async function profileForm(c, errors = []) {
         <span class="pe-photo-prev" data-photo-prev>${p.photo ? `<img src="${h(p.photo)}" alt="">` : '<em>사진 없음</em>'}</span>
         <input type="hidden" data-f-photo value="${h(p.photo)}">
         <div class="cmt-row">
-          <label class="btn sm">사진 고르기<input type="file" accept="image/*" data-photo-file hidden></label>
-          <button type="button" class="btn sm" data-photo-clear>사진 빼기</button>
+          <label class="btn sm">이미지 업로드<input type="file" accept="image/*" data-photo-file hidden></label>
+          <button type="button" class="btn sm" data-photo-clear>이미지 삭제</button>
           <span class="hint" data-photo-status></span>
         </div>
       </div>
-      <label>작은 인사말 <small>닉네임 위에 작게 나옵니다</small>
+      <label>작은 인사말 <small>닉네임 위로 작게 표시됩니다.</small>
         <input type="text" data-f="eyebrow" value="${h(p.eyebrow)}" maxlength="${LIMITS.eyebrow}">
       </label>
       <label>닉네임
@@ -147,7 +147,7 @@ export async function profileForm(c, errors = []) {
 
     <section class="set-group">
       <h2>${titleInput('intro')}</h2>
-      <textarea data-f="intro" rows="6" maxlength="${LIMITS.intro}" placeholder="자기소개를 자유롭게 적어 주세요. Enter로 줄을 바꿀 수 있습니다.">${h(p.intro)}</textarea>
+      <textarea data-f="intro" rows="6" maxlength="${LIMITS.intro}" placeholder="Enter로 줄을 바꿀 수 있습니다.">${h(p.intro)}</textarea>
     </section>
 
     <section class="set-group">
@@ -171,7 +171,7 @@ export async function profileForm(c, errors = []) {
       <ul class="pe-list" data-list="records">${(p.records.length ? p.records : [undefined]).map((x) => recRow(x)).join('')}</ul>
       <button type="button" class="btn sm" data-add="records">+ 기록 추가</button>
       <template data-tpl="records">${recRow()}</template>
-      <p class="hint">위에서부터 순서대로 나옵니다. ▲▼로 순서를 바꿀 수 있어요.</p>
+      <p class="hint">위에서부터 순서대로 출력됩니다. ▲▼로 순서를 변경할 수 있습니다.</p>
     </section>
 
     <section class="set-group" id="pf-colors">
@@ -182,7 +182,6 @@ export async function profileForm(c, errors = []) {
         <span class="pf-prev-photo" aria-hidden="true"></span>
         <span class="pf-tags"><span class="pf-prev-tag">#미리보기</span></span>
       </p>
-      <p class="hint">다크 모드에서는 어두운 배경에 맞게 자동으로 조절됩니다.</p>
     </section>
 
     <div class="actions">
@@ -208,11 +207,11 @@ export async function profileSave(c) {
   const f = await readForm(c);
   await requireCsrf(c, f.get('csrf'));
   const sent = String(f.get('profile_json') || '');
-  if (!sent) return profileForm(c, ['프로필 편집은 자바스크립트가 켜져 있어야 저장됩니다. 브라우저 설정을 확인하고 새로고침한 뒤 다시 시도하세요.']);
+  if (!sent) return profileForm(c, ['프로필 저장은 자바스크립트가 켜져 있어야 가능합니다. 브라우저 설정을 확인한 뒤 새로고침해 주세요.']);
   let raw;
   try { raw = JSON.parse(sent); } catch { raw = null; }
   const p = normalize(raw);
-  if (!p) return profileForm(c, ['내용을 읽지 못했습니다. 페이지를 새로고침한 뒤 다시 시도하세요.']);
+  if (!p) return profileForm(c, ['내용을 읽지 못했습니다. 페이지를 새로고침한 뒤 다시 시도해 주세요.']);
   await c.env.DB.batch([
     upsertStmt(c.env, 'profile_data', JSON.stringify(p)),
     upsertStmt(c.env, 'profile_has_content', hasContent(p) ? '1' : '0'),

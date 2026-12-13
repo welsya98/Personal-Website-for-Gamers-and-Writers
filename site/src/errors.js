@@ -96,8 +96,8 @@ export async function errorsPage(c) {
   const n = parseInt(val(UNSEEN_KEY), 10) || 0;
   const body = `<div class="form-page settings-page">
   <h1>서버 오류 기록</h1>
-  <p class="hint">사이트가 처리하지 못한 오류 최근 ${KEEP}건입니다. 같은 오류가 계속되면 이 내용을 제작자에게 알려 주세요.
-    (방문자 정보는 남기지 않습니다)</p>
+  <p class="hint">사이트가 처리하지 못한 오류 최근 ${KEEP}건입니다. 같은 오류가 반복되면 내용을 제작자에게 알려 주세요.
+    방문자 정보는 기록하지 않습니다.</p>
   ${log.length ? `<ul class="error-log">${log.map((x, i) => `<li${i < n ? ' class="new"' : ''}><b>${h(kstAt(x.at, 16))}</b> · <code>${h(x.path)}</code><br>${h(x.msg)}</li>`).join('')}</ul>` : '<p class="notice">기록된 오류가 없습니다.</p>'}
   <form method="post" class="actions">
     <input type="hidden" name="csrf" value="${h(c.csrf)}">
@@ -105,7 +105,7 @@ export async function errorsPage(c) {
     <input type="hidden" name="upto" value="${log.reduce((a, x) => Math.max(a, Number(x && x.at) || 0), 0)}">
     <a class="btn" href="/settings#manage">설정으로 돌아가기</a>
     ${n ? '<button type="submit" class="btn primary">모두 확인 (알림 끄기)</button>' : ''}
-    ${log.length ? '<button type="submit" class="btn danger" name="clear" value="1" data-confirm="오류 기록을 모두 지울까요?">기록 지우기</button>' : ''}
+    ${log.length ? '<button type="submit" class="btn danger" name="clear" value="1" data-confirm="오류 기록을 모두 삭제하시겠습니까?">기록 지우기</button>' : ''}
   </form>
   <p class="hint error-webhook">디스코드·슬랙으로도 알림을 받으려면: Cloudflare 대시보드 → Workers 및 Pages → 이 사이트 → 설정 → 변수 및 비밀 → <b>+ 변수 추가</b>에서
     유형 <b>비밀</b>, 이름 <code>ALERT_WEBHOOK</code>, 값에 웹후크 주소를 넣고 배포하세요. (10분에 한 번까지 보냄)</p>

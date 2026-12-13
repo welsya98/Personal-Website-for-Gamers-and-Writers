@@ -65,7 +65,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   check('설치: 확인 불일치 거부', (await V.content()).includes('일치하지 않습니다'));
   await V.fill('input[name=password]', PW); await V.fill('input[name=password2]', PW);
   await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);
-  check('설치: 비밀번호 설정 완료', (await V.content()).includes('관리자 비밀번호가 설정되었습니다'));
+  check('설치: 비밀번호 설정 완료', (await V.content()).includes('관리자 비밀번호를 설정했습니다'));
   r = await V.goto(B + '/install');
   check('설치 후 /install 은 첫 페이지로', V.url() === B + '/');
   r = await V.goto(B + '/');
@@ -74,7 +74,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   // ---------- 2. 로그인 ----------
   await A.goto(B + '/login');
   await A.fill('input[name=password]', 'wrong-password'); await Promise.all([A.waitForNavigation(), A.click('button[type=submit]')]);
-  check('로그인: 틀린 비밀번호 안내(남은 횟수)', (await A.content()).includes('4번 더 틀리면'));
+  check('로그인: 틀린 비밀번호 안내(남은 횟수)', (await A.content()).includes('로그인 실패 4번 시'));
   await A.fill('input[name=password]', PW); await Promise.all([A.waitForNavigation(), A.click('button[type=submit]')]);
   check('로그인 성공 → 글쓰기·설정 아이콘', await A.locator('a[aria-label="글쓰기"]').count() === 1 && await A.locator('a[aria-label="설정"]').count() === 1);
   r = await V.goto(B + '/login?next=' + encodeURIComponent('//evil.example'));
@@ -296,7 +296,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const titleNow = JSON.parse(d1(`SELECT title FROM posts WHERE id = ${ep2}`))[0].results[0].title;
     const imgs1 = JSON.parse(d1(`SELECT key FROM post_images WHERE post_id = ${ep2} ORDER BY key`))[0].results.map((x) => x.key).join(',');
     check('동시 수정 확인: 다른 곳에서 먼저 고친 글은 덮어쓰지 않고 안내(쓴 내용은 화면에 남음)',
-      stale.status() === 200 && staleHtml.includes('글이 바뀌었습니다') && staleHtml.includes('충돌 시험 제목') && titleNow === '2화. 이름 없는 책' && !!base, `${stale.status()} ${titleNow}`);
+      stale.status() === 200 && staleHtml.includes('다른 곳에서 먼저 수정된 글입니다') && staleHtml.includes('충돌 시험 제목') && titleNow === '2화. 이름 없는 책' && !!base, `${stale.status()} ${titleNow}`);
     check('동시 수정 확인: 저장을 거절하면 사진 기록도 지금 글 그대로 (거절된 본문의 사진이 섞이지 않음)', imgs0 === imgs1 && !imgs1.includes('conflict0'), `${imgs0} | ${imgs1}`);
     const bad = await A.request.post(B + '/write?id=' + ep2, { form: { ...form, title: '', base_updated: '2000-01-01 00:00:00' }, maxRedirects: 0 });
     const badHtml = await bad.text();
@@ -322,7 +322,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const renRow = JSON.parse(d1(`SELECT title, series FROM posts WHERE id = ${ep2}`))[0].results[0];
     d1(`UPDATE posts SET series = '은빛 도서관' WHERE id = ${ep2}`);
     check('동시 수정 확인: 다른 곳에서 작품명을 바꿨으면 옛 작품명으로 떨어져 나가지 않음 (안내 + 바뀐 이름으로 다시 그림)',
-      ren.status() === 200 && renHtml.includes('글이 바뀌었습니다') && renRow.title === '2화. 이름 없는 책' && renRow.series === '은빛 도서관 개정' && /name="series"[^>]*value="은빛 도서관 개정"/.test(renHtml), `${ren.status()} ${renRow.title} ${renRow.series}`);
+      ren.status() === 200 && renHtml.includes('다른 곳에서 먼저 수정된 글입니다') && renRow.title === '2화. 이름 없는 책' && renRow.series === '은빛 도서관 개정' && /name="series"[^>]*value="은빛 도서관 개정"/.test(renHtml), `${ren.status()} ${renRow.title} ${renRow.series}`);
     // 내가 작품명을 고친 채 저장했는데 그사이 다른 곳에서도 작품명이 바뀌었으면: 안내 뒤 그 화면에서 그대로 다시 저장하면 저장됨
     // (다시 그린 화면의 기준이 지금 DB 값이어야 함 — 내가 고친 값을 기준으로 삼으면 같은 안내가 끝없이 되풀이됨)
     const fb2 = await formOf();
@@ -335,7 +335,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const againRow = JSON.parse(d1(`SELECT series FROM posts WHERE id = ${ep2}`))[0].results[0];
     d1(`UPDATE posts SET series = '은빛 도서관' WHERE id = ${ep2}; DELETE FROM series_info WHERE name IN ('은빛 도서관 3부', '은빛 도서관 개정2')`);
     check('동시 수정 확인: 작품명을 고친 채 안내를 받은 화면에서 다시 저장하면 저장됨 (같은 안내가 되풀이되지 않음)',
-      c1.status() === 200 && c1Html.includes('글이 바뀌었습니다') && again.status() === 303 && againRow.series === '은빛 도서관 3부', `${c1.status()} ${again.status()} ${againRow.series} ${hid('base_place')}`);
+      c1.status() === 200 && c1Html.includes('다른 곳에서 먼저 수정된 글입니다') && again.status() === 303 && againRow.series === '은빛 도서관 3부', `${c1.status()} ${again.status()} ${againRow.series} ${hid('base_place')}`);
   }
 
   // ---------- 6. 검색 ----------
@@ -365,7 +365,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   check('댓글 비밀번호 6자 미만 거부', (await V.content()).includes('6자 이상'));
   await V.goto(B + '/post?id=' + gameId);
   await vcomment('무명', 'pass1234', '사칭 시도');
-  check('관리자 이름 사칭 차단', (await V.content()).includes('그 이름은 쓸 수 없습니다'));
+  check('관리자 이름 사칭 차단', (await V.content()).includes('사용할 수 없는 이름입니다'));
   await V.goto(B + '/post?id=' + gameId);
   await vcomment('비밀손님', 'secret99', '비밀 내용입니다', true);
   await V.goto(B + '/post?id=' + gameId);
@@ -413,7 +413,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   for (let i = 0; i < 6 && !limited; i++) {
     await V.goto(B + '/post?id=' + ep1);
     await vcomment('도배' + i, 'pass1234', '도배 ' + i);
-    limited = (await V.content()).includes('너무 자주');
+    limited = (await V.content()).includes('너무 잦습니다');
   }
   check('댓글 도배 제한 (10분 5개)', limited);
   // 사이트 전체 한도: 주소를 바꿔 가며 도배해도, 방문자 댓글이 10분에 60개를 넘으면 잠시 받지 않음 (관리자 답글은 상관없음)
@@ -552,13 +552,13 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const html = await r.text();
     const after = JSON.parse(d1("SELECT v FROM settings WHERE k = 'categories'"))[0].results[0].v;
     const title = JSON.parse(d1("SELECT v FROM settings WHERE k = 'site_title'"))[0].results[0].v;
-    check('설정 저장 충돌: 다른 창에서 카테고리가 바뀌었으면 저장하지 않고 안내', r.status() === 200 && html.includes('다른 창에서 카테고리가 바뀌었습니다') && before === after && title === '시험 사이트' && !!base, `${r.status()} ${title}`);    // 카테고리 이름만 바뀌어도(주소는 그대로) 알아챔: 이 창의 옛 이름으로 덮어쓰지 않게
+    check('설정 저장 충돌: 다른 창에서 카테고리가 바뀌었으면 저장하지 않고 안내', r.status() === 200 && html.includes('다른 창에서 카테고리가 수정되었습니다') && before === after && title === '시험 사이트' && !!base, `${r.status()} ${title}`);    // 카테고리 이름만 바뀌어도(주소는 그대로) 알아챔: 이 창의 옛 이름으로 덮어쓰지 않게
     d1(`UPDATE settings SET v = json_set(v, '$[0].name', '다른 창 이름') WHERE k = 'categories'`);
     const r2 = await A.request.post(B + '/settings', { form: { csrf: tk, site_title: '충돌 시험', categories_json: cj, cats_base: base, tab: 'category', move_to: '0' }, maxRedirects: 0 });
     const html2 = await r2.text();
     const name2 = JSON.parse(d1("SELECT json_extract(v, '$[0].name') AS n FROM settings WHERE k = 'categories'"))[0].results[0].n;
     d1(`UPDATE settings SET v = '${before.replace(/'/g, "''")}' WHERE k = 'categories'`);
-    check('설정 저장 충돌: 다른 창에서 카테고리 이름만 바꿔도 알아채고 덮어쓰지 않음', r2.status() === 200 && html2.includes('다른 창에서 카테고리가 바뀌었습니다') && name2 === '다른 창 이름', `${r2.status()} ${name2}`);
+    check('설정 저장 충돌: 다른 창에서 카테고리 이름만 바꿔도 알아채고 덮어쓰지 않음', r2.status() === 200 && html2.includes('다른 창에서 카테고리가 수정되었습니다') && name2 === '다른 창 이름', `${r2.status()} ${name2}`);
   }
   // 사진 올리기: 한도를 훨씬 넘는 큰 요청은 읽기 전에 거절(413)
   {
@@ -817,7 +817,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   await A.goto(B + '/settings#design');
   await A.click('#sub-favicon');
   await A.setInputFiles('[data-fav-file]', FX('clean.png'));
-  await A.waitForFunction(() => /올렸습니다/.test(document.querySelector('[data-fav-status]').textContent), null, { timeout: 10000 });
+  await A.waitForFunction(() => /업로드했습니다/.test(document.querySelector('[data-fav-status]').textContent), null, { timeout: 10000 });
   await Promise.all([A.waitForNavigation(), A.click('[data-save-actions] button[type=submit]')]);
   await V.goto(B + '/');
   check('파비콘 적용', /\/uploads\/.+\.png/.test(await V.getAttribute('link[rel=icon]', 'href')));
@@ -850,7 +850,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   await A.check('input[name=merge]');
   await A.fill('input[name=name]', '다른 작품');
   await Promise.all([A.waitForNavigation(), A.click('#series-form button[type=submit]')]);
-  const reask = (await A.content()).includes('‘다른 작품’ 작품이 이미 있습니다');
+  const reask = (await A.content()).includes('「다른 작품」 작품이 이미 있습니다');
   const notMerged = JSON.parse(d1("SELECT COUNT(*) AS n FROM posts WHERE series = '외전'"))[0].results[0].n;
   check('작품명 합치기: 확인 뒤 이름을 다른 작품으로 바꿔 보내면 다시 물음 (확인 없이 합치지 않음)', reask && notMerged === 1, `${reask} ${notMerged}`);
   await A.goto(B + '/settings');
@@ -941,7 +941,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   await Promise.all([A.waitForNavigation(), A.click('#password button[type=submit]')]);
   const trustAfter = ((await A.context().cookies()).find((x) => x.name === 'site_t') || {}).value;
   check('비밀번호를 바꾼 이 기기에는 믿는 기기 표시를 새 비밀값으로 다시 줌', !!trustAfter && trustAfter !== trustBefore);
-  check('비밀번호 변경 성공 (이 기기 유지)', (await A.content()).includes('비밀번호를 바꿨습니다') && await A.locator('a[aria-label="설정"]').count() === 1);
+  check('비밀번호 변경 성공 (이 기기 유지)', (await A.content()).includes('비밀번호를 변경했습니다') && await A.locator('a[aria-label="설정"]').count() === 1);
   await other.goto(B + '/list');
   check('다른 기기 로그인 끊김', await other.locator('a[aria-label="설정"]').count() === 0);
   await other.goto(B + '/login'); await other.fill('input[name=password]', PW2); await Promise.all([other.waitForNavigation(), other.click('button[type=submit]')]);
@@ -1017,7 +1017,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await P.click('[data-pick-all]');
     const picked = await P.$$eval('input[name=pick]', (xs) => xs.map((x) => x.checked));
     check('사진 정리: 모두 고르기는 임시 저장 사진을 뺌 (화면을 연 뒤 저장한 것도)', JSON.stringify(picked) === '[false,true,false,true]', JSON.stringify(picked));
-    check('사진 정리: 버튼·확인 창 장수', await P.$eval('[data-pick-submit]', (e) => !e.disabled && e.textContent === '고른 사진 지우기 (2장)' && e.dataset.confirm === '고른 사진 2장을 지울까요? 되돌릴 수 없습니다.'));
+    check('사진 정리: 버튼·확인 창 장수', await P.$eval('[data-pick-submit]', (e) => !e.disabled && e.textContent === '고른 사진 지우기 (2장)' && e.dataset.confirm === '선택한 사진 2장을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.'));
     const save = (k, v) => P.evaluate(([k, v]) => { localStorage.setItem(`site-draft-${k}-time`, String(Date.now())); localStorage.setItem(`site-draft-${k}-draft`, `<img src="/uploads/${v}_t.webp">`); }, [k, v]);
     const checked = () => P.$$eval('input[name=pick]', (xs) => JSON.stringify(xs.map((x) => x.checked)));
     // 고를 수 있는 칸이 모두 체크된 채 다시 누르면 모두 풂 (직접 체크한 임시 저장 칸도)
@@ -1076,7 +1076,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await P.waitForTimeout(500);
     P.off('dialog', onDialog2);
     check('사진 정리: 확인 창이 열린 사이 임시 저장되면 확인 뒤에도 보내지 않고 빼고 알림',
-      JSON.stringify(said2) === JSON.stringify(['confirm:고른 사진 2장을 지울까요? 되돌릴 수 없습니다.', 'alert:선택한 사진 중 1장이 임시 저장글에 신규 추가되어 선택에서 제외했습니다. 「임시 저장」 표시를 확인한 뒤 다시 눌러 주세요.'])
+      JSON.stringify(said2) === JSON.stringify(['confirm:선택한 사진 2장을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.', 'alert:선택한 사진 중 1장이 임시 저장글에 신규 추가되어 선택에서 제외했습니다. 「임시 저장」 표시를 확인한 뒤 다시 눌러 주세요.'])
       && !sent.length && (await checked()) === '[false,false,false,true]'
       && await P.$eval('[data-pick-submit]', (e) => e.textContent === '고른 사진 지우기 (1장)'), JSON.stringify(said2) + ' sent=' + sent.length);
     // 확인 창에서 취소 → 보내지 않음
@@ -1352,7 +1352,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   // (다른 곳에서 온 것처럼: 앞의 시험들이 같은 곳에서 로그인을 많이 해, 빠른 PC 에서는 1분 횟수 제한(20번)에 걸릴 수 있음)
   const bruteCtx = await b.newContext({ userAgent: UA, extraHTTPHeaders: { 'CF-Connecting-IP': '198.51.100.20' } });
   const tries = await Promise.all(Array.from({ length: 12 }, (_, i) => bruteCtx.request.post(B + '/login', { form: { password: 'wrong-' + i, next: '/' } }).then((x) => x.text())));
-  const checked = tries.filter((t) => /번 더 틀리면|5번 틀렸습니다/.test(t)).length;
+  const checked = tries.filter((t) => /번 시 10분 동안 로그인할 수 없습니다|5번 틀렸습니다/.test(t)).length;
   const locked = tries.filter((t) => t.includes('로그인 시도가 너무 많습니다')).length;
   check('동시 로그인 시도: 5번까지만 확인, 나머지는 잠김', checked === 5 && locked === 7, `확인 ${checked} · 잠김 ${locked}`);
   check('잠긴 시도는 기록에 남지 않음 (잠금이 늘어나지 않게)', /"n": 5\b/.test(d1("SELECT COUNT(*) AS n FROM login_fails WHERE ip_hash NOT LIKE 'lock:%'")));
@@ -1362,7 +1362,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   check('잠금: 처음 틀린 지 10분이 지나도 5번째로 틀린 때부터 10분 동안은 잠김', stillLocked.includes('로그인 시도가 너무 많습니다'));
   d1('UPDATE login_fails SET t = t - 660');
   const unlocked = await (await bruteCtx.request.post(B + '/login', { form: { password: 'wrong-y', next: '/' } })).text();
-  check('잠금: 5번째로 틀린 때부터 10분이 지나면 풀림', /4번 더 틀리면/.test(unlocked));
+  check('잠금: 5번째로 틀린 때부터 10분이 지나면 풀림', /로그인 실패 4번 시/.test(unlocked));
   await bruteCtx.close();
   // 사이트 전체 잠금(여러 IP 로 나눠 맞혀 보는 공격): 처음 쓰는 브라우저는 잠기지만, 전에 로그인에 성공한 브라우저(믿는 기기)는 로그인됨
   {
@@ -1439,7 +1439,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
       let msg = '';
       T.once('dialog', (d) => { msg = d.message(); d.dismiss(); });
       await T.click('#admin-gear'); await Promise.all([T.waitForEvent('dialog'), T.click('#admin-drop button[type=submit]')]);
-      check('되살린 예전 본문: 로그아웃 전에 남은 임시 저장본(1개)으로 물음 (취소하면 그대로, 화면은 "저장 안 됨"으로 두지 않음)', !dirtyNow && /남아 있는 글 임시 저장본.*\(1개\)/.test(msg) && !/이 화면에 저장하지 않은/.test(msg) &&
+      check('되살린 예전 본문: 로그아웃 전에 남은 임시 저장본(1개)으로 물음 (취소하면 그대로, 화면은 "저장 안 됨"으로 두지 않음)', !dirtyNow && /남아 있는 임시 저장글과 저장하지 못한 내용.*\(1개\)/.test(msg) && !/등록·저장하지 않은/.test(msg) &&
         new URL(T.url()).pathname === '/write' && (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) !== null, `${dirtyNow} ${msg}`);
       // 본문을 다 지우면 그 임시 저장본도 지움 (다음에 열 때 또 되살아나지 않게)
       await T.evaluate(() => { const ed = tinymce.get('editor-area'); ed.setContent(''); ed.undoManager.add(); ed.fire('change'); });
@@ -1509,7 +1509,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
       await kc.close();
     }
     check('로그아웃 응답이 브라우저 저장 공간 비우기를 지시 (다음 화면이 뜨기 전에 창을 닫아도 지워지게)', (await (await byeRes).allHeaders())['clear-site-data'] === '"storage"');
-    check('남은 임시 저장본이 있으면 로그아웃 전에 개수와 함께 알림', /남아 있는 글 임시 저장본.*\(2개\)/.test(leftMsg), leftMsg);
+    check('남은 임시 저장본이 있으면 로그아웃 전에 개수와 함께 알림', /남아 있는 임시 저장글과 저장하지 못한 내용.*\(2개\)/.test(leftMsg), leftMsg);
     const left = await T.evaluate(() => [localStorage.getItem('site-draft-new-draft'), localStorage.getItem('unsaved-profile'), localStorage.getItem('theme')]);
     check('로그아웃: 이 브라우저의 글 임시 저장본·되살리기용 입력을 지움 (화면 설정은 그대로)', left[0] === null && left[1] === null && left[2] === 'dark', JSON.stringify(left));
     // 로그아웃이 실패하면(화면이 오래되어 보안 토큰이 안 맞음) 아무것도 지우지 않음
@@ -1519,7 +1519,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await T.click('#admin-gear');
     T.once('dialog', (d) => d.accept());
     await Promise.all([T.waitForNavigation(), T.click('#admin-drop button[type=submit]')]);
-    check('로그아웃이 실패하면(오래된 화면) 임시 저장본을 지우지 않음', (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) === '<p>남아야 할 초안</p>' && (await T.content()).includes('화면이 오래되어'));
+    check('로그아웃이 실패하면(오래된 화면) 임시 저장본을 지우지 않음', (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) === '<p>남아야 할 초안</p>' && (await T.content()).includes('로그아웃하지 못했습니다. 새로고침한 뒤 재시도해 주세요.'));
     // 주소(링크)만으로는 정리되지 않음 (예전의 /#loggedout 같은 주소를 눌러도 그대로)
     await T.goto(B + '/#loggedout'); await T.goto(B + '/?x=1#loggedout');
     check('링크만으로는 임시 저장본을 지우지 않음', (await T.evaluate(() => localStorage.getItem('site-draft-new-draft'))) === '<p>남아야 할 초안</p>');

@@ -72,7 +72,7 @@ export async function readForm(c) {
 }
 
 export async function requireCsrf(c, token) {
-  if (!(await csrfOk(c.session, token))) throw new HttpError(400, '잘못된 요청입니다. 페이지를 새로고침한 뒤 다시 시도하세요.');
+  if (!(await csrfOk(c.session, token))) throw new HttpError(400, '화면을 연 지 오래되었거나 로그인 상태가 바뀌어 저장하지 못했습니다. 뒤로 가기로 돌아가 페이지를 새로고침한 뒤 다시 시도해 주세요. 글쓰기·설정 화면에서 쓰던 내용은 새로고침 시 되살아납니다.');
 }
 
 export function page(c, opts, body, status = 200) {

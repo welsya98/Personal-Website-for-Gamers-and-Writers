@@ -28,14 +28,14 @@ export async function uploadImage(c) {
   if (len !== null && !(Number(len) <= (maxMb + 7) * 1024 * 1024))
     return fail(`이미지 1장은 최대 ${maxMb}MB까지 올릴 수 있습니다.`, 413);
   let form;
-  try { form = await c.request.formData(); } catch { return fail('파일이 서버에 도착하지 않았습니다.'); }
+  try { form = await c.request.formData(); } catch { return fail('파일 전송에 실패했습니다. 다시 시도해 주세요.'); }
   const file = form.get('file');
   if (!file || typeof file === 'string') return fail('파일이 없습니다.');
   if (file.size > maxMb * 1024 * 1024) return fail(`이미지 1장은 최대 ${maxMb}MB까지 올릴 수 있습니다.`);
 
   const raw = new Uint8Array(await file.arrayBuffer());
   const type = sniffImage(raw);
-  if (!type) return fail('지원하지 않는 형식입니다. (jpg, png, gif, webp, avif)');
+  if (!type) return fail('지원하지 않는 형식입니다. (지원 형식: jpg, png, gif, webp, avif)');
   const buf = stripMetadata(raw, type[0]);
   if (!buf) return fail('사진 속 위치 정보 등을 지울 수 없는 파일이라 올리지 않았습니다 (위치 정보가 든 AVIF, 또는 구조가 특이한 파일). 이미지 옵션을 "WebP 변환"으로 두고 올리거나(GIF 는 변환하지 않음), 다른 프로그램에서 JPEG·PNG 로 다시 저장한 뒤 올려 주세요.');
 

@@ -118,7 +118,7 @@ ${banner(site)}
       <a class="icon-btn" id="admin-gear" href="/settings" aria-label="설정" title="설정" aria-expanded="false" aria-controls="admin-drop">${ICON_GEAR}</a>
       <form class="admin-drop" id="admin-drop" method="post" action="/logout" hidden>
         <input type="hidden" name="csrf" value="${h(c.csrf)}">
-        <button type="submit" class="icon-btn" aria-label="이 브라우저에서 로그아웃" title="이 브라우저에서 로그아웃">${ICON_DOOR}</button>
+        <button type="submit" class="icon-btn" aria-label="로그아웃" title="로그아웃">${ICON_DOOR}</button>
       </form>
     </div>`
             : `<a class="icon-btn" href="/login${loginNext}" aria-label="관리자 로그인" title="관리자">${ICON_GEAR}</a>`}

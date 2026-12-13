@@ -85,8 +85,8 @@ export async function listPage(c) {
   let pageNo = Math.min(100000, Math.max(1, parseInt(p.get('page'), 10) || 1));
   if (!c.session.admin && (q || (pageNo - 1) * c.cfg.postsPerPage >= DEEP_ROWS) && tooOften('search', c.request, SEARCH_LIMIT)) {
     throw new HttpError(429, q
-      ? '검색을 너무 자주 했습니다. 1분쯤 뒤에 다시 시도하세요.'
-      : '목록을 너무 빨리 넘겼습니다. 1분쯤 뒤에 다시 시도하세요.');
+      ? '검색을 너무 자주 했습니다. 1분 뒤 다시 시도해 주세요.'
+      : '목록을 너무 빨리 넘겼습니다. 1분 뒤 다시 시도해 주세요.');
   }
   if (cat && !q && !game && isNovelCat(c.site, cat)) {
     const series = (p.get('series') || '').trim();
@@ -155,7 +155,7 @@ export async function listPage(c) {
   };
 
   let heading;
-  if (q) heading = `‘${q}’ 검색 결과`;
+  if (q) heading = `「${q}」 검색 결과`;
   else if (game) heading = game;
   else if (cat) heading = categoryName(c.site, cat);
   else heading = c.site.allLabel;
@@ -166,7 +166,7 @@ export async function listPage(c) {
 </div>
 `;
   if (!posts.length) {
-    body += `<p class="empty">아직 글이 없습니다.${c.session.admin ? ` <a href="/write${cat ? '?cat=' + encodeURIComponent(cat) : ''}">첫 글 쓰기</a>` : ''}</p>`;
+    body += `<p class="empty">등록된 글이 없습니다.${c.session.admin ? ` <a href="/write${cat ? '?cat=' + encodeURIComponent(cat) : ''}">첫 글 쓰기</a>` : ''}</p>`;
   } else {
     body += '<ul class="post-list">\n' + posts.map((r) => { const ex = previewOf(r); return `  <li class="post-item">
     <a class="item-link" href="/post?id=${r.id}${fromAllList ? '&list=all' : ''}">
@@ -253,7 +253,7 @@ export async function postPage(c) {
   const adminLinks = c.session.admin ? `
         <span class="admin-links">
           <a href="/write?id=${post.id}">수정</a>
-          <form method="post" action="/delete" data-confirm="이 글을 삭제할까요? 되돌릴 수 없습니다.">
+          <form method="post" action="/delete" data-confirm="삭제하시겠습니까? 되돌릴 수 없습니다.">
             <input type="hidden" name="csrf" value="${h(c.csrf)}">
             <input type="hidden" name="id" value="${post.id}">
             <button type="submit" class="link-btn">삭제</button>

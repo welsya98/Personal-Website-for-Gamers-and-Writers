@@ -393,7 +393,7 @@
       });
       editor.ui.registry.addToggleButton('spoiler', {
         text: '스포일러',
-        tooltip: '스포일러 (글 화면에서 회색 막대로 가리고, 누르면 보임)',
+        tooltip: '스포일러 내용을 회색 막대로 가리고, 클릭 시 보입니다.',
         onAction: function () { editor.formatter.toggle('spoiler'); editor.nodeChanged(); },
         onSetup: function (api) {
           api.setActive(editor.formatter.match('spoiler'));
@@ -452,7 +452,7 @@
       editor.ui.registry.addButton('fold', {
         icon: 'accordion',
         text: '접기',
-        tooltip: '접기/펼치기 영역 넣기 (스포일러, 긴 공략 등)',
+        tooltip: '내용 접기/펼치기',
         onAction: function () {
           var body = editor.getBody();
           var tops = [];
@@ -465,7 +465,7 @@
           if (tops.length) {
             editor.undoManager.transact(function () {
               var d = editor.dom.create('details', { 'class': 'mce-accordion', open: 'open' });
-              var s = editor.dom.create('summary', {}, '제목 (누르면 펼쳐집니다)');
+              var s = editor.dom.create('summary', {}, '제목 (클릭 시 펼침)');
               d.appendChild(s);
               body.insertBefore(d, tops[0]);
               tops.forEach(function (b) { d.appendChild(b); });
@@ -480,9 +480,9 @@
           if (all.length <= before) return;
           var d = editor.selection.getNode().closest('details') || all[all.length - 1];
           var sum = d.querySelector('summary');
-          if (sum && /^Accordion summary/i.test(sum.textContent)) sum.textContent = '제목 (누르면 펼쳐집니다)';
+          if (sum && /^Accordion summary/i.test(sum.textContent)) sum.textContent = '제목 (클릭 시 펼침)';
           d.querySelectorAll('p').forEach(function (p) {
-            if (/^Accordion body/i.test(p.textContent)) p.textContent = '여기에 접어 둘 내용을 쓰세요.';
+            if (/^Accordion body/i.test(p.textContent)) p.textContent = '접어 둘 내용을 작성하세요.';
           });
           if (sum) editor.selection.select(sum, true);
           editor.undoManager.add();
@@ -641,7 +641,7 @@
       note.setAttribute('role', 'status');
       form.insertBefore(note, form.firstChild);
       setTimeout(function () {
-        note.textContent = '저장하지 못한 글(로그인이 끊겼거나 화면이 오래된 경우 등)을 되살렸습니다. 확인한 뒤 다시 저장하세요.';
+        note.textContent = '등록하지 못한 글을 복구했습니다. 다시 등록해 주세요.';
       }, 100);
       fieldsChanged = true;
     }
@@ -657,13 +657,13 @@
     var editor = tinymce.get('editor-area');
     if (pending > 0) {
       e.preventDefault();
-      alert('이미지 업로드가 끝난 뒤 저장해 주세요.');
+      alert('이미지 업로드가 끝난 뒤 등록해 주세요.');
       return;
     }
     if (!editor) return;
     if (/<img[^>]+src="(blob:|data:)/i.test(htmlMode ? htmlArea.value : editor.getContent())) {
       e.preventDefault();
-      alert('아직 업로드 중인 이미지가 있습니다. 잠시 후 다시 저장해 주세요.');
+      alert('이미지가 업로드 중입니다. 잠시 후 다시 시도해 주세요.');
       return;
     }
     if (!htmlMode) applyUploaded(editor);

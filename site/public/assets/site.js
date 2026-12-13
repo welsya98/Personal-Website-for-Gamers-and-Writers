@@ -6,7 +6,7 @@
 
   window.siteUploadCanvas = async function (canvas, type, quality, name, csrf) {
     var blob = await new Promise(function (r) { canvas.toBlob(r, type, quality); });
-    if (!blob) throw new Error('그림을 바꾸지 못했습니다.');
+    if (!blob) throw new Error('이미지를 변환하지 못했습니다.');
     var fd = new FormData();
     fd.append('file', blob, name);
     fd.append('width', canvas.width); fd.append('height', canvas.height);
@@ -28,7 +28,7 @@
     if (!msg) return;
     var changed = pageChanged();
     if (!window.confirm(msg
-      + (changed ? '\n\n이 화면에 저장하지 않은 내용이 있습니다. 계속하면 그 내용은 사라집니다.' : ''))) {
+      + (changed ? '\n\n등록·저장하지 않은 내용이 있습니다. 계속하면 입력한 내용이 사라집니다.' : ''))) {
       e.preventDefault(); return;
     }
     if (changed) pause();
@@ -146,12 +146,12 @@
     var ask = [];
     if (by.dataset && by.dataset.confirm) ask.push(by.dataset.confirm);
     var changed = pageChanged();
-    if (changed) ask.push('이 화면에 저장하지 않은 내용이 있습니다. 로그아웃하면 이 내용은 사라집니다.');
+    if (changed) ask.push('등록·저장하지 않은 내용이 있습니다. 로그아웃 시 입력한 내용이 사라집니다.');
     var wf = document.getElementById('write-form');
     var left = leftDrafts(changed && wf && wf.dataset.draftKey ? wf.dataset.draftKey + '-draft' : null);
-    if (left) ask.push('이 브라우저에 남아 있는 글 임시 저장본·저장하지 못한 내용(' + left + '개)도 함께 지워집니다.');
+    if (left) ask.push('이 브라우저에 남아 있는 임시 저장글과 저장하지 못한 내용(' + left + '개)도 함께 삭제됩니다.');
     if (ask.length
-      && !window.confirm(ask.join('\n\n') + (by.dataset && by.dataset.confirm ? '' : '\n\n로그아웃할까요?'))) {
+      && !window.confirm(ask.join('\n\n') + (by.dataset && by.dataset.confirm ? '' : '\n\n로그아웃하시겠습니까?'))) {
       e.preventDefault(); return;
     }
     pause();
@@ -272,7 +272,7 @@
       note.className = 'notice logout-note'
         + (document.querySelector('.tox-tinymce, #write-form') ? ' with-editor' : '');
       note.setAttribute('role', 'alert');
-      note.textContent = '다른 탭에서 로그아웃해서 이 화면에서는 저장할 수 없습니다(임시 저장도 멈춤). 필요하면 내용을 복사해 두세요. ';
+      note.textContent = '다른 탭에서 로그아웃되어 저장할 수 없습니다. 작성글 임시 저장도 되지 않습니다. 내용을 복사해 두세요. ';
       var close = document.createElement('button');
       close.type = 'button';
       close.className = 'logout-note-close';
@@ -290,7 +290,7 @@
       || !e.target.matches('#write-form, #profile-form, #settings-form, #series-form')) return;
     e.preventDefault();
     e.stopPropagation();
-    alert('다른 탭에서 로그아웃해서 이 화면에서는 저장할 수 없습니다.\n\n쓰던 내용을 복사해 둔 뒤, 다시 로그인하고 이 화면을 새로고침해 주세요.');
+    alert('다른 탭에서 로그아웃되어 저장할 수 없습니다.\n\n내용을 복사한 뒤, 다시 로그인하여 이 화면을 새로고침해 주세요.');
   }, true);
 
   // ---------- 저장하지 못한 입력 되살리기 (프로필·설정·작품 정보) ----------
@@ -318,7 +318,7 @@
         note.setAttribute('role', 'status');
         form.insertBefore(note, form.firstChild);
         setTimeout(function () {
-          note.textContent = '저장하지 못한 내용(로그인이 끊겼거나 화면이 오래된 경우 등)을 되살렸습니다. 확인한 뒤 다시 저장하세요.';
+          note.textContent = '저장하지 못한 내용을 복구했습니다. 다시 저장해 주세요.';
         }, 100);
       }
     } catch (e) { /* 무시 */ }
@@ -474,7 +474,7 @@
         e.stopImmediatePropagation();
         bad.dispatchEvent(new Event('invalid'));
         bad.focus();
-        alert('색상 코드는 #7044C4 처럼 # 뒤에 6자리(0~9, A~F)로 입력해 주세요.');
+        alert('색상 코드는 #7044C4처럼 HEX 형식으로 입력해 주세요. (# 뒤에 숫자 0~9·영문 A~F 6자리)');
       }
     }, true);
   });
@@ -713,7 +713,7 @@
     var n = boxes.filter(function (b) { return b.checked; }).length;
     submit.disabled = sending || n === 0;
     submit.textContent = '고른 사진 지우기 (' + n + '장)';
-    submit.dataset.confirm = '고른 사진 ' + n + '장을 지울까요? 되돌릴 수 없습니다.';
+    submit.dataset.confirm = '선택한 사진 ' + n + '장을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.';
   }
   var found = drafts();
   if (found) {

@@ -64,7 +64,7 @@ export async function install(c) {
     const pw = String(f.get('password') ?? '');
     const pw2 = String(f.get('password2') ?? '');
     if (Array.from(pw).length < 8) err = '비밀번호는 8자 이상이어야 합니다.';
-    else if (pw !== pw2) err = '비밀번호 확인이 일치하지 않습니다.';
+    else if (pw !== pw2) err = '비밀번호가 일치하지 않습니다.';
     else {
       // 한 batch(한 트랜잭션): 비밀번호는 비어 있을 때만, 비밀값은 그 비밀번호가 내 것일 때만 (동시 설치 대비)
       const hash = await hashPassword(pw);
@@ -86,11 +86,11 @@ export async function install(c) {
   <h1>설치</h1>
   <ul class="checklist">
     <li class="ok">D1 데이터베이스 연결 및 테이블 생성 완료</li>
-    <li class="${r2ok ? 'ok' : 'ng'}">R2 이미지 저장소 ${r2ok ? '연결 확인' : '연결 안 됨 — BUCKET 바인딩을 확인하세요'}</li>
+    <li class="${r2ok ? 'ok' : 'ng'}">R2 이미지 저장소 ${r2ok ? '연결 확인' : '연결 안 됨 — BUCKET 바인딩을 확인하세요.'}</li>
     <li class="ok">이미지 1장 최대 ${c.cfg.maxUploadMb}MB · 썸네일 ${THUMB_WIDTH}px (브라우저에서 생성)</li>
   </ul>
   ${installed
-    ? `<p class="notice">${justDone ? '관리자 비밀번호가 설정되었습니다.' : '이미 설치되어 있습니다. (비밀번호를 바꾸려면 README의 “비밀번호를 잊었어요”를 보세요)'}</p>
+    ? `<p class="notice">${justDone ? '관리자 비밀번호를 설정했습니다.' : '이미 설치된 사이트입니다. 비밀번호를 잊었다면 README의 「비밀번호를 잊었어요」를 참고해 주세요.'}</p>
     <p><a class="btn primary" href="/login">로그인하러 가기</a></p>`
     : `${err ? `<p class="error">${h(err)}</p>` : ''}
     <form method="post" action="/install" class="stack">

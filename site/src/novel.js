@@ -75,10 +75,10 @@ export async function novelCategoryPage(c, cat) {
   <h1>${h(name)}</h1>
   <span class="count">${num(works.length)}</span>
 </div>
-${works.length ? `<ul class="nv-works">${cards}</ul>` : `<p class="empty">아직 연재 중인 작품이 없습니다.${c.session.admin ? ` <a href="/write?cat=${encodeURIComponent(cat)}">첫 화 쓰기</a>` : ''}</p>`}
+${works.length ? `<ul class="nv-works">${cards}</ul>` : `<p class="empty">등록된 작품이 없습니다.${c.session.admin ? ` <a href="/write?cat=${encodeURIComponent(cat)}">첫 화 쓰기</a>` : ''}</p>`}
 ${loose.length ? `<section class="nv-loose"><h2>작품명이 없는 글</h2><ul>${loose.map((r) =>
     `<li><a href="/post?id=${r.id}">${r.is_private ? '🔒 ' : ''}${h(r.title)}</a> <span class="nv-date">${h(fmtDate(r.created_at, false))}</span></li>`).join('')}</ul>
-  ${c.session.admin ? '<p class="hint">글을 수정해서 작품명을 넣으면 그 작품의 목차로 들어갑니다.</p>' : ''}</section>` : ''}`;
+  ${c.session.admin ? '<p class="hint">글을 수정해 작품명을 입력하면 해당 작품의 목차로 들어갑니다.</p>' : ''}</section>` : ''}`;
 
   return page(c, { title: name, activeCat: cat, bodyClass: 'novel' }, body);
 }
@@ -202,7 +202,7 @@ export async function seriesEdit(c) {
       : null;
     if (!newName) err = '작품명을 입력하세요.';
     else if (target && f.get('merge') !== newName) {
-      err = `‘${newName}’ 작품이 이미 있습니다. 합치려면 아래 ‘합치기’에 체크하고 다시 저장하세요.`;
+      err = `「${newName}」 작품이 이미 있습니다. 합치려면 「합치기」에 체크한 뒤 다시 저장해 주세요.`;
       mergeInto = newName;
       draft = { name: newName, status, synopsis, cover };
     } else {
@@ -231,10 +231,10 @@ export async function seriesEdit(c) {
   ${err ? `<p class="error">${h(err)}</p>` : ''}
   <form method="post" class="stack" id="series-form" data-csrf="${h(c.csrf)}">
     <input type="hidden" name="csrf" value="${h(c.csrf)}">
-    <label>작품명 <small>바꾸면 이 작품의 모든 회차에 함께 적용됩니다</small>
+    <label>작품명 <small>변경 시 작품의 모든 회차에 적용됩니다.</small>
       <input type="text" name="name" value="${h(draft ? draft.name : series)}" maxlength="100" required>
     </label>
-    ${mergeInto ? `<label class="check"><input type="checkbox" name="merge" value="${h(mergeInto)}"> ‘${h(mergeInto)}’ 작품과 합치기 <small>회차가 한 목차로 모이고, 작품 정보는 ‘${h(mergeInto)}’의 것이 남습니다</small></label>` : ''}
+    ${mergeInto ? `<label class="check"><input type="checkbox" name="merge" value="${h(mergeInto)}"> 「${h(mergeInto)}」 작품과 합치기 <small>회차가 한 목차로 모이고, 작품 정보는 「${h(mergeInto)}」의 것이 남습니다. 합친 뒤에는 되돌릴 수 없습니다.</small></label>` : ''}
     <label>연재 상태
       <select name="status">${STATUSES.map((s) => `<option ${s === status ? 'selected' : ''}>${s}</option>`).join('')}</select>
     </label>
@@ -246,11 +246,11 @@ export async function seriesEdit(c) {
       <div class="nv-cover-row">
         <span class="nv-cover-preview">${i.cover ? `<img src="${h(i.cover)}" alt="">` : '<em>없음</em>'}</span>
         <input type="hidden" name="cover" value="${h(i.cover || '')}">
-        <label class="btn sm">사진 고르기<input type="file" accept="image/*" data-cover-file hidden></label>
-        <button type="button" class="btn sm" data-cover-clear>표지 빼기</button>
+        <label class="btn sm">이미지 업로드<input type="file" accept="image/*" data-cover-file hidden></label>
+        <button type="button" class="btn sm" data-cover-clear>이미지 삭제</button>
         <span class="hint" data-cover-status></span>
       </div>
-      <p class="hint">세로 3:4 비율이 가장 잘 어울립니다. 올릴 때 위치 정보는 자동으로 지워집니다.</p>
+      <p class="hint">세로 3:4 비율이 가장 잘 어울립니다. 업로드할 때 위치 정보는 자동으로 삭제됩니다.</p>
     </div>
     <div class="actions">
       <a class="btn" href="${h(seriesUrl(cat, series))}">취소</a>

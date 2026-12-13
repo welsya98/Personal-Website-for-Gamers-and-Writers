@@ -79,7 +79,7 @@
           form.remove();
           closeAll();
         })
-        .catch(function () { msg.textContent = '확인하지 못했습니다. 잠시 후 다시 시도해 주세요.'; })
+        .catch(function () { msg.textContent = '비밀 댓글 열람에 실패했습니다. 잠시 후 다시 시도해 주세요.'; })
         .finally(function () { btn.disabled = false; });
       return;
     }

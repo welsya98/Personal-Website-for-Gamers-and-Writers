@@ -91,7 +91,7 @@ export async function writeForm(c, post = null, errors = []) {
   <fieldset id="novel-fields" class="game-fields novel-fields">
     <legend>연재 정보</legend>
     <label>작품명<input type="text" name="series" value="${h(post.series || '')}" list="series-list" maxlength="100"></label>
-    <label>화수<input type="number" name="episode" value="${post.episode != null ? h(post.episode) : ''}" min="0" max="99999" placeholder="${id ? '비우면 지금 화수 그대로' : '비우면 자동 (다음 화)'}"></label>
+    <label>화수<input type="number" name="episode" value="${post.episode != null ? h(post.episode) : ''}" min="0" max="99999" placeholder="${id ? '비우면 자동 (지금 화수 유지)' : '비우면 자동 (다음 화)'}"></label>
     <datalist id="series-list">${seriesList.map((s) => `<option value="${h(s.series)}">`).join('')}</datalist>
   </fieldset>
 
@@ -114,13 +114,13 @@ export async function writeForm(c, post = null, errors = []) {
       <label>작성일 <input type="datetime-local" name="created_at" value="${h(dtLocal)}"></label>
       <span class="opt-checks">
       <label class="check"><input type="checkbox" name="is_private" value="1" ${post.is_private ? 'checked' : ''}> 비공개</label>
-      <label class="check" title="방문자가 이 글의 본문을 드래그·우클릭·복사하지 못하게 합니다 (관리자는 그대로)"><input type="checkbox" name="no_copy" value="1" ${post.no_copy ? 'checked' : ''}> 우클릭 금지</label>
+      <label class="check" title="본문 내용의 드래그·우클릭을 방지합니다. (관리자는 해당하지 않습니다)"><input type="checkbox" name="no_copy" value="1" ${post.no_copy ? 'checked' : ''}> 우클릭 금지</label>
       </span>
     </div>
     <div class="actions">
       <span id="upload-status" class="upload-status" aria-live="polite"></span>
       <a class="btn" href="${id ? '/post?id=' + id : '/list'}">취소</a>
-      <button type="submit" class="btn primary">저장</button>
+      <button type="submit" class="btn primary">등록</button>
     </div>
   </div>
 </form>`;
@@ -174,7 +174,7 @@ export async function writeSave(c) {
   const askedCat = category;
   if (!findCat(c.site, category) && !(old && old.category === category)) category = c.site.categories[0].key;
   const catNote = goneEarly && askedCat && askedCat !== category
-    ? ' 원래 카테고리가 없어져 카테고리를 바꿔 두었으니 확인해 주세요.' : '';
+    ? ' 카테고리가 삭제되어 임의의 카테고리로 선택되었습니다.' : '';
   const isGame = !!(findCat(c.site, category) || {}).game;
   const rating = parseInt(f.get('rating'), 10) || 0;
   const dt = String(f.get('created_at') ?? '');
@@ -202,11 +202,11 @@ export async function writeSave(c) {
 
   const errors = [];
   if (data.title === '') errors.push('제목을 입력하세요.');
-  if (isNovel && !data.series) errors.push('연재 카테고리는 작품명을 입력하세요.');
+  if (isNovel && !data.series) errors.push('소설 연재 카테고리에서는 작품명을 입력해야 합니다.');
   const contentBytes = byteLen(data.content);
   if (contentBytes > MAX_CONTENT_BYTES) errors.push(TOO_LONG_MSG);
   c.submitTok = tok;
-  if (goneEarly && errors.length) errors.push('고치던 글은 이미 지워졌습니다. 다시 저장하면 새 글로 저장됩니다.' + catNote);
+  if (goneEarly && errors.length) errors.push('이미 지워진 글입니다. 등록 시 새 글로 올라갑니다.' + catNote);
   // 수정 충돌 방지: 화면을 열 때의 수정 시각(base_updated)이 지금 DB 와 같을 때만 저장
   const base = urlId && f.has('base_updated') ? String(f.get('base_updated')) : null;
   // + 카테고리·작품명(base_place): 이름 변경은 수정 시각을 바꾸지 않아 따로 확인
@@ -259,7 +259,7 @@ export async function writeSave(c) {
     c.submitTok = '';
     c.url.searchParams.delete('id');
     return writeForm(c, { ...emptyPost(c, category), ...(old || {}), ...data, id: 0, created_at_shown: createdShown },
-      ['저장하는 사이 이 글이 지워져 저장하지 못했습니다. 다시 저장하면 새 글로 저장됩니다.' + catNote]);
+      ['등록하는 사이 글이 삭제되어 실패했습니다. 재등록 시 새 글로 올라갑니다.' + catNote]);
   };
   if (goneEarly) return goneWhileSaving(urlId);
   let r;
@@ -298,7 +298,7 @@ export async function writeSave(c) {
     if (basePlace && (askedCat === basePlace[0] || askedCat !== category)) mine.category = cur.category;
     if (basePlace && (data.series || '') === basePlace[1]) mine.series = cur.series;
     return writeForm(c, { ...cur, ...mine, base_place: JSON.stringify([cur.category, cur.series || '']) }, [
-      '이 글을 연 뒤에 다른 창이나 기기에서(또는 이 화면에서 앞서 저장해) 글이 바뀌었습니다. 아래는 지금 쓰신 내용입니다. 이대로 저장하면 그 사이 바뀐 내용을 덮어씁니다.',
+      '다른 곳에서 먼저 수정된 글입니다. 등록 시 내용을 덮어씁니다.',
     ]);
   }
   if (!id) newId = r.meta.last_row_id;

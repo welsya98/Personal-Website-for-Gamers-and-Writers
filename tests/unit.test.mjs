@@ -1081,7 +1081,7 @@ test('사진 정리: 아무것도 고르지 않으면 아무것도 안 지움', 
   const r = await s.post([]);
   assert.deepEqual(s.deleted, []);
   const html = await s.get(r.headers.get('Location').slice('/settings/images'.length));
-  assert.ok(html.includes('<p class="notice">선택한 사진이 없습니다.</p>') && !html.includes('을 지웠습니다.'));
+  assert.ok(html.includes('<p class="notice">선택한 사진이 없습니다.</p>') && !html.includes('을 삭제했습니다.'));
 });
 
 test('사진 정리: 고른 묶음만 지우고 고르지 않은 사진은 남음', async () => {
@@ -1186,7 +1186,7 @@ test('사진 정리: 고른 것 중 못 지운 장수를 알림', async () => {
   const loc = r.headers.get('Location');
   assert.ok(loc.includes('deleted=1') && loc.includes('picked=3'), loc);
   const html = await s.get(loc.slice('/settings/images'.length));
-  assert.ok(html.includes('사진 1장(1KB)을 지웠습니다.'));
+  assert.ok(html.includes('사진 1장(1KB)을 삭제했습니다.'));
   assert.ok(html.includes('선택한 사진 중 2장은 글에 쓰이거나, 이미 지워져 지우지 못했습니다.'));
 });
 
@@ -1196,14 +1196,14 @@ test('사진 정리: 다 지웠거나 장수가 이상하면 못 지운 안내 �
     assert.ok(!(await s.get(q)).includes('지우지 못했습니다'), q);
   }
   const zero = await s.get('?deleted=0&picked=2&bytes=0');
-  assert.ok(zero.includes('선택한 사진 중 2장은') && !zero.includes('을 지웠습니다.'), '0장이면 못 지운 안내만');
+  assert.ok(zero.includes('선택한 사진 중 2장은') && !zero.includes('을 삭제했습니다.'), '0장이면 못 지운 안내만');
 });
 
 test('사진 정리: 지우고 돌아온 쪽이 비면 첫 쪽을 보임 (지운 안내는 남음)', async () => {
   const s = await cleanSetup(['2026/01/01000000_aaaaabbbbb.jpg', '2026/01/02000000_bbbbbccccc.jpg']);
   const r = await s.post(['2026/01/02000000_bbbbbccccc'], '2026/01/01000000_aaaaabbbbb');
   const html = await s.get(r.headers.get('Location').slice('/settings/images'.length));
-  assert.ok(html.includes('사진 1장(1KB)을 지웠습니다.'));
+  assert.ok(html.includes('사진 1장(1KB)을 삭제했습니다.'));
   assert.ok(html.includes('name="pick" value="2026/01/01000000_aaaaabbbbb"'));
   assert.ok(html.includes('name="after" value=""'));
   assert.ok(!html.includes('더 이상 정리할 사진이 없습니다.') && !html.includes('처음으로'));
@@ -1214,5 +1214,5 @@ test('사진 정리: 지우고 돌아왔는데 남은 사진이 없으면 정리
   await s.post(['2026/01/01000000_aaaaabbbbb']);
   const r = await s.post(['2026/01/02000000_bbbbbccccc'], '2026/01/01000000_aaaaabbbbb');
   const html = await s.get(r.headers.get('Location').slice('/settings/images'.length));
-  assert.ok(html.includes('사진 1장(1KB)을 지웠습니다.') && html.includes('정리할 사진이 없습니다.') && !html.includes('더 이상'));
+  assert.ok(html.includes('사진 1장(1KB)을 삭제했습니다.') && html.includes('정리할 사진이 없습니다.') && !html.includes('더 이상'));
 });

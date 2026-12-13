@@ -129,7 +129,7 @@
       '<span class="cat-move">' +
       '<button type="button" class="icon-btn sm" data-act="up" aria-label="위로">▲</button>' +
       '<button type="button" class="icon-btn sm" data-act="down" aria-label="아래로">▼</button></span>' +
-      '<input type="text" class="cat-name" maxlength="30" required pattern=".*\\S.*" title="카테고리 이름을 입력하세요 (공백만은 안 됩니다)" aria-label="카테고리 이름" placeholder="새 카테고리 이름">' +
+      '<input type="text" class="cat-name" maxlength="30" required pattern=".*\\S.*" title="카테고리 이름을 입력하세요. (공백만 입력할 수 없습니다)" aria-label="카테고리 이름" placeholder="새 카테고리 이름">' +
       '<span class="cat-opts"><label class="check"><input type="checkbox" class="cat-game"> 게임 정보</label>' +
       '<label class="check"><input type="checkbox" class="cat-novel"> 소설 연재</label></span>' +
       '<span class="cat-count">새 카테고리</span>' +
@@ -155,7 +155,7 @@
       var n = parseInt(row.dataset.count, 10) || 0;
       var name = row.querySelector('.cat-name').value.trim() || '이 카테고리';
       if (n > 0
-        && !confirm('‘' + name + '’에 글이 ' + n + '개 있습니다.\n삭제하면 글은 아래에서 고른 카테고리로 옮겨집니다. (저장을 눌러야 적용)')) return;
+        && !confirm('‘' + name + '’에 글이 ' + n + '개 있습니다.\n삭제하면 글은 아래에서 선택한 카테고리로 옮겨집니다. 삭제하시겠습니까? (저장 버튼을 눌러야 적용됩니다)')) return;
       if (n > 0) removedWithPosts += n;
       row.remove();
     }
@@ -209,17 +209,17 @@
     };
     favClear.addEventListener('click', function () {
       favShow('');
-      favStatus.textContent = '저장을 누르면 파비콘이 사라집니다.';
+      favStatus.textContent = '저장 버튼을 누르면 현재 파비콘이 사라집니다.';
     });
     var favUploading = 0; // 올리는 중이면 저장하지 않음
     form.addEventListener('submit', function (e) {
-      if (favUploading) { e.preventDefault(); alert('사진을 올리는 중입니다. 끝난 뒤 저장해 주세요.'); }
+      if (favUploading) { e.preventDefault(); alert('이미지를 올리는 중입니다. 끝난 뒤 저장해 주세요.'); }
     });
     favFile.addEventListener('change', async function () {
       var f = favFile.files && favFile.files[0];
       if (!f) return;
       favUploading++;
-      favStatus.textContent = '올리는 중…';
+      favStatus.textContent = '업로드 중';
       try {
         var bmp = await createImageBitmap(f);
         var side = Math.min(bmp.width, bmp.height);
@@ -230,9 +230,9 @@
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, SIZE, SIZE);
         favShow(await window.siteUploadCanvas(c, 'image/png', undefined, 'favicon.png', favCsrf));
-        favStatus.textContent = '올렸습니다. 저장을 눌러야 적용됩니다.';
+        favStatus.textContent = '업로드했습니다. 저장 버튼을 눌러야 적용됩니다.';
       } catch (e) {
-        favStatus.textContent = e.message || '올리지 못했습니다.';
+        favStatus.textContent = e.message || '업로드하지 못했습니다.';
       } finally {
         favFile.value = '';
         favUploading--;

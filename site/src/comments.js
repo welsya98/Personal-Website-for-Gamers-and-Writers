@@ -81,12 +81,12 @@ export async function ensureCommentsTable(env) {
 const ERRORS = {
   pw: '비밀번호가 맞지 않습니다.',
   empty: '이름·비밀번호·내용을 모두 입력해 주세요.',
-  pwshort: `비밀번호는 ${PW_MIN}자 이상으로 정해 주세요.`,
-  name: '그 이름은 쓸 수 없습니다.',
-  rate: `댓글을 너무 자주 작성했습니다. ${RATE_WINDOW_MIN}분 뒤에 다시 시도해 주세요.`,
-  busy: '지금 댓글이 너무 많이 달리고 있어 잠시 받지 않습니다. 조금 뒤에 다시 시도해 주세요.',
-  locked: `비밀번호를 여러 번 틀렸습니다. ${RATE_WINDOW_MIN}분 뒤에 다시 시도해 주세요.`,
-  pwbusy: '지금 비밀번호 확인 요청이 너무 많아 잠시 받지 않습니다. 조금 뒤에 다시 시도해 주세요.',
+  pwshort: `비밀번호는 ${PW_MIN}자 이상이어야 합니다.`,
+  name: '사용할 수 없는 이름입니다.',
+  rate: `댓글 등록이 너무 잦습니다. ${RATE_WINDOW_MIN}분 뒤 다시 시도해 주세요.`,
+  busy: '다른 댓글이 너무 많이 등록되어 실패했습니다. 잠시 후 다시 시도해 주세요.',
+  locked: `비밀번호를 여러 번 틀렸습니다. ${RATE_WINDOW_MIN}분 뒤 다시 시도해 주세요.`,
+  pwbusy: '비밀번호 확인 요청이 폭주 중입니다. 잠시 후 다시 시도해 주세요.',
   gone: '댓글을 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.',
   denied: '권한이 없습니다.',
 };
@@ -107,7 +107,7 @@ export async function renderComments(c, post, back) {
   const hidden = `<input type="hidden" name="post_id" value="${post.id}">
         <input type="hidden" name="back" value="${h(back)}">
         ${admin ? `<input type="hidden" name="csrf" value="${h(c.csrf)}">` : ''}`;
-  const pwInput = '<input type="password" name="password" placeholder="작성할 때 정한 비밀번호" required autocomplete="off">';
+  const pwInput = '<input type="password" name="password" placeholder="작성 시 입력한 비밀번호" required autocomplete="off">';
 
   const item = (r, parent) => {
     if (r.is_deleted) {
@@ -164,14 +164,14 @@ export async function renderComments(c, post, back) {
         <form class="cmt-inline" data-for="delete" method="post" action="/comment" data-js-hidden>
           ${hidden}<input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="${r.id}">
           <div class="cmt-row">
-            ${needPw ? pwInput : '<span class="hint">이 댓글을 삭제할까요?</span>'}
+            ${needPw ? pwInput : '<span class="hint">댓글을 삭제하시겠습니까?</span>'}
             <button type="submit" class="btn sm danger">삭제</button>
           </div>
         </form>`;
     const replyForm = admin && !parent ? `
         <form class="cmt-inline" data-for="reply" method="post" action="/comment" data-js-hidden>
           ${hidden}<input type="hidden" name="action" value="reply"><input type="hidden" name="id" value="${r.id}">
-          <textarea name="content" required maxlength="${CONTENT_MAX}" rows="3" placeholder="답글을 입력하세요${r.is_secret ? ' (비밀 댓글의 답글은 댓글 작성자와 관리자만 볼 수 있습니다)' : ''}"></textarea>
+          <textarea name="content" required maxlength="${CONTENT_MAX}" rows="3" placeholder="답글을 입력하세요.${r.is_secret ? ' (비밀 댓글의 답글은 댓글 작성자와 관리자만 볼 수 있습니다)' : ''}"></textarea>
           <div class="cmt-row"><button type="submit" class="btn sm primary">답글 등록</button></div>
         </form>` : '';
 
@@ -191,11 +191,11 @@ export async function renderComments(c, post, back) {
   const form = `<form class="cmt-form" method="post" action="/comment">
       ${hidden}<input type="hidden" name="action" value="create">
       <input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
-      ${admin ? `<p class="hint">${h(c.site.adminNick)}(관리자)로 작성됩니다.</p>` : `<div class="cmt-row">
+      ${admin ? '' : `<div class="cmt-row">
         <input type="text" name="name" placeholder="이름" required maxlength="${NAME_MAX}" autocomplete="nickname">
-        <input type="password" name="password" placeholder="비밀번호" title="댓글 수정·삭제, 비밀 댓글 열람에 씁니다 (${PW_MIN}자 이상)" required minlength="${PW_MIN}" autocomplete="new-password">
+        <input type="password" name="password" placeholder="비밀번호" title="댓글 수정·삭제, 비밀 댓글 열람 시 사용합니다. (${PW_MIN}자 이상)" required minlength="${PW_MIN}" autocomplete="new-password">
       </div>`}
-      <textarea name="content" placeholder="댓글을 남겨 주세요" required maxlength="${CONTENT_MAX}" rows="4"></textarea>
+      <textarea name="content" placeholder="댓글을 남겨 주세요." required maxlength="${CONTENT_MAX}" rows="4"></textarea>
       <div class="cmt-row cmt-submit">
         ${admin ? '' : '<label class="check"><input type="checkbox" name="secret" value="1"> 비밀 댓글</label>'}
         <button type="submit" class="btn primary sm">댓글 등록</button>
@@ -205,7 +205,7 @@ export async function renderComments(c, post, back) {
   return `<section class="comments" id="comments">
   <h2 class="cmt-title">댓글 <span class="count">${count}</span></h2>
   ${err ? `<p class="error">${h(err)}</p>` : ''}
-  ${list ? `<ul class="cmt-list">${list}</ul>` : '<p class="cmt-empty">첫 댓글을 남겨 주세요.</p>'}
+  ${list ? `<ul class="cmt-list">${list}</ul>` : '<p class="cmt-empty">등록된 댓글이 없습니다.</p>'}
   ${form}
 </section>`;
 }

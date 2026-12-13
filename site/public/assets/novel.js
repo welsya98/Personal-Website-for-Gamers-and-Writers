@@ -70,13 +70,13 @@
     });
     var uploading = 0; // 올리는 중이면 저장하지 않음
     form.addEventListener('submit', function (e) {
-      if (uploading) { e.preventDefault(); alert('사진을 올리는 중입니다. 끝난 뒤 저장해 주세요.'); }
+      if (uploading) { e.preventDefault(); alert('이미지를 올리는 중입니다. 끝난 뒤 저장해 주세요.'); }
     });
     fileIn.addEventListener('change', async function () {
       var f = fileIn.files && fileIn.files[0];
       if (!f) return;
       uploading++;
-      status.textContent = '올리는 중…';
+      status.textContent = '업로드 중';
       try {
         var bmp = await createImageBitmap(f);
         var scale = Math.min(1, 1200 / bmp.height, 900 / bmp.width);
@@ -87,9 +87,9 @@
         ctx.drawImage(bmp, 0, 0, c.width, c.height);
         hidden.value = await window.siteUploadCanvas(c, 'image/jpeg', 0.88, 'cover.jpg', form.dataset.csrf);
         showCover(hidden.value);
-        status.textContent = '저장을 눌러야 적용됩니다.';
+        status.textContent = '업로드했습니다. 저장 버튼을 눌러야 적용됩니다.';
       } catch (e) {
-        status.textContent = e.message || '올리지 못했습니다.';
+        status.textContent = e.message || '업로드하지 못했습니다.';
       } finally {
         fileIn.value = '';
         uploading--;
