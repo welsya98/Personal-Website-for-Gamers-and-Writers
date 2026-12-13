@@ -1078,8 +1078,10 @@ test('사진 정리: 지우기 양식은 v1.5.2가 모르는 주소로 보내고
 
 test('사진 정리: 아무것도 고르지 않으면 아무것도 안 지움', async () => {
   const s = await cleanSetup(['2026/01/01000000_aaaaabbbbb.jpg', '2026/01/01000000_aaaaabbbbb_t.webp']);
-  await s.post([]);
+  const r = await s.post([]);
   assert.deepEqual(s.deleted, []);
+  const html = await s.get(r.headers.get('Location').slice('/settings/images'.length));
+  assert.ok(html.includes('<p class="notice">선택한 사진이 없습니다.</p>') && !html.includes('을 지웠습니다.'));
 });
 
 test('사진 정리: 고른 묶음만 지우고 고르지 않은 사진은 남음', async () => {

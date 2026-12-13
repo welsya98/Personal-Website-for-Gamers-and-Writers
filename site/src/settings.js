@@ -429,6 +429,7 @@ export async function cleanImages(c) {
   const deleted = num('deleted');
   const skipped = deleted >= 0 ? num('picked') - deleted : 0;
   const done = c.url.searchParams.has('stale') ? '「사진 정리」 페이지가 바뀌어 아무것도 지우지 않았습니다. 재시도해 주세요.'
+    : deleted === 0 && num('picked') === 0 ? '선택한 사진이 없습니다.'
     : deleted >= 0 ? `사진 ${deleted}장(${fmtSize(parseInt(c.url.searchParams.get('bytes'), 10) || 0)})을 지웠습니다.`
     : '';
   const failed = skipped >= 1 ? `선택한 사진 중 ${skipped}장은 글에 쓰이거나, 이미 지워져 지우지 못했습니다.` : '';
