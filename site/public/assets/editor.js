@@ -391,8 +391,9 @@
           });
         }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
       });
+      editor.ui.registry.addIcon('spoiler', '<svg width="24" height="24"><path fill-rule="nonzero" d="M3.7 2.3 21.7 20.3l-1.4 1.4-3.2-3.2A10.4 10.4 0 0 1 12 20c-4.3 0-7.9-2.6-10-8 .9-2.3 2.2-4.2 3.8-5.6L2.3 3.7l1.4-1.4ZM7.2 7.8A9.6 9.6 0 0 0 4.2 12c1.8 3.9 4.6 6 7.8 6 1.3 0 2.6-.4 3.7-1L14 15.4a3.5 3.5 0 0 1-5.4-5.4L7.2 7.8ZM12 4c4.3 0 7.9 2.6 10 8-.6 1.6-1.5 3-2.5 4.1l-1.4-1.4c.7-.8 1.2-1.7 1.7-2.7C18 8.1 15.2 6 12 6c-.8 0-1.5.1-2.2.3L8.2 4.7C9.4 4.2 10.7 4 12 4Z"/></svg>');
       editor.ui.registry.addToggleButton('spoiler', {
-        text: '스포일러',
+        icon: 'spoiler',
         tooltip: '스포일러 내용을 회색 막대로 가리고, 클릭 시 보입니다.',
         onAction: function () { editor.formatter.toggle('spoiler'); editor.nodeChanged(); },
         onSetup: function (api) {
@@ -450,8 +451,7 @@
       });
       // ---------- 접기/펼치기 ----------
       editor.ui.registry.addButton('fold', {
-        icon: 'accordion',
-        text: '접기',
+        icon: 'accordion-toggle',
         tooltip: '내용 접기/펼치기',
         onAction: function () {
           var body = editor.getBody();
@@ -505,7 +505,6 @@
 
       editor.ui.registry.addButton('multiupload', {
         icon: 'gallery',
-        text: '사진 여러 장',
         tooltip: '이미지 여러 장 한번에 올리기',
         onAction: function () {
           picker.onchange = function () {

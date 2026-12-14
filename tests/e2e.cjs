@@ -1604,9 +1604,15 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await edReady();
     await A.evaluate(() => tinymce.get('editor-area').setContent('<p>SPOILERSECRET7</p>'));
     await A.frameLocator('.tox-edit-area iframe').locator('p').first().dblclick(); // 단어 선택 → 선택 막대
-    await A.click('.tox-pop .tox-tbtn:has-text("스포일러")');
+    await A.click('.tox-pop .tox-tbtn[aria-label="스포일러 내용을 회색 막대로 가리고, 클릭 시 보입니다."]');
     const made = await A.evaluate(() => tinymce.get('editor-area').getContent());
     check('스포일러: 선택 막대의 버튼으로 넣음', made.includes('<span class="spoiler">SPOILERSECRET7</span>'), made);
+    const tb = await A.evaluate(() => {
+      const r = tinymce.get('editor-area').ui.registry.getAll();
+      return ['spoiler', 'fold', 'multiupload'].map((k) => [k, r.buttons[k].icon, r.buttons[k].text || '', r.buttons[k].tooltip || '', !!r.icons[r.buttons[k].icon]].join(':')).join(' | ');
+    });
+    check('툴바: 스포일러·접기·사진 여러 장 버튼은 글자 없이 아이콘만, 설명(tooltip)은 남음',
+      tb === 'spoiler:spoiler::스포일러 내용을 회색 막대로 가리고, 클릭 시 보입니다.:true | fold:accordion-toggle::내용 접기/펼치기:true | multiupload:gallery::이미지 여러 장 한번에 올리기:true', tb);
 
     const iA = (await upload(FX('clean.png'), 'image/png')).j.location;
     const iB = (await upload(FX('clean.jpg'), 'image/jpeg')).j.location;
