@@ -1674,6 +1674,31 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await Promise.all([V.waitForNavigation(), linkSp.click()]);
     check('스포일러: 링크 안의 스포일러는 처음엔 열기만, 열린 뒤 누르면 링크로 이동', /\/post\?id=/.test(stay) && /\/list\?cat=/.test(V.url()), stay + ' → ' + V.url());
 
+    // 크게 보기 확대: 본문이 작은 사진(srcset)을 골랐어도, 확대하는 순간엔 원본으로
+    const zS = (await upload(FX('clean.webp'), 'image/webp')).j.location;
+    const zL = (await upload(FX('progressive.jpg'), 'image/jpeg')).j.location;
+    const zUrl = await A.evaluate(async ([cat, content]) => {
+      const fd = new FormData();
+      fd.append('csrf', document.querySelector('input[name=csrf]').value);
+      fd.append('category', cat); fd.append('title', '확대 시험'); fd.append('content', content);
+      return (await fetch('/write', { method: 'POST', body: fd })).url;
+    }, [DIARY, `<p><img src="${zL}" srcset="${zS} 760w, ${zL} 4000w" sizes="760px" alt=""></p><p><img src="${iA}" alt=""></p>`]);
+    await V.goto(zUrl);
+    const zImg = V.locator('.entry img').first();
+    await zImg.evaluate((el) => (el.complete ? 0 : new Promise((r) => { el.onload = r; })));
+    const picked = await zImg.evaluate((el) => el.currentSrc);
+    await zImg.click(); await V.waitForSelector('.lightbox.open');
+    const zSrc = () => V.locator('.lightbox img').getAttribute('src');
+    const z0 = await zSrc();
+    await V.locator('.lightbox img').click();
+    const z1 = await zSrc();
+    await V.locator('.lightbox img').click();
+    await V.keyboard.press('ArrowRight'); await V.keyboard.press('ArrowLeft');
+    const z2 = await zSrc();
+    await V.keyboard.press('Escape');
+    check('크게 보기: 열 때는 본문이 고른 작은 사진, 확대하면 원본, 확대 풀고 넘겼다 오면 다시 작은 사진',
+      picked.includes(nameOf(zS)) && z0.includes(nameOf(zS)) && z1.includes(nameOf(zL)) && z2.includes(nameOf(zS)), [picked, z0, z1, z2].join(' | '));
+
     await A.goto(B + '/list?q=SPOILERSECRET7');
     const hidN = await A.locator('.post-list .post-item').count();
     await A.goto(B + '/list?q=' + encodeURIComponent('스포공개문장'));

@@ -524,7 +524,7 @@
     counter = box.querySelector('.lb-count');
 
     box.addEventListener('click', function (e) {
-      if (e.target === boxImg) { zoomed = !zoomed; box.classList.toggle('zoomed', zoomed); return; }
+      if (e.target === boxImg) { zoomed = !zoomed; if (zoomed && list[idx].src && boxImg.src !== list[idx].src) boxImg.src = list[idx].src; box.classList.toggle('zoomed', zoomed); return; }
       if (e.target.closest('.lb-prev')) return go(-1);
       if (e.target.closest('.lb-next')) return go(1);
       close();
