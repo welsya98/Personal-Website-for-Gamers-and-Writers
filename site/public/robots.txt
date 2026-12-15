@@ -1,6 +1,44 @@
-# 검색 로봇 안내: 관리자 화면과, 같은 글을 다른 주소로 보여 주는 화면은 긁지 않게 함
+# 검색 노출은 허용하고, AI 학습용 수집은 막는다.
+# 다만 사용자가 대화 중에 "이 페이지 봐줘"라고 요청할 때 한 번 읽어 가는 봇(Claude-User)은 허용한다.
+
+# AI 학습용 수집 봇: 전체 차단
+User-agent: GPTBot
+User-agent: CCBot
+User-agent: ClaudeBot
+User-agent: anthropic-ai
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: Bytespider
+User-agent: meta-externalagent
+User-agent: Amazonbot
+Disallow: /
+
+# 사용자 요청으로 페이지를 읽는 Claude: 관리자용 페이지 등만 빼고 허용 (막는 주소는 아래 모든 봇과 같음)
+User-agent: Claude-User
+Allow: /
+# 관리자 화면·처리용 주소
+Disallow: /write
+Disallow: /login
+Disallow: /logout
+Disallow: /install
+Disallow: /settings
+Disallow: /home/edit
+Disallow: /about/edit
+Disallow: /series/edit
+Disallow: /upload$
+# (규칙은 앞부분이 같으면 걸리므로 $ 로 끝을 정함: 그러지 않으면 사진 주소 /uploads/… 까지 막혀 링크 미리보기 사진이 안 뜸)
+Disallow: /comment
+Disallow: /notifications
+# 검색 결과 (검색어마다 주소가 끝없이 생김)
+Disallow: /*?q=
+Disallow: /*&q=
+# "전체 목록에서 연 글" 주소 (같은 글을 /post?id=번호 로도 볼 수 있음)
+Disallow: /*list=all
+
+# 그 밖의 모든 봇(구글·네이버 검색 등): 관리자 화면과, 같은 글을 다른 주소로 보여 주는 화면은 긁지 않게 함
 # (긁는 화면이 줄면 Cloudflare 무료 한도 — 요청 수·D1 읽기 — 도 덜 씀)
 User-agent: *
+Content-Signal: search=yes, ai-train=no
 # 관리자 화면·처리용 주소
 Disallow: /write
 Disallow: /login

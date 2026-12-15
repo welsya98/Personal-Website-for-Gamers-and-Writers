@@ -1577,6 +1577,12 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   check('비공개 글 사진은 서버에 보관하지 않음 (방문자는 계속 404)', pa2.status() === 200 && pa2.headers()['x-site-cache'] === undefined && pv2.status() === 404);
   const rb = await (await V.request.get(B + '/robots.txt')).text();
   check('robots.txt: 관리자 화면·검색 결과는 긁지 않게', rb.includes('Disallow: /settings') && rb.includes('Disallow: /*?q='));
+  const rbGroup = (ua) => { const m = rb.split(/\n\s*\n/).find((g) => g.split('\n').includes('User-agent: ' + ua)); return m || ''; };
+  check('robots.txt: AI 학습 봇은 전부 막고, 검색 봇·Claude-User는 관리자 화면만 막음',
+    ['GPTBot', 'CCBot', 'ClaudeBot', 'anthropic-ai', 'Google-Extended', 'Applebot-Extended', 'Bytespider', 'meta-externalagent', 'Amazonbot'].every((u) => /\nDisallow: \/\n?$/.test(rbGroup(u)))
+    && rbGroup('*').includes('Content-Signal: search=yes, ai-train=no')
+    && rbGroup('Claude-User').includes('Allow: /\n') && rbGroup('Claude-User').includes('Disallow: /settings') && !/\nDisallow: \/\n/.test(rbGroup('Claude-User'))
+    && rbGroup('Claude-User').split('\n').filter((l) => l.startsWith('Disallow')).join() === rbGroup('*').split('\n').filter((l) => l.startsWith('Disallow')).join(), rb.slice(0, 200));
 
   // ---------- 22. 회차가 하나도 안 남은 작품의 정보는 정리 (표지 사진이 계속 '사용 중'으로 남지 않게) ----------
   const keepInfo = () => d1("SELECT COUNT(*) AS n FROM series_info WHERE name = '은빛 도서관의 사서'");

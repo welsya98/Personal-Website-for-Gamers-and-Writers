@@ -503,7 +503,7 @@ public/assets/fonts/   마루부리 글꼴, nanum/(사이트 이름용 나눔손
 public/_headers        정적 파일 캐시 설정
 public/.assetsignore   정적 파일로 올리지 않을 파일 목록
 public/vendor/tinymce/ 편집기(TinyMCE 6.8.4) 사본
-public/robots.txt      검색 엔진 안내 (관리자 화면·검색 결과 화면 등은 긁지 않게)
+public/robots.txt      검색 엔진 안내 (관리자 화면·검색 결과 화면 등은 긁지 않게, AI 학습용 수집은 차단)
 wrangler.toml          개발·시험용 설정 (설치 도우미로 설치한 사이트는 쓰지 않음)
 ```
 
