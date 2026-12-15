@@ -1609,10 +1609,15 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     check('스포일러: 선택 막대의 버튼으로 넣음', made.includes('<span class="spoiler">SPOILERSECRET7</span>'), made);
     const tb = await A.evaluate(() => {
       const r = tinymce.get('editor-area').ui.registry.getAll();
-      return ['spoiler', 'fold', 'multiupload'].map((k) => [k, r.buttons[k].icon, r.buttons[k].text || '', r.buttons[k].tooltip || '', !!r.icons[r.buttons[k].icon]].join(':')).join(' | ');
+      return ['spoiler', 'fold', 'multiupload', 'fontweight'].map((k) => [k, r.buttons[k].icon, r.buttons[k].text || '', r.buttons[k].tooltip || '', !!r.icons[r.buttons[k].icon]].join(':')).join(' | ');
     });
-    check('툴바: 스포일러·접기·사진 여러 장 버튼은 글자 없이 아이콘만, 설명(tooltip)은 남음',
-      tb === 'spoiler:spoiler::스포일러 내용을 회색 막대로 가리고, 클릭 시 보입니다.:true | fold:accordion-toggle::내용 접기/펼치기:true | multiupload:gallery::이미지 여러 장 한번에 올리기:true', tb);
+    check('툴바: 스포일러·접기·사진 여러 장·굵기 버튼은 글자 없이 아이콘만, 설명(tooltip)은 남음',
+      tb === 'spoiler:spoiler::스포일러 내용을 회색 막대로 가리고, 클릭 시 보입니다.:true | fold:accordion-toggle::내용 접기/펼치기:true | multiupload:gallery::이미지 여러 장 한번에 올리기:true | fontweight:fontweight::글자 굵기:true', tb);
+    const fw = await A.evaluate(() => {
+      const w = (sel) => { const el = document.querySelector(sel); return el ? el.getBoundingClientRect().width : -1; };
+      return [w('.editor-wrap .tox-tbtn--bespoke[aria-label^="Font size"] .tox-tbtn__select-label'), w('.editor-wrap .tox-tbtn--bespoke[aria-label^="Font "]:not([aria-label^="Font size"]) .tox-tbtn__select-label')];
+    });
+    check('툴바: 글자 크기 칸이 글꼴 칸보다 좁음', fw[0] > 0 && fw[1] > 0 && fw[0] < fw[1] * 0.7, fw.join(' / '));
 
     const iA = (await upload(FX('clean.png'), 'image/png')).j.location;
     const iB = (await upload(FX('clean.jpg'), 'image/jpeg')).j.location;

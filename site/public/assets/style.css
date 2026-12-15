@@ -372,6 +372,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .tab-help { margin-left: auto; font-size: 12px; color: var(--sub); }
 .editor-wrap { margin-top: 10px; }
 .editor-wrap .tox-tinymce { border-radius: 8px; border-color: var(--line); }
+.editor-wrap .tox .tox-tbtn--bespoke[aria-label^="Font size"] .tox-tbtn__select-label { width: 4em; }
 .html-source {
   width: 100%;
   min-height: 70vh;

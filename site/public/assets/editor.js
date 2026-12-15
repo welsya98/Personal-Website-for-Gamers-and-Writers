@@ -322,9 +322,9 @@
     toolbar_mode: 'sliding',
     toolbar_sticky: true,
     toolbar_sticky_offset: window.matchMedia && window.matchMedia('(max-width: 1199px)').matches ? 56 : 0,
-    toolbar: 'undo redo | blocks fontfamily fontsize fontweight lineheight | bold italic underline strikethrough forecolor backcolor spoiler | ' +
-             'alignjustify alignleft aligncenter alignright | bullist numlist blockquote hr fold | multiupload image media link table | ' +
-             'removeformat searchreplace restoredraft | fullscreen',
+    toolbar: 'undo redo | blocks fontfamily fontsize fontweight lineheight | alignjustify alignleft aligncenter alignright | ' +
+             'bold italic underline strikethrough | forecolor backcolor | hr blockquote fold spoiler | numlist bullist table | ' +
+             'image multiupload media link | removeformat searchreplace restoredraft | fullscreen',
     quickbars_selection_toolbar: 'bold italic fontsize fontweight forecolor spoiler | link blockquote',
     quickbars_insert_toolbar: false,
     block_formats: '본문=p; 제목 1=h2; 제목 2=h3; 제목 3=h4; 코드=pre',
@@ -515,8 +515,9 @@
         }
       });
 
+      editor.ui.registry.addIcon('fontweight', '<svg width="24" height="24"><path fill-rule="evenodd" d="M9.91 14.07 14.09 14.07 15.47 17.73 16.69 17.27 12.00 4.86 7.31 17.27 8.53 17.73ZM10.40 12.77 12.00 8.54 13.60 12.77ZM13.33 15.17 14.44 18.12 14.78 18.58 15.29 18.82 15.86 18.76 17.08 18.30 17.54 17.97 17.77 17.45 17.72 16.88 13.03 4.47 12.73 4.04 12.26 3.79 11.74 3.79 11.27 4.04 10.97 4.47 6.28 16.88 6.23 17.45 6.46 17.97 6.92 18.30 8.14 18.76 8.71 18.82 9.22 18.58 9.56 18.12 10.67 15.17ZM9.09 17.94 8.91 18.19 8.63 18.32 8.32 18.29 7.10 17.83 6.85 17.65 6.72 17.37 6.75 17.06 11.44 4.65 11.60 4.41 11.86 4.28 12.14 4.28 12.40 4.41 12.56 4.65 17.25 17.06 17.28 17.37 17.15 17.65 16.90 17.83 15.68 18.29 15.37 18.32 15.09 18.19 14.91 17.94 13.67 14.67 10.33 14.67ZM12.22 16.77 12.95 18.68 13.76 19.82 15.04 20.39 16.43 20.26 17.64 19.80 18.78 18.98 19.35 17.71 19.21 16.32 14.53 3.91 13.79 2.84 12.65 2.24 11.35 2.24 10.21 2.84 9.47 3.91 4.79 16.32 4.65 17.71 5.22 18.98 6.36 19.80 7.57 20.26 8.96 20.39 10.24 19.82 11.05 18.68 11.78 16.77ZM10.12 18.33 9.60 19.05 8.80 19.41 7.93 19.32 6.71 18.86 6.00 18.35 5.63 17.55 5.72 16.67 10.41 4.26 10.87 3.59 11.59 3.21 12.41 3.21 13.13 3.59 13.59 4.26 18.28 16.67 18.37 17.55 18.00 18.35 17.29 18.86 16.07 19.32 15.20 19.41 14.40 19.05 13.88 18.33 12.91 15.77 11.09 15.77Z"/></svg>');
       editor.ui.registry.addMenuButton('fontweight', {
-        text: '굵기',
+        icon: 'fontweight',
         tooltip: '글자 굵기',
         fetch: function (cb) {
           cb(WEIGHTS.map(function (w) {
