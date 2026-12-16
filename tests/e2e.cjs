@@ -891,6 +891,27 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   check('깨진 쿠키여도 정상', badCookie.status() === 200);
 
 
+  // ---------- 12-1. 옮길 카테고리에 같은 이름 작품이 있으면 카테고리 삭제를 멈춤 (회차가 합쳐지고 한쪽 작품 정보가 사라지지 않게) ----------
+  {
+    const sName = JSON.parse(d1(`SELECT series FROM posts WHERE id = ${ep1}`))[0].results[0].series;
+    const infoRows = () => JSON.parse(d1(`SELECT category, synopsis FROM series_info WHERE name = '${sName}' ORDER BY category`))[0].results.map((x) => x.category + ':' + x.synopsis).join(' | ');
+    d1(`UPDATE posts SET series = '${sName}' WHERE title = '일기 1번'; INSERT INTO series_info (category, name, synopsis) VALUES ('${DIARY}', '${sName}', '일기 쪽 소개')`);
+    const before = infoRows();
+    await A.goto(B + '/settings#category');
+    A.once('dialog', (d) => d.accept());
+    await A.locator('.cat-row', { has: A.locator('.cat-name[value="연재 소설"]') }).locator('[data-act=del]').click();
+    await A.selectOption('#move-to', { label: '일기' });
+    await Promise.all([A.waitForNavigation(), A.click('[data-save-actions] button[type=submit]')]);
+    const err = await A.$eval('.error', (e) => e.textContent).catch(() => '');
+    const epCat = JSON.parse(d1(`SELECT category FROM posts WHERE id = ${ep1}`))[0].results[0].category;
+    check('같은 이름 작품이 있는 카테고리로 옮기며 삭제 → 저장을 멈추고 작품 정보는 양쪽 다 그대로',
+      err.includes(sName) && epCat === NOVEL && infoRows() === before && before.split(' | ').length === 2, `${err} / ${epCat} / ${infoRows()}`);
+    d1(`UPDATE posts SET series = NULL WHERE title = '일기 1번'; DELETE FROM series_info WHERE category = '${DIARY}' AND name = '${sName}'`);
+    const leave = (d) => d.accept(); // (저장 못 한 화면이라 떠날 때 묻는 창)
+    A.on('dialog', leave); await A.goto(B + '/list'); A.off('dialog', leave);
+    await A.evaluate(() => { localStorage.removeItem('unsaved-settings'); sessionStorage.removeItem('draft-pending'); });
+  }
+
   // ---------- 12-2. 소설 카테고리를 지우면 옮겨진 글에 작품명이 붙지 않음 ----------
   await A.goto(B + '/settings#category');
   A.once('dialog', (d) => d.accept());
@@ -1416,6 +1437,9 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
       await T2.evaluate(() => { const ed = tinymce.get('editor-area'); ed.setDirty(true); ed.plugins.autosave.storeDraft(); });
       const t2 = await T2.evaluate(() => [Object.keys(localStorage).filter((k) => /^site-draft-/.test(k)), !!document.querySelector('main .logout-note'), tinymce.get('editor-area').isDirty()]);
       check('다른 글쓰기 탭도 임시 저장을 멈추고 안내 (로그아웃 뒤 초안이 다시 생기지 않음, 창을 닫으면 경고는 남음)', t2[0].length === 0 && t2[1] && t2[2], JSON.stringify(t2));
+      await T2.waitForTimeout(5500); // (「작성 중」 표식은 5초마다 다시 씀)
+      const alive = await T2.evaluate(() => Object.keys(localStorage).filter((k) => /^site-draft-/.test(k)));
+      check('로그아웃 뒤 다른 글쓰기 탭이 「작성 중」 표식을 다시 쓰지 않음 (다시 로그인해 새 글을 열 때 쓰는 중인 칸으로 오인하지 않게)', alive.length === 0, alive.join());
       // 그 탭에서 저장을 누르면: 보내지 않고 알림 (보내면 로그인 화면·오류로 가서 쓰던 글을 되살릴 수 없음)
       let blocked = '';
       T2.once('dialog', (d) => { blocked = d.message(); d.accept(); });

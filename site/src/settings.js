@@ -29,6 +29,7 @@ const SETTINGS_TABS = [['design', '디자인'], ['profile', '프로필'], ['cate
 const DESIGN_SUBS = [['sitename', '사이트 이름'], ['corner', '모서리 장식'], ['favicon', '파비콘'], ['accent', '포인트 색상']];
 const MANAGE_SUBS = [['images', '사진 정리'], ['security', '보안'], ['update', '업데이트']];
 
+const seriesClashMsg = (names) => `옮길 카테고리에 같은 이름의 작품이 있어 실패했습니다: ${names.map((x) => `「${x}」`).join(', ')}`;
 const CATS_STALE_MSG = '다른 창에서 카테고리가 수정되었습니다. 아래는 현재 카테고리 목록입니다. 확인한 뒤 다시 저장해 주세요. (카테고리 외 설정은 이 창에서 수정한 그대로입니다)';
 // 카테고리 설정의 지문 (화면을 연 뒤 다른 창에서 바뀌었는지 비교용)
 const catsBase = (raw) => {
@@ -326,20 +327,26 @@ export async function settingsSave(c) {
     errors.unshift(CATS_STALE_MSG);
     form.categories = c.site.categories;
   }
-  if (errors.length) {
+  const redraw = async (errs) => {
     const counts = await postCounts(c.env);
     const shownKeys = new Set(form.categories.map((x) => x.key));
     form.removed = c.site.categories.filter((x) => !shownKeys.has(x.key)).reduce((a, x) => a + (counts[x.key] || 0), 0);
     const mv = parseInt(f.get('move_to'), 10);
     form.moveTo = Number.isInteger(mv) && !catsStale ? mv : null;
-    return settingsForm(c, form, errors);
-  }
+    return settingsForm(c, form, errs);
+  };
+  if (errors.length) return redraw(errors);
 
   const counts = await postCounts(c.env);
   const keep = new Set(cats.map((x) => x.key));
   const orphanKeys = Object.keys(counts).filter((k) => !keep.has(k) && !renames[k]);
   const moveIdx = parseInt(f.get('move_to'), 10);
   const target = (catAt[moveIdx] || cats[0]).key;
+  // 지우는 카테고리와 옮길 카테고리에 같은 이름 작품이 있으면 멈춤 (회차가 한 작품으로 합쳐지고 한쪽 작품 정보가 지워짐)
+  const clashFrom = JSON.stringify([...orphanKeys, Object.keys(renames).find((k) => renames[k] === target) || target]);
+  const clashSql = `SELECT name FROM (SELECT category, series AS name FROM posts WHERE series IS NOT NULL AND series != ''
+    UNION SELECT category, name FROM series_info) WHERE category IN (SELECT value FROM json_each(?))
+    GROUP BY name HAVING COUNT(DISTINCT category) > 1`;
 
   const stmts = [
     // 카테고리가 그 사이 바뀌었으면 json() 오류로 묶음 전체 취소 (D1 batch 는 한 트랜잭션) → catch 에서 다시 그림
@@ -378,11 +385,17 @@ export async function settingsSave(c) {
   stmts.push(c.env.DB.prepare(`DELETE FROM series_info WHERE category NOT IN (${keepKeys.map(() => '?').join(', ')})`)
     .bind(...keepKeys));
   stmts.push(countsStaleStmt(c.env));
+  // 검사도 같은 batch 안에서 (옮기는 사이에 같은 이름 작품이 생겨도 합쳐지지 않게)
+  if (orphanKeys.length) stmts.splice(1, 0, c.env.DB.prepare(`SELECT CASE WHEN EXISTS (${clashSql}) THEN json('series clash') ELSE 1 END`).bind(clashFrom));
   try {
     await c.env.DB.batch(stmts);
   } catch (e) {
     if (!/malformed JSON/i.test(String(e && e.message))) throw e;
     const now = await loadSite(c.env);
+    if (now.categoriesRaw === c.site.categoriesRaw) {
+      const { results } = await c.env.DB.prepare(clashSql + ' LIMIT 5').bind(clashFrom).all();
+      if (results.length) return redraw([seriesClashMsg(results.map((x) => x.name))]);
+    }
     c.site = now;
     form.categories = now.categories;
     form.moveTo = null;
