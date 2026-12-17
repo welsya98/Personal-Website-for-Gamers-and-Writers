@@ -837,7 +837,7 @@ article.post > .entry:not(.nv-entry), article.post > .game-card { max-width: 760
 
 /* 다크 모드: 아래 두 묶음은 같은 내용 (기기 설정을 따를 때 / 직접 고를 때) */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .side-photo img, :root:not([data-theme="light"]) .pf-photo, :root:not([data-theme="light"]) .pf-prev-photo { border-color: color-mix(in srgb, var(--pf-soft, #efe8fb) 22%, #16171a); }
+  :root:not([data-theme="light"]) .side-photo img, :root:not([data-theme="light"]) .pf-photo, :root:not([data-theme="light"]) .pf-prev-photo, :root:not([data-theme="light"]) .pe-photo-prev { border-color: color-mix(in srgb, var(--pf-soft, #efe8fb) 22%, #16171a); }
   :root:not([data-theme="light"]) .pf-tags li, :root:not([data-theme="light"]) .pf-prev-tag { background: color-mix(in srgb, var(--pf-ink, #5a2ead) 28%, transparent); color: color-mix(in srgb, var(--pf-ink, #5a2ead) 50%, #fff); }
   :root:not([data-theme="light"]) .post-item .title .cmt-n { color: #a0a3a9; }
   :root:not([data-theme="light"]) .nv-m-last { color: #ff7a63; }
@@ -846,7 +846,7 @@ article.post > .entry:not(.nv-entry), article.post > .game-card { max-width: 760
   :root:not([data-theme="light"]) .site-banner .hd-light { display: none; }
   :root:not([data-theme="light"]) .site-banner .hd-dark { display: block; }
 }
-:root[data-theme="dark"] .side-photo img, :root[data-theme="dark"] .pf-photo, :root[data-theme="dark"] .pf-prev-photo { border-color: color-mix(in srgb, var(--pf-soft, #efe8fb) 22%, #16171a); }
+:root[data-theme="dark"] .side-photo img, :root[data-theme="dark"] .pf-photo, :root[data-theme="dark"] .pf-prev-photo, :root[data-theme="dark"] .pe-photo-prev { border-color: color-mix(in srgb, var(--pf-soft, #efe8fb) 22%, #16171a); }
 :root[data-theme="dark"] .pf-tags li, :root[data-theme="dark"] .pf-prev-tag { background: color-mix(in srgb, var(--pf-ink, #5a2ead) 28%, transparent); color: color-mix(in srgb, var(--pf-ink, #5a2ead) 50%, #fff); }
 :root[data-theme="dark"] .post-item .title .cmt-n { color: #a0a3a9; }
 :root[data-theme="dark"] .nv-m-last { color: #ff7a63; }

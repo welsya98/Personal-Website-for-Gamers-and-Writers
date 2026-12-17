@@ -640,6 +640,20 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   // 방금 도배 시험으로 생긴 새 댓글 알림이 오른쪽 위 버튼을 덮으므로, 사람처럼 ×로 닫고 누름
   if (await A.locator('#notify [data-notify-close]').count()) { await A.click('#notify [data-notify-close]'); await A.locator('#notify').waitFor({ state: 'detached' }); }
   await Promise.all([A.waitForNavigation(), A.click('main .home-tools a[href="/about/edit"]')]);
+  // 다크 모드(직접 고름·기기 설정 따름 둘 다)에서 프로필 사진 미리보기 테두리가 밝은 라이트 색으로 남지 않음
+  {
+    const light = 'rgb(239, 232, 251)';
+    const border = () => A.evaluate(() => getComputedStyle(document.querySelector('.pe-photo-prev')).borderTopColor);
+    const theme0 = await A.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    await A.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+    const picked = await border();
+    await A.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+    await A.emulateMedia({ colorScheme: 'dark' });
+    const device = await border();
+    await A.emulateMedia({ colorScheme: null });
+    await A.evaluate((t) => { if (t) document.documentElement.setAttribute('data-theme', t); }, theme0);
+    check('다크 모드: 프로필 사진 미리보기 테두리도 어두운 색 (직접 고름·기기 설정)', picked !== light && device !== light, `${picked} | ${device}`);
+  }
   await A.fill('[data-f=nickname]', '시험관리자'); await A.fill('[data-f=tagline]', '게임과 소설을 좋아함');
   await A.fill('[data-tag-input]', 'RPG'); await A.click('[data-tag-add]');
   await Promise.all([A.waitForNavigation(), A.click('#profile-form .actions button[type=submit]')]);
