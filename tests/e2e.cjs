@@ -1343,7 +1343,16 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await dup.addInitScript((v) => { if (!sessionStorage.getItem('dup-done')) { sessionStorage.setItem('dup-done', '1'); sessionStorage.setItem('draft-new-key', v.key); sessionStorage.setItem('draft-new-tok', v.tok); } }, ss);
     await dup.goto(B + '/write'); await dup.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized);
     const kq = await keyOf(q1), kd = await keyOf(dup);
+    // 복제한 탭은 원래 탭의 화면번호를 앞 화면 것으로 물려받음: 원래 탭이 그 뒤 이 칸을 다시 쓰는 중이면, 깨어난 복제 탭은 같이 쓰지 않고 옮김
+    const dupMoved = await dup.evaluate((tok) => {
+      const f = document.getElementById('write-form');
+      const k0 = f.dataset.draftKey;
+      localStorage.setItem(k0 + '-alive', tok + ':' + Date.now() + ':');
+      document.dispatchEvent(new Event('visibilitychange'));
+      return [k0, f.dataset.draftKey, localStorage.getItem(k0 + '-alive').split(':')[0] === tok];
+    }, ss.tok);
     await dup.close();
+    check('새 글 임시 저장 칸: 복제한 탭이 깨어났을 때 원래 탭이 쓰는 중인 칸이면 같이 쓰지 않고 옮김', dupMoved[1] !== dupMoved[0] && dupMoved[2], JSON.stringify(dupMoved));
     check('새 글 임시 저장 칸: 복제한 탭도 원래 탭과 다른 칸을 씀', kq !== kd, `${kq} | ${kd}`);
     // 저장을 누르면 그 칸을 예약: 같은 탭에서 다시 열린 화면(저장 실패·로그인 후)은 그 칸을 잇고, 그사이 연 다른 탭은 쓰지 않음
     await q1.evaluate(() => { const f = document.getElementById('write-form'); f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });

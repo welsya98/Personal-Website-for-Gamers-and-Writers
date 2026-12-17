@@ -66,7 +66,7 @@
         if (window.siteDraftsOff) { clearInterval(beatTimer); try { dropMine(); } catch (e) { /* 무시 */ } return; }
         try {
           var v = String(localStorage.getItem(key + '-alive') || '').split(':');
-          if (v[0] && v[0] !== pageTok && v[0] !== prevTok && busy(key)) moveSlot();
+          if (v[0] && v[0] !== pageTok && busy(key)) moveSlot();
           localStorage.setItem(key + '-alive', pageTok + ':' + Date.now() + ':' + (reserved ? '1' : ''));
         } catch (e) { /* 가득 참 */ }
       };
