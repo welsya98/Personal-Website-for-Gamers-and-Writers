@@ -74,6 +74,8 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   await V.goto(B + '/install#' + KEY);
   check('설치: 주소 끝(#)의 설치 열쇠가 입력란에 채워지고 주소창에서는 지워짐',
     await V.inputValue('input[name=key]').catch(() => '') === KEY && !V.url().includes(KEY), V.url());
+  await V.reload();
+  check('설치: 새로고침해도(주소창에서 # 이 지워진 뒤) 설치 열쇠가 입력란에 남음', await V.inputValue('input[name=key]').catch(() => '') === KEY);
   await V.fill('input[name=password]', 'short'); await V.fill('input[name=password2]', 'short');
   await V.evaluate(() => document.querySelectorAll('input[minlength]').forEach((i) => i.removeAttribute('minlength')));
   await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);
@@ -84,6 +86,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   await V.fill('input[name=password]', PW); await V.fill('input[name=password2]', PW);
   await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);
   check('설치: 비밀번호 설정 완료', (await V.content()).includes('관리자 비밀번호를 설정했습니다'));
+  check('설치: 비밀번호를 정하면 브라우저에 맡겨 둔 설치 열쇠도 지움', await V.evaluate(() => localStorage.getItem('install-key')) === null);
   check('설치: 쓴 설치 열쇠는 지워짐', JSON.parse(d1("SELECT COUNT(*) AS n FROM settings WHERE k = 'install_key'"))[0].results[0].n === 0);
   r = await V.goto(B + '/install');
   check('설치 후 /install 은 첫 페이지로', V.url() === B + '/');

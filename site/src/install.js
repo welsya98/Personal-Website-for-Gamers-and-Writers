@@ -48,6 +48,7 @@ const SCHEMA = [
 const KEY_WRONG = '설치 열쇠가 맞지 않습니다. 설치 도우미가 마지막에 보여 준 주소로 다시 접속하거나, README의 「비밀번호를 잊었어요」를 참고해 주세요.';
 
 // 설치 열쇠: 설치 도우미가 D1 에 적어 두고 /install#열쇠 로 넘겨줌 → 주소만 아는 사람은 관리자 비밀번호를 정하지 못함
+// (같은 주소의 브라우저 저장 공간에도 맡겨 둠 → 새로고침·창 닫기 뒤에도 입력란을 채움. 설치를 마치면 지움)
 export async function install(c) {
   // 설치 후엔 설치 화면을 숨김 (내부 연결 상태가 드러나지 않게)
   if (c.site.adminHash !== null) return redirect('/');
@@ -101,7 +102,8 @@ export async function install(c) {
   </ul>
   ${installed
     ? `<p class="notice">${justDone ? '관리자 비밀번호를 설정했습니다.' : '이미 설치된 사이트입니다. 비밀번호를 잊었다면 README의 「비밀번호를 잊었어요」를 참고해 주세요.'}</p>
-    <p><a class="btn primary" href="/login">로그인하러 가기</a></p>`
+    <p><a class="btn primary" href="/login">로그인하러 가기</a></p>
+    <script nonce="${h(c.nonce)}">try{localStorage.removeItem('install-key');}catch(e){}</script>`
     : `${err ? `<p class="error">${h(err)}</p>` : ''}
     <form method="post" action="/install" class="stack">
       <label>설치 열쇠
@@ -116,7 +118,7 @@ export async function install(c) {
       </label>
       <button class="btn primary" type="submit">설치 완료</button>
     </form>
-    <script nonce="${h(c.nonce)}">(function(){var k=location.hash.slice(1),i=document.querySelector('input[name=key]');if(!k)return;if(i&&!i.value)i.value=k;history.replaceState(null,'',location.pathname);})();</script>`}
+    <script nonce="${h(c.nonce)}">(function(){var k=location.hash.slice(1),i=document.querySelector('input[name=key]');try{if(k)localStorage.setItem('install-key',k);else k=localStorage.getItem('install-key')||'';}catch(e){}if(k&&i&&!i.value)i.value=k;if(location.hash)history.replaceState(null,'',location.pathname);})();</script>`}
 </div>`;
   return page(c, { title: '설치', noIndex: true, mainClass: 'container' }, body);
 }
