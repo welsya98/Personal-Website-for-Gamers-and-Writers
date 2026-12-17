@@ -48,15 +48,31 @@
       var dropMine = function () {
         if (String(localStorage.getItem(key + '-alive') || '').split(':')[0] === pageTok) localStorage.removeItem(key + '-alive');
       };
+      // 휴대폰 브라우저는 뒤로 간 탭을 얼려(타이머가 멈춤) 표식이 낡으므로, 그사이 다른 탭이 이 칸을 가져갔을 수 있음.
+      // 깨어나 표식을 다시 쓰기 전에 주인을 보고, 다른 화면이 쓰는 중이면 이 화면은 새 칸으로 옮김 (쓰던 내용도 그리로)
+      var moveSlot = function () {
+        key = BASE + '-' + Math.random().toString(36).slice(2, 10);
+        form.dataset.draftKey = key;
+        sessionStorage.setItem('draft-new-key', key);
+        var ed = window.tinymce && tinymce.get('editor-area');
+        if (ed && ed.initialized) {
+          ed.options.set('autosave_prefix', key + '-');
+          var body = ed.getContent();
+          if (body) { localStorage.setItem(key + '-draft', body); localStorage.setItem(key + '-time', String(Date.now())); }
+        }
+      };
       var beat = function () {
         // 다른 탭에서 로그아웃함: 표식을 다시 쓰지 않음 (다시 로그인해 새 글을 열 때 쓰는 중인 칸으로 오인)
         if (window.siteDraftsOff) { clearInterval(beatTimer); try { dropMine(); } catch (e) { /* 무시 */ } return; }
         try {
+          var v = String(localStorage.getItem(key + '-alive') || '').split(':');
+          if (v[0] && v[0] !== pageTok && v[0] !== prevTok && busy(key)) moveSlot();
           localStorage.setItem(key + '-alive', pageTok + ':' + Date.now() + ':' + (reserved ? '1' : ''));
         } catch (e) { /* 가득 참 */ }
       };
       beat();
       var beatTimer = setInterval(beat, 5000);
+      document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') beat(); }); // (깨어나자마자 확인)
       // 창 단계에서 들음: 확인 단계가 제출을 취소했으면 예약하지 않음
       window.addEventListener('submit', function (e) {
         if (e.target === form && !e.defaultPrevented) { reserved = true; beat(); }
@@ -601,7 +617,7 @@
     'title', 'category', 'series', 'episode', 'game_title', 'platform', 'playtime', 'rating',
     'created_at', 'is_private', 'no_copy', 'base_updated', 'base_place', 'created_at_shown'
   ];
-  var fieldsKey = form.dataset.draftKey + '-fields';
+  var fieldsKey = function () { return form.dataset.draftKey + '-fields'; }; // 새 글 칸은 도중에 옮겨질 수 있어 쓸 때마다 읽음
   var fieldsChanged = false;
   var notField = function (el) { return el === htmlArea || el.id === 'img-mode' || el.type === 'file'; };
   form.addEventListener('input', function (e) { if (!notField(e.target)) fieldsChanged = true; });
@@ -615,14 +631,14 @@
       if (el) v[n] = el.type === 'checkbox' ? el.checked : el.value;
     });
     v.emptyBody = !contentField.value;
-    try { localStorage.setItem(fieldsKey, JSON.stringify(v)); } catch (err) { /* 무시 */ }
+    try { localStorage.setItem(fieldsKey(), JSON.stringify(v)); } catch (err) { /* 무시 */ }
   }
   function restoreUnsaved(editor) {
     var pend = null;
     var fields = null;
     try {
       pend = JSON.parse(sessionStorage.getItem('draft-pending') || 'null');
-      fields = JSON.parse(localStorage.getItem(fieldsKey) || 'null');
+      fields = JSON.parse(localStorage.getItem(fieldsKey()) || 'null');
     } catch (err) { return false; }
     if (!pend || pend.prefix !== form.dataset.draftKey + '-' || !(Date.now() - pend.at < 3600000)) return false;
     sessionStorage.removeItem('draft-pending');

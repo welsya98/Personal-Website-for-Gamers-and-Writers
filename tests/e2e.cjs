@@ -1337,6 +1337,31 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await q1.close();
     await A.evaluate(() => { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (/^site-draft-new/.test(k)) localStorage.removeItem(k); } sessionStorage.removeItem('draft-pending'); });
     check('새 글 임시 저장 칸: 저장을 누른 칸은 같은 탭이 다시 이어 쓰고, 그사이 연 다른 탭은 쓰지 않음', /:1$/.test(String(rec)) && kAgain === kq && kOther !== kq, `${rec} | ${kq} → ${kAgain} | ${kOther}`);
+    // 휴대폰이 얼려 둔 탭이 깨어났는데 그사이 다른 탭이 이 칸을 쓰는 중: 남의 칸을 덮어쓰지 않고 새 칸으로 옮김 (쓰던 내용도 같이)
+    const z = await open();
+    const moved = await z.evaluate(async () => {
+      const f = document.getElementById('write-form');
+      const ed = tinymce.get('editor-area');
+      const k0 = f.dataset.draftKey;
+      ed.setContent('<p>얼었던 탭의 글</p>'); ed.setDirty(true);
+      const other = 'othertab:' + Date.now() + ':';
+      localStorage.setItem(k0 + '-draft', '<p>다른 탭의 글</p>');
+      localStorage.setItem(k0 + '-alive', other);
+      document.dispatchEvent(new Event('visibilitychange'));
+      const k1 = f.dataset.draftKey;
+      ed.plugins.autosave.storeDraft();
+      return {
+        k0, k1, keptAlive: localStorage.getItem(k0 + '-alive') === other,
+        keptDraft: localStorage.getItem(k0 + '-draft') === '<p>다른 탭의 글</p>',
+        newDraft: String(localStorage.getItem(k1 + '-draft')).includes('얼었던 탭의 글'),
+        newAlive: String(localStorage.getItem(k1 + '-alive')).split(':')[0] !== 'othertab',
+        session: sessionStorage.getItem('draft-new-key') === k1,
+      };
+    });
+    await z.close();
+    await A.evaluate(() => { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (/^site-draft-new/.test(k)) localStorage.removeItem(k); } });
+    check('새 글 임시 저장 칸: 깨어난 탭은 다른 탭이 쓰는 중인 칸을 덮어쓰지 않고 새 칸으로 옮김 (쓰던 내용도 같이)',
+      moved.k1 !== moved.k0 && moved.keptAlive && moved.keptDraft && moved.newDraft && moved.newAlive && moved.session, JSON.stringify(moved));
   }
 
   // ---------- 19. 서버 오류 알림: 팝업 → 기록 화면 → 모두 확인 ----------
