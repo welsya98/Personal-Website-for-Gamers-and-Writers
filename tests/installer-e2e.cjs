@@ -74,14 +74,19 @@ const formOf = (req, buf) => new Response(buf, { headers: { 'content-type': req.
 
 // D1 SQL 흉내: 설치 도우미가 보내는 문장만
 function runSql(db, { sql, params = [] }) {
-  if (/FROM sqlite_master/.test(sql)) return db.tables.filter((t) => t !== params[0]).map((name) => ({ name }));
+  if (/FROM sqlite_master WHERE type = 'table'/.test(sql)) return db.tables.filter((t) => t !== params[0]).map((name) => ({ name }));
   if (/^CREATE TABLE IF NOT EXISTS installer_state/.test(sql)) { db.state = db.state || {}; return []; }
   if (/^SELECT v FROM installer_state/.test(sql)) return db.state && db.state.bucket ? [{ v: db.state.bucket }] : [];
   if (/^INSERT OR REPLACE INTO installer_state/.test(sql)) { db.state = db.state || {}; db.state.bucket = params[0]; return []; }
   if (/^DROP TABLE IF EXISTS installer_state/.test(sql)) { db.state = null; return []; }
   if (/^CREATE TABLE IF NOT EXISTS settings \(k TEXT PRIMARY KEY, v TEXT\)$/.test(sql)) { if (!db.tables.includes('settings')) db.tables.push('settings'); return []; }
   if (/^INSERT OR REPLACE INTO settings \(k, v\) VALUES \('install_key', \?\)$/.test(sql)) { const same = db.installKey && db.installKey.v === params[0]; db.installKey = { v: params[0], beforeDeploy: same ? db.installKey.beforeDeploy : !mock.deploy }; return []; } // (같은 열쇠는 처음 적은 때로)
-  if (/^SELECT COUNT\(\*\) AS n FROM settings WHERE k <> 'install_key'$/.test(sql)) return [{ n: db.settingsOther || 0 }];
+  if (/^SELECT COUNT\(\*\) AS n FROM settings WHERE k <> 'install_key'$/.test(sql)) return [{ n: db.settingsOther || 0 }]; // (NULL 줄은 세지 못함)
+  if (/^SELECT COUNT\(\*\) AS n FROM sqlite_master WHERE type IN \('view', 'trigger'\)/.test(sql)) return [{ n: db.views || 0 }];
+  if (/^SELECT COUNT\(\*\) AS n, COUNT\(CASE WHEN k = 'install_key' THEN 1 END\) AS mine FROM settings$/.test(sql)) {
+    const mine = db.installKey ? 1 : 0;
+    return [{ n: mine + (db.settingsOther || 0) + (db.settingsNull || 0), mine }];
+  }
   throw new Error('알 수 없는 SQL: ' + sql);
 }
 
@@ -292,6 +297,16 @@ async function startInstaller() {
     mock.d1 = [{ uuid: crypto.randomUUID(), name: SCRIPT, tables: ['settings'], state: null, settingsOther: 3 }];
     await install();
     check('같은 이름의 D1 에 settings 표만 있어도 설치 열쇠 말고 다른 줄이 있으면 멈춤', /이미 내용이 있습니다/.test(await msg('#install-msg')), await msg('#install-msg'));
+    // "열쇠 한 줄뿐"은 정확히: 빈 settings 표, 키가 NULL 인 줄, 뷰·트리거가 있으면 남의 데이터일 수 있어 멈춤
+    for (const [label, extra] of [
+      ['settings 표가 비어 있음', {}],
+      ['열쇠 말고 키가 NULL 인 줄이 있음', { installKey: { v: 'k' }, settingsNull: 1 }],
+      ['열쇠 한 줄뿐이지만 뷰·트리거가 있음', { installKey: { v: 'k' }, views: 1 }],
+    ]) {
+      mock.d1 = [{ uuid: crypto.randomUUID(), name: SCRIPT, tables: ['settings'], state: null, ...extra }];
+      await install();
+      check(`같은 이름의 D1 에서 ${label} → 멈춤`, /이미 내용이 있습니다/.test(await msg('#install-msg')), await msg('#install-msg'));
+    }
 
     mock.d1 = []; // (이용자가 대시보드에서 그 D1 을 지웠다고 침)
     mock.buckets.add(BUCKET); // 다른 사이트의 R2 가 같은 이름으로 있음

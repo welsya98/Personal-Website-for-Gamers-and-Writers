@@ -227,8 +227,15 @@ async function doDb(s, b) {
       params: [STATE_TABLE],
     }]);
     // 앞선 시도가 배포 직전에 적은 설치 열쇠 한 줄만 있으면 빈 것으로 봄
-    const keyOnly = tables.length === 1 && tables[0].name === 'settings'
-      && (await d1Query(s, c, found.uuid, [{ sql: "SELECT COUNT(*) AS n FROM settings WHERE k <> 'install_key'" }]))[0][0].n === 0;
+    // (정확히: 표는 settings 하나, 줄은 install_key 하나뿐, 뷰·트리거 없음. 빈 표·NULL 키 줄도 남의 것일 수 있어 막음)
+    let keyOnly = false;
+    if (tables.length === 1 && tables[0].name === 'settings') {
+      const [[o], [st]] = await d1Query(s, c, found.uuid, [
+        { sql: "SELECT COUNT(*) AS n FROM sqlite_master WHERE type IN ('view', 'trigger') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'" },
+        { sql: "SELECT COUNT(*) AS n, COUNT(CASE WHEN k = 'install_key' THEN 1 END) AS mine FROM settings" },
+      ]);
+      keyOnly = o.n === 0 && st.n === 1 && st.mine === 1;
+    }
     if (tables.length && !keyOnly) {
       throw new InstallError(`이름이 같은 D1 데이터베이스(${name})에 이미 내용이 있습니다. 다른 사이트의 데이터일 수 있어 쓰지 않았습니다. 대시보드에서 다른 이름으로 Worker 를 새로 만들어 설치하세요.`);
     }
