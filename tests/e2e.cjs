@@ -76,6 +76,11 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await V.inputValue('input[name=key]').catch(() => '') === KEY && !V.url().includes(KEY), V.url());
   await V.reload();
   check('설치: 새로고침해도(주소창에서 # 이 지워진 뒤) 설치 열쇠가 입력란에 남음', await V.inputValue('input[name=key]').catch(() => '') === KEY);
+  // 남이 보낸 /install#아무값 링크: 형식(32자 16진수)이 다르면 맡겨 둔 열쇠를 덮어쓰지 않고 입력란에도 넣지 않음
+  await V.goto(B + '/robots.txt');
+  await V.goto(B + '/install#not-a-key');
+  check('설치: 형식이 다른 # 값은 맡겨 둔 설치 열쇠를 덮어쓰지 않고 입력란에도 넣지 않음',
+    await V.evaluate(() => localStorage.getItem('install-key')) === KEY && await V.inputValue('input[name=key]').catch(() => '') === KEY);
   await V.fill('input[name=password]', 'short'); await V.fill('input[name=password2]', 'short');
   await V.evaluate(() => document.querySelectorAll('input[minlength]').forEach((i) => i.removeAttribute('minlength')));
   await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);

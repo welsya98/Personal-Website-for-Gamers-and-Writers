@@ -49,6 +49,7 @@ const KEY_WRONG = '설치 열쇠가 맞지 않습니다. 설치 도우미가 마
 
 // 설치 열쇠: 설치 도우미가 D1 에 적어 두고 /install#열쇠 로 넘겨줌 → 주소만 아는 사람은 관리자 비밀번호를 정하지 못함
 // (같은 주소의 브라우저 저장 공간에도 맡겨 둠 → 새로고침·창 닫기 뒤에도 입력란을 채움. 설치를 마치면 지움)
+// (열쇠 형식(32자 16진수)이 아닌 # 값은 저장·입력하지 않음: 남이 보낸 링크로 맡겨 둔 열쇠가 덮어써지지 않게)
 export async function install(c) {
   // 설치 후엔 설치 화면을 숨김 (내부 연결 상태가 드러나지 않게)
   if (c.site.adminHash !== null) return redirect('/');
@@ -118,7 +119,7 @@ export async function install(c) {
       </label>
       <button class="btn primary" type="submit">설치 완료</button>
     </form>
-    <script nonce="${h(c.nonce)}">(function(){var k=location.hash.slice(1),i=document.querySelector('input[name=key]');try{if(k)localStorage.setItem('install-key',k);else k=localStorage.getItem('install-key')||'';}catch(e){}if(k&&i&&!i.value)i.value=k;if(location.hash)history.replaceState(null,'',location.pathname);})();</script>`}
+    <script nonce="${h(c.nonce)}">(function(){var ok=function(x){return /^[0-9a-f]{32}$/.test(x||'');},k=location.hash.slice(1),i=document.querySelector('input[name=key]');try{if(ok(k))localStorage.setItem('install-key',k);else k=localStorage.getItem('install-key');}catch(e){k='';}if(ok(k)&&i&&!i.value)i.value=k;if(location.hash)history.replaceState(null,'',location.pathname);})();</script>`}
 </div>`;
   return page(c, { title: '설치', noIndex: true, mainClass: 'container' }, body);
 }

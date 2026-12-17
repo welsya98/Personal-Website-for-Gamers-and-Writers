@@ -74,8 +74,8 @@ async function snap(out) {
   const br = await chromium.launch();
   const ctx = await br.newContext({ viewport: { width: 1300, height: 900 }, userAgent: UA });
   const A = await ctx.newPage();
-  d1("CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT); INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', 'snap')");
-  await A.goto(B + '/install#snap');
+  d1("CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT); INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', '5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a')");
+  await A.goto(B + '/install#5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a');
   await A.fill('input[name=password]', PW); await A.fill('input[name=password2]', PW);
   await Promise.all([A.waitForNavigation(), A.click('button[type=submit]')]);
   await A.goto(B + '/login');
