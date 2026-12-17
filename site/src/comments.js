@@ -33,8 +33,10 @@ const LOOKALIKE = {
   ո: 'n', օ: 'o', ս: 'u', հ: 'h', ց: 'g',
 };
 const unLook = (x) => x.replace(/[^\x00-\x7F]/gu, (ch) => LOOKALIKE[ch] || ch);
-const bareName = (x) => unLook(unLook(String(x).normalize('NFKC').replace(INVISIBLE, '').replace(/\s+/g, ''))
-  .toLowerCase()).replace(/l/g, 'i');
+// 체로키 소문자(ꭺ 등)는 먼저 대문자로 바꿔 위 표로 잡고, 소문자로 바꾸며 생기는 윗점(İ → i + U+0307)은 지움
+const bareName = (x) => unLook(unLook(String(x).normalize('NFKC').replace(INVISIBLE, '').replace(/\s+/g, '')
+  .replace(/[\uAB70-\uABBF\u13F8-\u13FD]/g, (ch) => ch.toUpperCase()))
+  .toLowerCase().replace(/\u0307/g, '')).replace(/l/g, 'i');
 const DELETED_TEXT = '삭제된 댓글입니다.';
 
 const SCHEMA = [

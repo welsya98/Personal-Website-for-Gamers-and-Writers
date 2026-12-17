@@ -508,6 +508,11 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const more = [];
     for (const x of ['관\uFFF9리자', 'ADΜIN', 'ADМIN', 'ᎪDMIN', 'ᴀᴅᴍɪɴ', 'admlN']) more.push((await nm(x)).headers()['location'] || '');
     check('댓글 이름: 서식 문자·대문자 닮은꼴(그리스·키릴·체로키·작은 대문자)로도 관리자 사칭 불가', more.every((x) => /cerr=name/.test(x)), more.join(' | '));
+    // 터키어 İ(소문자로 바꾸면 윗점 U+0307 이 붙음)·체로키 소문자 닮은꼴로도 사칭 불가
+    const nm2 = (name) => V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name, password: 'pass1234', content: '사칭', website: '' }, headers: { 'CF-Connecting-IP': '198.51.100.95', Origin: B }, maxRedirects: 0 });
+    const tr = [];
+    for (const x of ['ADMİN', 'ꭺdmin']) tr.push((await nm2(x)).headers()['location'] || '');
+    check('댓글 이름: 터키어 İ·체로키 소문자 닮은꼴로도 관리자 사칭 불가', tr.every((x) => /cerr=name/.test(x)), tr.join(' | '));
     // 저장하는 이름은 쓴 모양 그대로 (NFKC 로 바꾸지 않음: 'ㅋㅋ'·'①'·이모지가 바뀌거나 쪼개지지 않게)
     const keepName = 'ㅋㅋ①👨\u200d👩\u200d👧❤\ufe0f';
     const kn = await V.request.post(B + '/comment', { form: { action: 'create', post_id: String(ep1), name: keepName + '\u200b', password: 'pass1234', content: '이름 모양 시험', website: '' }, headers: { 'CF-Connecting-IP': '198.51.100.94', Origin: B }, maxRedirects: 0 });
