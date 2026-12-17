@@ -1216,3 +1216,11 @@ test('사진 정리: 지우고 돌아왔는데 남은 사진이 없으면 정리
   const html = await s.get(r.headers.get('Location').slice('/settings/images'.length));
   assert.ok(html.includes('사진 1장(1KB)을 삭제했습니다.') && html.includes('정리할 사진이 없습니다.') && !html.includes('더 이상'));
 });
+
+test('화면 JS: 예전 아이폰이 못 읽는 문법(?? ?. replaceChildren) 없음 (하나라도 있으면 파일 전체가 안 읽힘)', async () => {
+  const { readdirSync } = await import('node:fs');
+  const dir = new URL('../site/public/assets/', import.meta.url);
+  const modern = readdirSync(dir).filter((f) => f.endsWith('.js'))
+    .filter((f) => /\?\?|\?\.[a-zA-Z_$(\[]|replaceChildren/.test(readFileSync(new URL(f, dir), 'utf8')));
+  assert.deepEqual(modern, []);
+});
