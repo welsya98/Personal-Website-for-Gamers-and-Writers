@@ -84,6 +84,14 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   await V.goto(B + '/install#not-a-key');
   check('설치: 형식이 다른 # 값은 맡겨 둔 설치 열쇠를 덮어쓰지 않고 입력란에도 넣지 않음',
     await V.evaluate(() => localStorage.getItem('install-key')) === KEY && await V.inputValue('input[name=key]').catch(() => '') === KEY);
+  { // 저장 공간이 막힌 브라우저(모든 쿠키 차단 등)에서도 올바른 #열쇠는 입력란에 채워짐
+    const sc = await b.newContext({ userAgent: UA });
+    await sc.addInitScript(() => { const no = () => { throw new Error('blocked'); }; Storage.prototype.setItem = no; Storage.prototype.getItem = no; });
+    const S = await sc.newPage();
+    await S.goto(B + '/install#' + KEY);
+    check('설치: 저장 공간이 막혀도 올바른 # 열쇠는 입력란에 채워짐', await S.inputValue('input[name=key]').catch(() => '') === KEY);
+    await sc.close();
+  }
   await V.fill('input[name=password]', 'short'); await V.fill('input[name=password2]', 'short');
   await V.evaluate(() => document.querySelectorAll('input[minlength]').forEach((i) => i.removeAttribute('minlength')));
   await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);
