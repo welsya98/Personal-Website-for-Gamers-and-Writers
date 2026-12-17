@@ -1878,15 +1878,21 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   }, 'intruder-pass-2');
   check('비밀번호를 지운 뒤에도 설치 열쇠 없이는 관리자 비밀번호를 정하지 못함',
     JSON.parse(d1("SELECT COUNT(*) AS n FROM settings WHERE k = 'admin_hash'"))[0].results[0].n === 0);
-  d1("INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', '내가 정한 단어')"); // README 의 설치 열쇠 정하기 명령
-  await V.goto(B + '/install');
-  await V.fill('input[name=key]', '내가 정한 단어');
+  d1("INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', lower(hex(randomblob(16))))"); // README 의 설치 열쇠 새로 만들기 명령
+  const newKey = JSON.parse(d1("SELECT v FROM settings WHERE k = 'install_key'"))[0].results[0].v; // README 의 설치 열쇠 보기 명령
+  check('콘솔에서 새로 만든 설치 열쇠는 32자리 16진수', /^[0-9a-f]{32}$/.test(newKey), newKey);
+  await V.goto(B + '/robots.txt');
+  await V.goto(B + '/install#' + newKey);
+  check('사이트주소/install#열쇠 로 열면 열쇠가 채워짐', await V.inputValue('input[name=key]') === newKey);
   await V.fill('input[name=password]', PW3); await V.fill('input[name=password2]', PW3);
   await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);
   await A.goto(B + '/list');
   check('새 비밀번호를 정한 뒤에도 예전 로그인은 끊긴 채', await A.locator('a[aria-label="설정"]').count() === 0);
   await A.goto(B + '/login'); await A.fill('input[name=password]', PW3); await Promise.all([A.waitForNavigation(), A.click('button[type=submit]')]);
   check('새 비밀번호로 로그인', await A.locator('a[aria-label="설정"]').count() === 1);
+  await V.goto(B + '/login'); await V.fill('input[name=password]', PW2); await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);
+  check('다시 설치한 뒤 예전 비밀번호로는 로그인 못 함', await V.locator('a[aria-label="설정"]').count() === 0);
+  check('다시 설치한 뒤 열쇠가 지워짐', JSON.parse(d1("SELECT COUNT(*) AS n FROM settings WHERE k = 'install_key'"))[0].results[0].n === 0);
 
   // ---------- 결과 ----------
   const failed = results.filter((x) => !x.ok);

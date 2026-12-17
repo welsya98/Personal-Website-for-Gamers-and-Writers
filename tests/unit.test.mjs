@@ -1012,8 +1012,8 @@ test('설치: 설치 열쇠가 맞을 때만 비밀번호와 로그인 서명 �
   DB.raw.exec("DELETE FROM settings WHERE k = 'admin_hash'");
   await post('third-password-3');
   assert.equal(get('admin_hash'), undefined, '비밀번호를 지운 뒤에도 열쇠 없이는 못 정함');
-  setKey('내가 정한 단어');
-  await post('third-password-3', ' 내가 정한 단어 ');
+  setKey('0123456789abcdef0123456789abcdef'); // 콘솔에서 새로 만든 열쇠
+  await post('third-password-3', ' 0123456789abcdef0123456789abcdef '); // 복사하다 붙은 앞뒤 공백은 무시
   assert.notEqual(get('admin_hash'), hash1);
   assert.ok(/^[0-9a-f]{64}$/.test(get('secret')) && get('secret') !== secret1);
 });
