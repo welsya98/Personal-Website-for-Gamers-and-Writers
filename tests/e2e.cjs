@@ -1872,28 +1872,43 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   }
 
   // ---------- 23. "비밀번호를 잊었어요"로 다시 설치하면 예전 로그인은 모두 끊김 ----------
+  // README 의 복구 명령을 README 순서 그대로 한 줄씩 실행. 어느 줄 뒤에 멈춰도 예전 열쇠로는 관리자 자리를 못 가짐
+  const RESET = [
+    "INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', lower(hex(randomblob(16))))",
+    "DELETE FROM settings WHERE k = 'admin_hash'",
+    "SELECT v FROM settings WHERE k = 'install_key'",
+  ];
+  const OLD_KEY = 'fedcba9876543210fedcba9876543210';
+  d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', '${OLD_KEY}')`); // 예전 열쇠가 남아 있는 DB (끝내지 않은 재발급 등)
+  const adminCount = () => JSON.parse(d1("SELECT COUNT(*) AS n FROM settings WHERE k = 'admin_hash'"))[0].results[0].n;
+  const tryInstall = (key, pw) => V.evaluate(async ([key, pw]) => {
+    const f = new FormData(); f.set('key', key); f.set('password', pw); f.set('password2', pw);
+    await fetch('/install', { method: 'POST', body: f });
+  }, [key, pw]);
   await A.goto(B + '/list');
   const wasAdmin = await A.locator('a[aria-label="설정"]').count() === 1;
-  d1("DELETE FROM settings WHERE k = 'admin_hash'"); // README 의 비밀번호 초기화 명령
+  const hashBefore = JSON.parse(d1("SELECT v FROM settings WHERE k = 'admin_hash'"))[0].results[0]?.v;
+  let newKey = null;
+  for (let i = 0; i < RESET.length; i++) {
+    const out = JSON.parse(d1(RESET[i]))[0].results;
+    if (/^SELECT/.test(RESET[i])) newKey = out[0]?.v;
+    await V.goto(B + '/robots.txt');
+    await tryInstall(OLD_KEY, 'intruder-pass-' + i);
+    await tryInstall('', 'intruder-pass-' + i);
+    const h = JSON.parse(d1("SELECT v FROM settings WHERE k = 'admin_hash'"))[0].results[0]?.v;
+    check(`복구 명령 ${i + 1}번째 줄 뒤에 멈춰도 예전 열쇠·열쇠 없이는 관리자 비밀번호를 정하지 못함`, i === 0 ? h === hashBefore : h === undefined, h ? (h === hashBefore ? "예전 비밀번호" : "새로 정해짐") : "없음");
+  }
   await A.goto(B + '/list');
   r = await A.goto(B + '/write');
   check('비밀번호를 지운 동안에는 예전 쿠키도 관리자가 아님', wasAdmin && await A.locator('a[aria-label="설정"]').count() === 0 && !/\/write/.test(A.url()), A.url());
+  check('콘솔에서 새로 만든 설치 열쇠는 32자리 16진수이고 예전 열쇠와 다름', /^[0-9a-f]{32}$/.test(newKey || '') && newKey !== OLD_KEY, String(newKey));
   const PW3 = 'e2e-admin-pass-3';
-  await V.goto(B + '/install');
-  await V.evaluate(async (pw) => {
-    const f = new FormData(); f.set('password', pw); f.set('password2', pw);
-    await fetch('/install', { method: 'POST', body: f });
-  }, 'intruder-pass-2');
-  check('비밀번호를 지운 뒤에도 설치 열쇠 없이는 관리자 비밀번호를 정하지 못함',
-    JSON.parse(d1("SELECT COUNT(*) AS n FROM settings WHERE k = 'admin_hash'"))[0].results[0].n === 0);
-  d1("INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', lower(hex(randomblob(16))))"); // README 의 설치 열쇠 새로 만들기 명령
-  const newKey = JSON.parse(d1("SELECT v FROM settings WHERE k = 'install_key'"))[0].results[0].v; // README 의 설치 열쇠 보기 명령
-  check('콘솔에서 새로 만든 설치 열쇠는 32자리 16진수', /^[0-9a-f]{32}$/.test(newKey), newKey);
   await V.goto(B + '/robots.txt');
   await V.goto(B + '/install#' + newKey);
-  check('사이트주소/install#열쇠 로 열면 열쇠가 채워짐', await V.inputValue('input[name=key]') === newKey);
+  check('사이트주소/install#열쇠 로 열면 열쇠가 채워짐', await V.inputValue('input[name=key]').catch(() => '') === newKey);
   await V.fill('input[name=password]', PW3); await V.fill('input[name=password2]', PW3);
   await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);
+  check('새 열쇠로 관리자 비밀번호를 정함', adminCount() === 1);
   await A.goto(B + '/list');
   check('새 비밀번호를 정한 뒤에도 예전 로그인은 끊긴 채', await A.locator('a[aria-label="설정"]').count() === 0);
   await A.goto(B + '/login'); await A.fill('input[name=password]', PW3); await Promise.all([A.waitForNavigation(), A.click('button[type=submit]')]);

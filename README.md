@@ -318,14 +318,14 @@ https://github.com/user-attachments/assets/e352968c-8467-435e-8e09-b4ca05b3b1e9
 <br>
 
 ### 비밀번호를 잊었어요
-관리자 비밀번호를 초기화하고 새 설치 열쇠를 만든 뒤, `https://내 주소/install#열쇠`에서 새로운 비밀번호를 생성할 수 있습니다.
+새 설치 열쇠를 만들고 관리자 비밀번호를 초기화한 뒤, `https://내 주소/install#열쇠`에서 새로운 비밀번호를 생성할 수 있습니다.
 1. [Cloudflare 대시보드](https://dash.cloudflare.com/) → **스토리지 및 데이터베이스** → **D1 SQLite 데이터베이스** → 내 사이트 이름의 데이터베이스를 클릭합니다.
-2. **콘솔** 탭의 입력란에 아래 명령어를 **한 줄씩** 붙여넣고 각각 **실행**합니다.
-```sql
-DELETE FROM settings WHERE k='admin_hash'
-```
+2. **콘솔** 탭의 입력란에 아래 명령어를 **순서대로 한 줄씩** 붙여넣고 각각 **실행**합니다.
 ```sql
 INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', lower(hex(randomblob(16))))
+```
+```sql
+DELETE FROM settings WHERE k='admin_hash'
 ```
 ```sql
 SELECT v FROM settings WHERE k='install_key'
@@ -334,6 +334,7 @@ SELECT v FROM settings WHERE k='install_key'
 4. 주소창에 `https://내 주소/install#열쇠`를 입력해 접속합니다. (`열쇠` 자리에 복사한 값을 붙여넣으세요)
 5. **설치 열쇠** 입력란이 채워진 것을 확인하고 새로운 비밀번호를 생성합니다.
 > 설치 열쇠는 비밀번호를 정하면 사라집니다. 비밀번호를 정하기 전까지는 다른 사람에게 보여 주지 마세요.
+> 이 절차를 다시 실행하면 이전 설치 열쇠는 무효가 됩니다.
 
 > 비밀번호를 초기화하면 그 전에 로그인해 둔 모든 기기에서 로그인이 끊깁니다.
 
