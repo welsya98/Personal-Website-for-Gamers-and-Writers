@@ -226,7 +226,10 @@ async function doDb(s, b) {
       sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name <> ?",
       params: [STATE_TABLE],
     }]);
-    if (tables.length) {
+    // 앞선 시도가 배포 직전에 적은 설치 열쇠 한 줄만 있으면 빈 것으로 봄
+    const keyOnly = tables.length === 1 && tables[0].name === 'settings'
+      && (await d1Query(s, c, found.uuid, [{ sql: "SELECT COUNT(*) AS n FROM settings WHERE k <> 'install_key'" }]))[0][0].n === 0;
+    if (tables.length && !keyOnly) {
       throw new InstallError(`이름이 같은 D1 데이터베이스(${name})에 이미 내용이 있습니다. 다른 사이트의 데이터일 수 있어 쓰지 않았습니다. 대시보드에서 다른 이름으로 Worker 를 새로 만들어 설치하세요.`);
     }
     return { dbId: found.uuid };
@@ -339,17 +342,13 @@ async function doDeploy(s, b) {
   const form = new FormData();
   form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
   form.append('worker.js', new Blob([code], { type: 'application/javascript+module' }), 'worker.js');
-  await cf(s, c.token, `/accounts/${c.account}/workers/scripts/${s.script}`, { method: 'PUT', body: form, need: P_WORKERS });
   // 설치 열쇠: 이 값을 아는 사람(설치한 사람)만 /install 에서 관리자 비밀번호를 정할 수 있음
-  // 배포 뒤에 적음 (먼저 적으면 배포 실패 후 다시 할 때 1단계가 "D1 에 이미 내용이 있음"으로 막힘). 적기 전의 사이트는 아무도 설치 못 함
-  try {
-    await d1Query(s, c, dbId, [
-      { sql: 'CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT)' },
-      { sql: "INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', ?)", params: [key] },
-    ]);
-  } catch {
-    throw new RetryError('사이트의 설치 열쇠를 저장하지 못했습니다.');
-  }
+  // 배포 전에 적음: 배포하면 이 도우미가 사이트로 바뀌어 그 뒤엔 다시 할 수 없음 (열쇠만 든 D1 은 1단계가 빈 것으로 봄)
+  await d1Query(s, c, dbId, [
+    { sql: 'CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT)' },
+    { sql: "INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', ?)", params: [key] },
+  ]);
+  await cf(s, c.token, `/accounts/${c.account}/workers/scripts/${s.script}`, { method: 'PUT', body: form, need: P_WORKERS });
   // 설치 기록은 이제 필요 없음 (지우지 못해도 사이트에는 영향 없음)
   try { await d1Query(s, c, dbId, [{ sql: `DROP TABLE IF EXISTS ${STATE_TABLE}` }]); } catch { /* 그대로 둠 */ }
   return { deployed: version };

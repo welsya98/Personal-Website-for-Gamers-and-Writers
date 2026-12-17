@@ -79,8 +79,9 @@ function runSql(db, { sql, params = [] }) {
   if (/^SELECT v FROM installer_state/.test(sql)) return db.state && db.state.bucket ? [{ v: db.state.bucket }] : [];
   if (/^INSERT OR REPLACE INTO installer_state/.test(sql)) { db.state = db.state || {}; db.state.bucket = params[0]; return []; }
   if (/^DROP TABLE IF EXISTS installer_state/.test(sql)) { db.state = null; return []; }
-  if (/^CREATE TABLE IF NOT EXISTS settings \(k TEXT PRIMARY KEY, v TEXT\)$/.test(sql)) return [];
-  if (/^INSERT OR REPLACE INTO settings \(k, v\) VALUES \('install_key', \?\)$/.test(sql)) { db.installKey = { v: params[0], afterDeploy: !!mock.deploy }; return []; }
+  if (/^CREATE TABLE IF NOT EXISTS settings \(k TEXT PRIMARY KEY, v TEXT\)$/.test(sql)) { if (!db.tables.includes('settings')) db.tables.push('settings'); return []; }
+  if (/^INSERT OR REPLACE INTO settings \(k, v\) VALUES \('install_key', \?\)$/.test(sql)) { const same = db.installKey && db.installKey.v === params[0]; db.installKey = { v: params[0], beforeDeploy: same ? db.installKey.beforeDeploy : !mock.deploy }; return []; } // (같은 열쇠는 처음 적은 때로)
+  if (/^SELECT COUNT\(\*\) AS n FROM settings WHERE k <> 'install_key'$/.test(sql)) return [{ n: db.settingsOther || 0 }];
   throw new Error('알 수 없는 SQL: ' + sql);
 }
 
@@ -123,6 +124,7 @@ const server = http.createServer(async (req, res) => {
       const db = mock.d1.find((d) => d.uuid === q[1]);
       if (!db) return fail(res, 404, 7404, 'database not found');
       const body = JSON.parse(buf.toString());
+      if (mock.keyFail && (body.batch || [body]).some((st) => /install_key/.test(st.sql) && /^INSERT/.test(st.sql))) { mock.keyFail -= 1; return fail(res, 400, 7500, 'key write refused'); }
       return ok(res, (body.batch || [body]).map((st) => ({ success: true, meta: {}, results: runSql(db, st) })));
     }
     if (p === `${A}/r2/buckets` && req.method === 'GET') {
@@ -162,6 +164,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, done ? 201 : 202, { success: true, errors: [], result: done ? { jwt: 'install-completion-jwt' } : {} });
     }
     if (p === `${A}/workers/scripts/${SCRIPT}` && req.method === 'PUT') {
+      if (mock.putFail) { mock.putFail -= 1; return fail(res, 400, 10021, 'deploy refused'); }
       const form = await formOf(req, buf);
       mock.deploy = { metadata: JSON.parse(await form.get('metadata').text()), code: Buffer.from(await form.get('worker.js').arrayBuffer()) };
       return ok(res, { id: SCRIPT });
@@ -286,6 +289,9 @@ async function startInstaller() {
     await install();
     check('같은 이름의 D1 에 내용이 있으면 멈춤', /이미 내용이 있습니다/.test(await msg('#install-msg')), await msg('#install-msg'));
     check('…그 D1 의 내용은 그대로', mock.d1[0].tables.length === 2 && mock.d1[0].state === null);
+    mock.d1 = [{ uuid: crypto.randomUUID(), name: SCRIPT, tables: ['settings'], state: null, settingsOther: 3 }];
+    await install();
+    check('같은 이름의 D1 에 settings 표만 있어도 설치 열쇠 말고 다른 줄이 있으면 멈춤', /이미 내용이 있습니다/.test(await msg('#install-msg')), await msg('#install-msg'));
 
     mock.d1 = []; // (이용자가 대시보드에서 그 D1 을 지웠다고 침)
     mock.buckets.add(BUCKET); // 다른 사이트의 R2 가 같은 이름으로 있음
@@ -299,6 +305,15 @@ async function startInstaller() {
     await install();
     check('중간 실패는 오류로 알림', /거절/.test(await msg('#install-msg')), await msg('#install-msg'));
     check('…R2 는 만들어졌고 D1 에 "내가 만든 것"으로 적힘', mock.buckets.has(BUCKET) && mock.d1[0].state && mock.d1[0].state.bucket === BUCKET);
+
+    // 설치 열쇠를 적지 못하면 배포하지 않고 멈춤 → 설치 도우미가 남아 있어 다시 할 수 있음
+    mock.keyFail = 1;
+    await install();
+    check('설치 열쇠 저장에 실패하면 배포 전에 멈추고 알림', /거절/.test(await msg('#install-msg')) && !mock.deploy, await msg('#install-msg'));
+    // 열쇠를 적은 뒤 배포가 실패: D1 에는 열쇠 한 줄만 있음 → 다시 할 때 "내용 있음"으로 막지 않음
+    mock.putFail = 1;
+    await install();
+    check('열쇠를 적은 뒤 배포 실패는 오류로 알림', /거절/.test(await msg('#install-msg')) && !mock.deploy && mock.d1[0].tables.includes('settings'), await msg('#install-msg'));
 
     // ---------- 3. 설치 끝까지 (배포 응답이 끊겨도 사이트로 바뀌었으면 완료) ----------
     let lost = 0;
@@ -314,9 +329,9 @@ async function startInstaller() {
     await P.waitForURL(/\/install#/, { timeout: 15000 }).catch(() => {});
     const ik = mock.d1[0] && mock.d1[0].installKey;
     check('설치 완료 → /install#설치 열쇠(관리자 비밀번호)로 이동', ik && /^[0-9a-f]{32}$/.test(ik.v) && P.url() === B + '/install#' + ik.v, P.url() + ' ' + (await msg('#install-msg')));
-    check('설치 열쇠는 사이트 D1 에 배포한 뒤에 적음 (배포 실패 뒤 다시 할 때 D1 이 "내용 있음"으로 막히지 않게)', ik && ik.afterDeploy);
+    check('설치 열쇠는 배포 전에 적음 (배포가 설치 도우미를 사이트로 바꾸므로 그 뒤엔 다시 할 수 없음)', ik && ik.beforeDeploy);
     check('배포 응답이 끊겨도 완료로 처리', lost === 1);
-    check('D1·R2 를 더 만들지 않고 다시 씀', mock.d1.length === 1 && mock.buckets.size === 1);
+    check('D1·R2 를 더 만들지 않고 다시 씀 (열쇠 한 줄만 든 D1 포함)', mock.d1.filter((x) => x.name === SCRIPT).length === 1 && mock.buckets.size === 1);
     check('필요한 정적 파일을 모두 올림 (지문 일치)', needHashes.every((hh) => mock.uploaded.has(hh)) && mock.uploadErrors.length === 0, mock.uploadErrors.join(', '));
     const d = mock.deploy || { metadata: {} };
     const bind = Object.fromEntries((d.metadata.bindings || []).map((x) => [x.name, x]));
