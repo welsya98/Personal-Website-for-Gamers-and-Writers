@@ -432,6 +432,7 @@ function page(s, nonce) {
   .bar > span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
   .error { color: var(--ng); font-weight: 600; white-space: pre-wrap; }
   #status { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #key-url { overflow-wrap: anywhere; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -467,6 +468,11 @@ function page(s, nonce) {
     <div class="bar" id="bar" hidden><span></span></div>
     <p id="status" aria-live="polite"></p>
     <p id="install-msg" class="error" hidden></p>
+    <div id="key-box" hidden>
+      <p><code id="key-url"></code></p>
+      <button type="button" id="btn-copy">주소 복사</button>
+      <p id="copy-msg" class="hint" aria-live="polite"></p>
+    </div>
   </section>
 </main>
 <script nonce="${nonce}">
@@ -541,6 +547,15 @@ function page(s, nonce) {
 
   function guard(e) { e.preventDefault(); e.returnValue = ''; }
 
+  $('btn-copy').addEventListener('click', function () {
+    var url = $('key-url').textContent;
+    Promise.resolve().then(function () { return navigator.clipboard.writeText(url); }).then(function () {
+      $('copy-msg').textContent = '복사했습니다. 메모장 등에 붙여 두세요.';
+    }, function () {
+      $('copy-msg').textContent = '복사하지 못했습니다. 위 주소를 직접 선택해 복사해 주세요.';
+    });
+  });
+
   $('btn-install').addEventListener('click', function () {
     if (busy || !info) return;
     if (!confirm('설치를 시작할까요?\\n\\n몇 분 걸릴 수 있습니다. 끝날 때까지 이 창을 닫지 마세요.')) return;
@@ -548,6 +563,9 @@ function page(s, nonce) {
     window.addEventListener('beforeunload', guard);
     var dbId = '', bucket = '', job = null, key = '';
     crypto.getRandomValues(new Uint8Array(16)).forEach(function (n) { key += (n < 16 ? '0' : '') + n.toString(16); });
+    // 같은 주소가 곧 사이트가 되므로, /install 이 새로고침·창 닫기 뒤에도 열쇠를 찾게 맡겨 둠 (시크릿 창 등에선 못 씀)
+    try { localStorage.setItem('install-key', key); } catch (x) { /* 화면의 주소로 대신 */ }
+    $('key-box').hidden = true;
     say('D1 데이터베이스 준비 중…'); progress(0, 1);
     call('db').then(function (r) {
       dbId = r.dbId;
@@ -575,25 +593,38 @@ function page(s, nonce) {
       return call('deploy', { version: job.version, completion: job.completion, dbId: dbId, bucket: bucket, key: key }, 3).catch(function (e) {
         // 배포는 됐는데 응답만 끊긴 경우: 다시 보낸 요청이 실패해도 사이트로 바뀌었는지 먼저 확인
         if (!e.resent) throw e;
-        return waitSwitch(10).then(function (ok) { if (!ok) throw e; });
+        return waitSwitch(10).then(function (ok) { if (!ok) { e.maybe = true; throw e; } });
       });
     }).then(function () {
       progress(1, 1);
       say('사이트가 열리기를 기다리는 중…');
       return waitSwitch(40);
     }).then(function (ok) {
-      window.removeEventListener('beforeunload', guard);
       if (ok) {
+        window.removeEventListener('beforeunload', guard);
         say('설치를 마쳤습니다. 관리자 비밀번호를 정하는 화면으로 이동합니다.');
         setTimeout(function () { location.href = '/install#' + key; }, 1500);
       } else {
-        say('배포는 끝났지만 사이트가 아직 열리지 않았습니다. 1~2분 뒤 아래 주소로 접속해 주세요. 관리자 비밀번호를 정할 때 필요한 주소이니 이 창을 닫기 전에 꼭 복사해 두세요.\\n' + location.origin + '/install#' + key);
+        // 창 닫기 경고는 켜 둠 (이 주소를 잃으면 관리자 비밀번호를 정하기 어려움)
+        say('배포는 끝났지만 사이트가 아직 열리지 않았습니다. 1~2분 뒤 아래 주소로 접속해 주세요. 관리자 비밀번호를 정할 때 필요한 주소이니 이 창을 닫기 전에 꼭 복사해 두세요.');
+        showKey();
       }
     }).catch(function (e) {
-      window.removeEventListener('beforeunload', guard);
       busy = false; $('btn-install').disabled = false; $('bar').hidden = true; say('');
+      if (e.maybe) {
+        showErr($('install-msg'), '배포가 됐을 수도 있습니다. 1~2분 뒤 아래 주소로 접속해 보시고, 설치 도우미가 다시 나오면 [설치]를 다시 누르세요. 이 주소는 관리자 비밀번호를 정할 때 필요하니 창을 닫기 전에 꼭 복사해 두세요.');
+        showKey();
+        return;
+      }
+      window.removeEventListener('beforeunload', guard);
       showErr($('install-msg'), '설치하지 못했습니다.\\n' + e.message);
     });
+
+    function showKey() {
+      $('key-url').textContent = location.origin + '/install#' + key;
+      $('copy-msg').textContent = '';
+      $('key-box').hidden = false;
+    }
   });
 })();
 </script>

@@ -343,6 +343,67 @@ async function startInstaller() {
     check('배포: 로그 켜 둠', d.metadata.observability && d.metadata.observability.enabled === true);
     check('설치 기록 표는 지움', mock.d1[0].state === null);
     check('토큰이 서버 기록에 남지 않음', !inst.log().includes(TOKEN));
+
+    // ---------- 4. 열쇠를 잃지 않게: 결과가 불확실하거나 사이트가 늦게 열릴 때 ----------
+    // (새 창에는 위의 "사이트로 바뀜" 흉내가 없음 → 설치 도우미가 계속 대답 = 사이트로 바뀌지 않음)
+    mock.accounts = [{ id: ACCOUNT, name: 'a' }];
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: B });
+    // (앞 설치가 끝나며 "이 도우미가 만든 R2" 기록을 지웠으므로, 시나리오마다 R2 를 비워 처음처럼 만듦)
+    const fresh = async () => {
+      mock.buckets.delete(BUCKET);
+      const R = await ctx.newPage();
+      R.on('pageerror', (e) => errors.push(e.message));
+      await R.goto(B + '/');
+      await R.fill('#token', TOKEN);
+      await R.click('#btn-check');
+      await R.waitForSelector('#step-install:not([hidden])');
+      R.once('dialog', (dd) => dd.accept());
+      await R.click('#btn-install');
+      await R.waitForFunction(() => !document.getElementById('install-msg').hidden || /설치를 마쳤습니다|아직 열리지/.test(document.getElementById('status').textContent), null, { timeout: 240000 });
+      return R;
+    };
+    const guarded = (R) => R.evaluate(() => { const ev = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(ev); return ev.defaultPrevented; });
+    const keyUrl = () => B + '/install#' + mock.d1[0].installKey.v;
+
+    // ① 배포 응답이 계속 끊기고 사이트로도 바뀌지 않음 → 배포됐을 수도 있음: 주소·복사 버튼·창 닫기 경고
+    {
+      mock.buckets.delete(BUCKET);
+      const R = await ctx.newPage();
+      R.on('pageerror', (e) => errors.push(e.message));
+      await R.route('**/__install/deploy', async (route) => { await route.fetch(); return route.abort('connectionreset'); });
+      await R.goto(B + '/');
+      await R.fill('#token', TOKEN);
+      await R.click('#btn-check');
+      await R.waitForSelector('#step-install:not([hidden])');
+      R.once('dialog', (dd) => dd.accept());
+      await R.click('#btn-install');
+      await R.waitForFunction(() => !document.getElementById('install-msg').hidden, null, { timeout: 240000 });
+      check('배포 결과가 불확실하면 /install#열쇠 주소를 보여 줌', await R.locator('#key-box').isVisible().catch(() => false)
+        && await R.locator('#key-url').innerText().catch(() => '') === keyUrl(), await R.locator('#install-msg').innerText());
+      check('…창 닫기 경고는 켜 둠', await guarded(R));
+      check('…브라우저 저장 공간에도 같은 열쇠', await R.evaluate(() => localStorage.getItem('install-key')) === mock.d1[0].installKey.v);
+      await R.click('#btn-copy').catch(() => {});
+      await R.waitForFunction(() => /복사했습니다/.test((document.getElementById('copy-msg') || {}).textContent || ''), null, { timeout: 5000 }).catch(() => {});
+      check('…[주소 복사]를 누르면 그 주소가 복사됨', await R.evaluate(() => navigator.clipboard.readText()).catch(() => '') === keyUrl());
+      await R.close();
+    }
+    // ② 정말 실패한 경우(배포 요청을 다시 보낸 것이 아님) → 주소를 보여 주지 않고 경고도 끔
+    mock.keyFail = 1;
+    {
+      const R = await fresh();
+      check('배포 전에 실패하면 주소를 보여 주지 않음', /거절/.test(await R.locator('#install-msg').innerText()) && !(await R.locator('#key-box').isVisible().catch(() => false)));
+      check('…창 닫기 경고도 끔', !(await guarded(R)));
+      await R.close();
+    }
+    // ③ 배포는 됐지만 사이트가 늦게 열림 → 같은 주소·복사 버튼·경고
+    {
+      const R = await fresh();
+      check('사이트가 늦게 열리면 같은 주소·[주소 복사] 버튼', /아직 열리지/.test(await R.locator('#status').innerText())
+        && await R.locator('#key-box').isVisible().catch(() => false) && await R.locator('#key-url').innerText().catch(() => '') === keyUrl()
+        && await R.locator('#btn-copy').isVisible().catch(() => false));
+      check('…창 닫기 경고는 켜 둠', await guarded(R));
+      await R.close();
+    }
     check('브라우저 오류 없음', errors.length === 0, errors.join(' | '));
   } catch (e) {
     check('시험 도중 예외 없음', false, e.stack);
