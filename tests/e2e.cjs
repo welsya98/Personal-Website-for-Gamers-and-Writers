@@ -56,7 +56,8 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   let r = await V.goto(B + '/');
   check('설치 전 첫 페이지는 설치 안내', r.status() === 500 && (await V.content()).includes('/install'));
   const adminHashSet = () => JSON.parse(d1("SELECT COUNT(*) AS n FROM settings WHERE k = 'admin_hash'"))[0].results[0].n === 1;
-  await V.goto(B + '/install');
+  r = await V.goto(B + '/install');
+  const installCache = r.headers()['cache-control'];
   // 설치 열쇠가 없으면(주소만 아는 사람) 관리자 비밀번호를 정하지 못함
   await V.evaluate(async (pw) => {
     const f = new FormData(); f.set('password', pw); f.set('password2', pw);
@@ -65,11 +66,13 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   check('설치: 설치 열쇠 없이는 관리자 비밀번호를 정하지 못함', !adminHashSet());
   const KEY = '0123456789abcdef0123456789abcdef';
   d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', '${KEY}')`);
-  await V.evaluate(async (pw) => {
+  const wrongCache = await V.evaluate(async (pw) => {
     const f = new FormData(); f.set('password', pw); f.set('password2', pw); f.set('key', 'fedcba9876543210fedcba9876543210');
-    await fetch('/install', { method: 'POST', body: f });
+    return (await fetch('/install', { method: 'POST', body: f })).headers.get('cache-control');
   }, 'intruder-pass-1');
   check('설치: 틀린 설치 열쇠로는 관리자 비밀번호를 정하지 못함', !adminHashSet());
+  // 다시 그린 화면은 입력란에 열쇠를 담고 있음 → 브라우저 캐시에 남지 않게
+  check('설치: /install 화면은 브라우저에 저장하지 않음 (처음 화면·다시 그린 화면 모두 no-store)', installCache === 'no-store' && wrongCache === 'no-store', `${installCache} / ${wrongCache}`);
   await V.goto(B + '/robots.txt'); // (같은 문서에서 # 만 바꾸면 새로 읽지 않음 → 설치 도우미처럼 다른 문서에서 넘어옴)
   await V.goto(B + '/install#' + KEY);
   check('설치: 주소 끝(#)의 설치 열쇠가 입력란에 채워지고 주소창에서는 지워짐',

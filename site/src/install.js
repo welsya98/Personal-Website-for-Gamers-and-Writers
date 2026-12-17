@@ -121,5 +121,7 @@ export async function install(c) {
     </form>
     <script nonce="${h(c.nonce)}">(function(){var ok=function(x){return /^[0-9a-f]{32}$/.test(x||'');},k=location.hash.slice(1),i=document.querySelector('input[name=key]');try{if(ok(k))localStorage.setItem('install-key',k);else k=localStorage.getItem('install-key');}catch(e){k='';}if(ok(k)&&i&&!i.value)i.value=k;if(location.hash)history.replaceState(null,'',location.pathname);})();</script>`}
 </div>`;
-  return page(c, { title: '설치', noIndex: true, mainClass: 'container' }, body);
+  const res = page(c, { title: '설치', noIndex: true, mainClass: 'container' }, body);
+  res.headers.set('Cache-Control', 'no-store'); // 다시 그린 화면은 입력란에 설치 열쇠를 담음 → 브라우저 캐시에 남기지 않음
+  return res;
 }
