@@ -313,7 +313,9 @@ async function doDeploy(s, b) {
   const version = String(b.version || '');
   const dbId = String(b.dbId || '');
   const bucket = `${s.script}-images`;
-  if (!/^\d+\.\d+\.\d+$/.test(version) || !DB_ID.test(dbId) || typeof b.completion !== 'string' || !b.completion || b.bucket !== bucket) {
+  const key = String(b.key || '');
+  if (!/^\d+\.\d+\.\d+$/.test(version) || !DB_ID.test(dbId) || typeof b.completion !== 'string' || !b.completion || b.bucket !== bucket
+    || !/^[0-9a-f]{32}$/.test(key)) {
     throw new InstallError('설치 정보가 올바르지 않습니다. 처음부터 다시 시도하세요.');
   }
   const m = await signedManifest(s, version);
@@ -338,6 +340,16 @@ async function doDeploy(s, b) {
   form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
   form.append('worker.js', new Blob([code], { type: 'application/javascript+module' }), 'worker.js');
   await cf(s, c.token, `/accounts/${c.account}/workers/scripts/${s.script}`, { method: 'PUT', body: form, need: P_WORKERS });
+  // 설치 열쇠: 이 값을 아는 사람(설치한 사람)만 /install 에서 관리자 비밀번호를 정할 수 있음
+  // 배포 뒤에 적음 (먼저 적으면 배포 실패 후 다시 할 때 1단계가 "D1 에 이미 내용이 있음"으로 막힘). 적기 전의 사이트는 아무도 설치 못 함
+  try {
+    await d1Query(s, c, dbId, [
+      { sql: 'CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT)' },
+      { sql: "INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', ?)", params: [key] },
+    ]);
+  } catch {
+    throw new RetryError('사이트의 설치 열쇠를 저장하지 못했습니다.');
+  }
   // 설치 기록은 이제 필요 없음 (지우지 못해도 사이트에는 영향 없음)
   try { await d1Query(s, c, dbId, [{ sql: `DROP TABLE IF EXISTS ${STATE_TABLE}` }]); } catch { /* 그대로 둠 */ }
   return { deployed: version };
@@ -420,6 +432,7 @@ function page(s, nonce) {
   .bar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin-top: 14px; }
   .bar > span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
   .error { color: var(--ng); font-weight: 600; white-space: pre-wrap; }
+  #status { white-space: pre-wrap; overflow-wrap: anywhere; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -534,7 +547,8 @@ function page(s, nonce) {
     if (!confirm('설치를 시작할까요?\\n\\n몇 분 걸릴 수 있습니다. 끝날 때까지 이 창을 닫지 마세요.')) return;
     busy = true; $('btn-install').disabled = true; showErr($('install-msg'), '');
     window.addEventListener('beforeunload', guard);
-    var dbId = '', bucket = '', job = null;
+    var dbId = '', bucket = '', job = null, key = '';
+    crypto.getRandomValues(new Uint8Array(16)).forEach(function (n) { key += (n < 16 ? '0' : '') + n.toString(16); });
     say('D1 데이터베이스 준비 중…'); progress(0, 1);
     call('db').then(function (r) {
       dbId = r.dbId;
@@ -559,7 +573,7 @@ function page(s, nonce) {
     }).then(function () {
       if (!job.completion) throw new Error('Cloudflare 가 파일 올리기 완료를 확인해 주지 않았습니다. [설치]를 다시 눌러 주세요.');
       say('배포하는 중…');
-      return call('deploy', { version: job.version, completion: job.completion, dbId: dbId, bucket: bucket }, 3).catch(function (e) {
+      return call('deploy', { version: job.version, completion: job.completion, dbId: dbId, bucket: bucket, key: key }, 3).catch(function (e) {
         // 배포는 됐는데 응답만 끊긴 경우: 다시 보낸 요청이 실패해도 사이트로 바뀌었는지 먼저 확인
         if (!e.resent) throw e;
         return waitSwitch(10).then(function (ok) { if (!ok) throw e; });
@@ -572,9 +586,9 @@ function page(s, nonce) {
       window.removeEventListener('beforeunload', guard);
       if (ok) {
         say('설치를 마쳤습니다. 관리자 비밀번호를 정하는 화면으로 이동합니다.');
-        setTimeout(function () { location.href = '/install'; }, 1500);
+        setTimeout(function () { location.href = '/install#' + key; }, 1500);
       } else {
-        say('배포는 끝났지만 사이트가 아직 열리지 않았습니다. 1~2분 뒤 이 주소의 /install 로 접속해 주세요.');
+        say('배포는 끝났지만 사이트가 아직 열리지 않았습니다. 1~2분 뒤 아래 주소로 접속해 주세요. 관리자 비밀번호를 정할 때 필요한 주소이니 이 창을 닫기 전에 꼭 복사해 두세요.\\n' + location.origin + '/install#' + key);
       }
     }).catch(function (e) {
       window.removeEventListener('beforeunload', guard);

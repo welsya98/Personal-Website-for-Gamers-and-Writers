@@ -79,6 +79,8 @@ function runSql(db, { sql, params = [] }) {
   if (/^SELECT v FROM installer_state/.test(sql)) return db.state && db.state.bucket ? [{ v: db.state.bucket }] : [];
   if (/^INSERT OR REPLACE INTO installer_state/.test(sql)) { db.state = db.state || {}; db.state.bucket = params[0]; return []; }
   if (/^DROP TABLE IF EXISTS installer_state/.test(sql)) { db.state = null; return []; }
+  if (/^CREATE TABLE IF NOT EXISTS settings \(k TEXT PRIMARY KEY, v TEXT\)$/.test(sql)) return [];
+  if (/^INSERT OR REPLACE INTO settings \(k, v\) VALUES \('install_key', \?\)$/.test(sql)) { db.installKey = { v: params[0], afterDeploy: !!mock.deploy }; return []; }
   throw new Error('알 수 없는 SQL: ' + sql);
 }
 
@@ -309,8 +311,10 @@ async function startInstaller() {
     await P.route('**/__install/ping', (route) => (mock.deploy ? route.fulfill({ status: 404, contentType: 'text/html', body: '<p>site</p>' }) : route.continue()));
     await P.route('**/install', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>설치</h1>' }));
     await install();
-    await P.waitForURL(B + '/install', { timeout: 15000 }).catch(() => {});
-    check('설치 완료 → /install(관리자 비밀번호)로 이동', P.url() === B + '/install', P.url() + ' ' + (await msg('#install-msg')));
+    await P.waitForURL(/\/install#/, { timeout: 15000 }).catch(() => {});
+    const ik = mock.d1[0] && mock.d1[0].installKey;
+    check('설치 완료 → /install#설치 열쇠(관리자 비밀번호)로 이동', ik && /^[0-9a-f]{32}$/.test(ik.v) && P.url() === B + '/install#' + ik.v, P.url() + ' ' + (await msg('#install-msg')));
+    check('설치 열쇠는 사이트 D1 에 배포한 뒤에 적음 (배포 실패 뒤 다시 할 때 D1 이 "내용 있음"으로 막히지 않게)', ik && ik.afterDeploy);
     check('배포 응답이 끊겨도 완료로 처리', lost === 1);
     check('D1·R2 를 더 만들지 않고 다시 씀', mock.d1.length === 1 && mock.buckets.size === 1);
     check('필요한 정적 파일을 모두 올림 (지문 일치)', needHashes.every((hh) => mock.uploaded.has(hh)) && mock.uploadErrors.length === 0, mock.uploadErrors.join(', '));
