@@ -207,7 +207,8 @@ async function startSite() {
   A.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
   try {
     // 설치·로그인
-    await A.goto(B + '/install');
+    d1("CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT); INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', 'upd')");
+    await A.goto(B + '/install#upd');
     await A.fill('input[name=password]', PW); await A.fill('input[name=password2]', PW);
     await Promise.all([A.waitForNavigation(), A.click('button[type=submit]')]);
     await A.goto(B + '/login');

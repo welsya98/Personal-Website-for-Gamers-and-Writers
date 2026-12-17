@@ -55,7 +55,25 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   // ---------- 1. 설치 ----------
   let r = await V.goto(B + '/');
   check('설치 전 첫 페이지는 설치 안내', r.status() === 500 && (await V.content()).includes('/install'));
+  const adminHashSet = () => JSON.parse(d1("SELECT COUNT(*) AS n FROM settings WHERE k = 'admin_hash'"))[0].results[0].n === 1;
   await V.goto(B + '/install');
+  // 설치 열쇠가 없으면(주소만 아는 사람) 관리자 비밀번호를 정하지 못함
+  await V.evaluate(async (pw) => {
+    const f = new FormData(); f.set('password', pw); f.set('password2', pw);
+    await fetch('/install', { method: 'POST', body: f });
+  }, 'intruder-pass-1');
+  check('설치: 설치 열쇠 없이는 관리자 비밀번호를 정하지 못함', !adminHashSet());
+  const KEY = '0123456789abcdef0123456789abcdef';
+  d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', '${KEY}')`);
+  await V.evaluate(async (pw) => {
+    const f = new FormData(); f.set('password', pw); f.set('password2', pw); f.set('key', 'fedcba9876543210fedcba9876543210');
+    await fetch('/install', { method: 'POST', body: f });
+  }, 'intruder-pass-1');
+  check('설치: 틀린 설치 열쇠로는 관리자 비밀번호를 정하지 못함', !adminHashSet());
+  await V.goto(B + '/robots.txt'); // (같은 문서에서 # 만 바꾸면 새로 읽지 않음 → 설치 도우미처럼 다른 문서에서 넘어옴)
+  await V.goto(B + '/install#' + KEY);
+  check('설치: 주소 끝(#)의 설치 열쇠가 입력란에 채워지고 주소창에서는 지워짐',
+    await V.inputValue('input[name=key]').catch(() => '') === KEY && !V.url().includes(KEY), V.url());
   await V.fill('input[name=password]', 'short'); await V.fill('input[name=password2]', 'short');
   await V.evaluate(() => document.querySelectorAll('input[minlength]').forEach((i) => i.removeAttribute('minlength')));
   await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);
@@ -66,6 +84,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   await V.fill('input[name=password]', PW); await V.fill('input[name=password2]', PW);
   await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);
   check('설치: 비밀번호 설정 완료', (await V.content()).includes('관리자 비밀번호를 설정했습니다'));
+  check('설치: 쓴 설치 열쇠는 지워짐', JSON.parse(d1("SELECT COUNT(*) AS n FROM settings WHERE k = 'install_key'"))[0].results[0].n === 0);
   r = await V.goto(B + '/install');
   check('설치 후 /install 은 첫 페이지로', V.url() === B + '/');
   r = await V.goto(B + '/');
@@ -1842,6 +1861,15 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   check('비밀번호를 지운 동안에는 예전 쿠키도 관리자가 아님', wasAdmin && await A.locator('a[aria-label="설정"]').count() === 0 && !/\/write/.test(A.url()), A.url());
   const PW3 = 'e2e-admin-pass-3';
   await V.goto(B + '/install');
+  await V.evaluate(async (pw) => {
+    const f = new FormData(); f.set('password', pw); f.set('password2', pw);
+    await fetch('/install', { method: 'POST', body: f });
+  }, 'intruder-pass-2');
+  check('비밀번호를 지운 뒤에도 설치 열쇠 없이는 관리자 비밀번호를 정하지 못함',
+    JSON.parse(d1("SELECT COUNT(*) AS n FROM settings WHERE k = 'admin_hash'"))[0].results[0].n === 0);
+  d1("INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', '내가 정한 단어')"); // README 의 설치 열쇠 정하기 명령
+  await V.goto(B + '/install');
+  await V.fill('input[name=key]', '내가 정한 단어');
   await V.fill('input[name=password]', PW3); await V.fill('input[name=password2]', PW3);
   await Promise.all([V.waitForNavigation(), V.click('button[type=submit]')]);
   await A.goto(B + '/list');

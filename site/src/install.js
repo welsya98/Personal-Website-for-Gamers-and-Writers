@@ -2,7 +2,7 @@
 import { THUMB_WIDTH } from './config.js';
 import { migrate } from './migrate.js';
 import { h, getSetting, randomHex } from './lib.js';
-import { hashPassword, sameOrigin } from './security.js';
+import { hashPassword, sameOrigin, tooOften } from './security.js';
 import { HttpError, page, redirect, readForm } from './http.js';
 import { LOGIN_FAILS_SQL } from './auth.js';
 import { ensureCommentsTable } from './comments.js';
@@ -45,6 +45,9 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT)',
 ];
 
+const KEY_WRONG = '설치 열쇠가 맞지 않습니다. 설치 도우미가 마지막에 보여 준 주소로 다시 접속하거나, README의 「비밀번호를 잊었어요」를 참고해 주세요.';
+
+// 설치 열쇠: 설치 도우미가 D1 에 적어 두고 /install#열쇠 로 넘겨줌 → 주소만 아는 사람은 관리자 비밀번호를 정하지 못함
 export async function install(c) {
   // 설치 후엔 설치 화면을 숨김 (내부 연결 상태가 드러나지 않게)
   if (c.site.adminHash !== null) return redirect('/');
@@ -57,25 +60,32 @@ export async function install(c) {
   let installed = (await getSetting(c.env, 'admin_hash')) !== null;
   let justDone = false;
   let err = '';
+  let key = '';
 
   if (!installed && c.request.method === 'POST') {
     if (!sameOrigin(c.request)) throw new HttpError(400, '잘못된 요청입니다.');
     const f = await readForm(c);
     const pw = String(f.get('password') ?? '');
     const pw2 = String(f.get('password2') ?? '');
-    if (Array.from(pw).length < 8) err = '비밀번호는 8자 이상이어야 합니다.';
+    key = String(f.get('key') ?? '').trim();
+    if (!key) err = KEY_WRONG;
+    else if (Array.from(pw).length < 8) err = '비밀번호는 8자 이상이어야 합니다.';
     else if (pw !== pw2) err = '비밀번호가 일치하지 않습니다.';
+    else if (tooOften('install', c.request, 10)) throw new HttpError(429, '시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.');
     else {
-      // 한 batch(한 트랜잭션): 비밀번호는 비어 있을 때만, 비밀값은 그 비밀번호가 내 것일 때만 (동시 설치 대비)
+      // 한 batch(한 트랜잭션): 비밀번호는 비어 있고 설치 열쇠가 맞을 때만, 비밀값·열쇠 지우기는 그 비밀번호가 내 것일 때만 (동시 설치 대비)
       const hash = await hashPassword(pw);
+      const mine = "(SELECT v FROM settings WHERE k = 'admin_hash') = ?";
       const [r] = await c.env.DB.batch([
-        c.env.DB.prepare('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO NOTHING')
-          .bind('admin_hash', hash),
-        c.env.DB.prepare(`INSERT INTO settings (k, v) SELECT 'secret', ? WHERE (SELECT v FROM settings WHERE k = 'admin_hash') = ?
+        c.env.DB.prepare(`INSERT INTO settings (k, v) SELECT 'admin_hash', ? WHERE (SELECT v FROM settings WHERE k = 'install_key') = ?
+          ON CONFLICT(k) DO NOTHING`).bind(hash, key),
+        c.env.DB.prepare(`INSERT INTO settings (k, v) SELECT 'secret', ? WHERE ${mine}
           ON CONFLICT(k) DO UPDATE SET v = excluded.v`).bind(randomHex(32), hash),
+        c.env.DB.prepare(`DELETE FROM settings WHERE k = 'install_key' AND ${mine}`).bind(hash),
       ]);
-      installed = true;
       justDone = r.meta.changes > 0;
+      installed = justDone || (await getSetting(c.env, 'admin_hash')) !== null;
+      if (!installed) err = KEY_WRONG;
     }
   }
 
@@ -94,6 +104,10 @@ export async function install(c) {
     <p><a class="btn primary" href="/login">로그인하러 가기</a></p>`
     : `${err ? `<p class="error">${h(err)}</p>` : ''}
     <form method="post" action="/install" class="stack">
+      <label>설치 열쇠
+        <input type="text" name="key" required autocomplete="off" spellcheck="false" value="${h(key)}">
+        <small>설치 도우미에서 넘어왔다면 이미 채워져 있습니다.</small>
+      </label>
       <label>관리자 비밀번호 (8자 이상)
         <input type="password" name="password" required minlength="8" autocomplete="new-password">
       </label>
@@ -101,7 +115,8 @@ export async function install(c) {
         <input type="password" name="password2" required minlength="8" autocomplete="new-password">
       </label>
       <button class="btn primary" type="submit">설치 완료</button>
-    </form>`}
+    </form>
+    <script nonce="${h(c.nonce)}">(function(){var k=location.hash.slice(1),i=document.querySelector('input[name=key]');if(!k)return;if(i&&!i.value)i.value=k;history.replaceState(null,'',location.pathname);})();</script>`}
 </div>`;
   return page(c, { title: '설치', noIndex: true, mainClass: 'container' }, body);
 }

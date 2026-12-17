@@ -981,19 +981,27 @@ test('릴리스 설명: 번호 목록은 번호로, 점·번호가 섞여도 단
   assert.equal(notesToHtml('\n  \n'), '');
 });
 
-test('설치: 비밀번호와 로그인 서명 비밀값을 한 묶음으로 저장, 다시 설치하면 비밀값도 새로 (실제 SQL)', async () => {
+test('설치: 설치 열쇠가 맞을 때만 비밀번호와 로그인 서명 비밀값을 한 묶음으로 저장하고 열쇠는 지움, 다시 설치하면 비밀값도 새로 (실제 SQL)', async () => {
   const { install } = await import('../site/src/install.js');
   const { loadSite } = await import('../site/src/lib.js');
   const DB = await sqliteD1();
   const env = { DB };
   const get = (k) => (DB.raw.prepare('SELECT v FROM settings WHERE k = ?').get(k) || {}).v;
-  const post = async (pw) => {
-    const body = new URLSearchParams({ password: pw, password2: pw });
+  const setKey = (v) => DB.raw.prepare("INSERT OR REPLACE INTO settings (k, v) VALUES ('install_key', ?)").run(v);
+  const post = async (pw, key = 'k'.repeat(32)) => {
+    const body = new URLSearchParams({ password: pw, password2: pw, key });
     const request = new Request('https://site.example.workers.dev/install', { method: 'POST', body });
     const c = { request, env, url: new URL(request.url), cfg: siteConfig({}), session: { admin: false }, csrf: '', nonce: 'n', site: await loadSite(env) };
     return install(c);
   };
+  DB.raw.exec('CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT)'); // 설치 도우미가 만들어 둠
   await post('first-password-1');
+  assert.equal(get('admin_hash'), undefined, '설치 열쇠가 없으면 아무 열쇠로도 못 정함');
+  setKey('k'.repeat(32));
+  await post('first-password-1', 'x'.repeat(32));
+  assert.equal(get('admin_hash'), undefined, '틀린 열쇠로는 못 정함');
+  await post('first-password-1');
+  assert.equal(get('install_key'), undefined, '쓴 열쇠는 지워짐');
   const hash1 = get('admin_hash'); const secret1 = get('secret');
   assert.ok(hash1 && /^[0-9a-f]{64}$/.test(secret1), '처음 설치: 비밀번호·비밀값 모두 저장');
   // 이미 설치된 뒤의 설치 요청은 아무것도 바꾸지 않음
@@ -1003,6 +1011,9 @@ test('설치: 비밀번호와 로그인 서명 비밀값을 한 묶음으로 저
   // "비밀번호를 잊었어요": 비밀번호를 지우고 다시 설치하면 비밀값도 바뀜 (예전 로그인이 모두 끊김)
   DB.raw.exec("DELETE FROM settings WHERE k = 'admin_hash'");
   await post('third-password-3');
+  assert.equal(get('admin_hash'), undefined, '비밀번호를 지운 뒤에도 열쇠 없이는 못 정함');
+  setKey('내가 정한 단어');
+  await post('third-password-3', ' 내가 정한 단어 ');
   assert.notEqual(get('admin_hash'), hash1);
   assert.ok(/^[0-9a-f]{64}$/.test(get('secret')) && get('secret') !== secret1);
 });
