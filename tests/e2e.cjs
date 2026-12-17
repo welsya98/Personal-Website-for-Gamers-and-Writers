@@ -1440,6 +1440,19 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
       await T2.waitForTimeout(5500); // (「작성 중」 표식은 5초마다 다시 씀)
       const alive = await T2.evaluate(() => Object.keys(localStorage).filter((k) => /^site-draft-/.test(k)));
       check('로그아웃 뒤 다른 글쓰기 탭이 「작성 중」 표식을 다시 쓰지 않음 (다시 로그인해 새 글을 열 때 쓰는 중인 칸으로 오인하지 않게)', alive.length === 0, alive.join());
+      // 다시 로그인한 새 탭이 같은 칸에 표식을 쓴 뒤 로그아웃한 탭이 되살아나거나(뒤로 가기 캐시) 닫혀도, 남의 표식은 지우지 않음
+      const other = await T2.evaluate(() => {
+        const k = document.getElementById('write-form').dataset.draftKey + '-alive';
+        const v = 'othertab:' + Date.now() + ':';
+        localStorage.setItem(k, v);
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+        const afterShow = localStorage.getItem(k);
+        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+        const afterHide = localStorage.getItem(k);
+        localStorage.removeItem(k);
+        return [afterShow === v, afterHide === v];
+      });
+      check('로그아웃한 글쓰기 탭은 다른 탭의 「작성 중」 표식을 지우지 않음 (되살아날 때·닫힐 때)', other[0] && other[1], JSON.stringify(other));
       // 그 탭에서 저장을 누르면: 보내지 않고 알림 (보내면 로그인 화면·오류로 가서 쓰던 글을 되살릴 수 없음)
       let blocked = '';
       T2.once('dialog', (d) => { blocked = d.message(); d.accept(); });

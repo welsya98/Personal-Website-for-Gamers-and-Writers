@@ -44,9 +44,13 @@
       sessionStorage.setItem('draft-new-tok', pageTok);
       form.dataset.draftKey = key;
       var reserved = false;
+      // 지울 때는 표식이 이 화면 것일 때만 (그사이 다른 탭이 이 칸에 쓴 표식은 지우지 않음)
+      var dropMine = function () {
+        if (String(localStorage.getItem(key + '-alive') || '').split(':')[0] === pageTok) localStorage.removeItem(key + '-alive');
+      };
       var beat = function () {
         // 다른 탭에서 로그아웃함: 표식을 다시 쓰지 않음 (다시 로그인해 새 글을 열 때 쓰는 중인 칸으로 오인)
-        if (window.siteDraftsOff) { clearInterval(beatTimer); try { localStorage.removeItem(key + '-alive'); } catch (e) { /* 무시 */ } return; }
+        if (window.siteDraftsOff) { clearInterval(beatTimer); try { dropMine(); } catch (e) { /* 무시 */ } return; }
         try {
           localStorage.setItem(key + '-alive', pageTok + ':' + Date.now() + ':' + (reserved ? '1' : ''));
         } catch (e) { /* 가득 참 */ }
@@ -59,7 +63,7 @@
       });
       window.addEventListener('pagehide', function () {
         clearInterval(beatTimer);
-        if (!reserved) try { localStorage.removeItem(key + '-alive'); } catch (e) { /* 무시 */ }
+        if (!reserved) try { dropMine(); } catch (e) { /* 무시 */ }
       });
       window.addEventListener('pageshow', function (e) {
         if (e.persisted) { reserved = false; beat(); beatTimer = setInterval(beat, 5000); }
