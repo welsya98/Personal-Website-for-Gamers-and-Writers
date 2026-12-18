@@ -228,7 +228,7 @@ async function doDb(s, b) {
     }]);
     // 앞선 시도가 배포 직전에 적은 설치 열쇠 한 줄만 있으면 빈 것으로 봄
     // (정확히: 표는 settings 하나, 줄은 install_key 하나뿐, 뷰·트리거 없음. 빈 표·NULL 키 줄도 남의 것일 수 있어 막음)
-    // 이 도우미의 기록 표가 남아 있으면(배포 전) 열쇠를 적다 만 빈 settings 표도 허용
+    // 이 도우미의 기록 표가 남아 있고 이 사이트의 R2 이름이 적혀 있으면(배포 전) 열쇠를 적다 만 빈 settings 표도 허용
     let keyOnly = false;
     if (tables.length === 1 && tables[0].name === 'settings') {
       const [[o], [st], [own]] = await d1Query(s, c, found.uuid, [
@@ -236,7 +236,12 @@ async function doDb(s, b) {
         { sql: "SELECT COUNT(*) AS n, COUNT(CASE WHEN k = 'install_key' THEN 1 END) AS mine FROM settings" },
         { sql: "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?", params: [STATE_TABLE] },
       ]);
-      keyOnly = o.n === 0 && ((st.n === 1 && st.mine === 1) || (st.n === 0 && own.n === 1));
+      let ownBucket = false;
+      if (o.n === 0 && st.n === 0 && own.n === 1) {
+        const [rows] = await d1Query(s, c, found.uuid, [{ sql: `SELECT v FROM ${STATE_TABLE} WHERE k = 'bucket'` }]);
+        ownBucket = !!(rows && rows[0] && rows[0].v === `${s.script}-images`);
+      }
+      keyOnly = o.n === 0 && ((st.n === 1 && st.mine === 1) || ownBucket);
     }
     if (tables.length && !keyOnly) {
       throw new InstallError(`이름이 같은 D1 데이터베이스(${name})에 이미 내용이 있습니다. 다른 사이트의 데이터일 수 있어 쓰지 않았습니다. 대시보드에서 다른 이름으로 Worker 를 새로 만들어 설치하세요.`);

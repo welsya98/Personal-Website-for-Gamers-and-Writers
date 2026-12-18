@@ -309,20 +309,23 @@ async function startInstaller() {
       check(`같은 이름의 D1 에서 ${label} → 멈춤`, /이미 내용이 있습니다/.test(await msg('#install-msg')), await msg('#install-msg'));
     }
     // 이 도우미의 기록 표(installer_state)가 남아 있으면 열쇠를 적다 만 빈 settings 표는 다시 씀. 남의 줄이 섞여 있으면 여전히 멈춤
+    // (기록 표의 R2 이름이 이 사이트 것이어야 함: 이름만 같은 남의 표, R2 이름을 적기 전의 표는 멈춤)
     for (const [label, extra] of [
       ['settings 표가 비어 있음', {}],
       ['settings 에 열쇠 말고 다른 줄이 있음', { installKey: { v: 'k' }, settingsOther: 1 }],
       ['settings 에 키가 NULL 인 줄만 있음', { settingsNull: 1 }],
+      ['기록 표의 R2 이름이 다르고 settings 표가 비어 있음', { state: { bucket: 'other-images' } }],
+      ['기록 표에 R2 이름이 없고 settings 표가 비어 있음', { state: {} }],
     ]) {
-      // (D1 단계를 지나면 바로 다음 R2 단계에서 멈추도록 남의 R2 를 둠)
-      mock.d1 = [{ uuid: crypto.randomUUID(), name: SCRIPT, tables: ['settings'], state: { bucket: 'x' }, ...extra }];
-      mock.buckets.add(BUCKET);
+      // (D1 단계를 지나면 R2 를 거쳐 파일 올리기 준비에서 멈추게 함)
+      mock.d1 = [{ uuid: crypto.randomUUID(), name: SCRIPT, tables: ['settings'], state: { bucket: BUCKET }, ...extra }];
+      mock.buckets.delete(BUCKET); mock.sessionFail = 1;
       await install();
       const m = await msg('#install-msg');
-      const reused = /사진 저장소\(mysite-images\)가 이미 있습니다/.test(m) && mock.d1.length === 1;
-      check(`기록 표가 남은 같은 이름의 D1 에서 ${label} → ${label === 'settings 표가 비어 있음' ? '다시 씀' : '멈춤'}`, label === 'settings 표가 비어 있음' ? reused : !reused, m);
+      const reused = /거절/.test(m) && !/이미 내용이 있습니다/.test(m) && mock.d1.length === 1;
+      check(`기록 표가 남은 같은 이름의 D1 에서 ${label} → ${label === 'settings 표가 비어 있음' ? '다시 씀' : '멈춤'}`, label === 'settings 표가 비어 있음' ? reused : (!reused && /이미 내용이 있습니다/.test(m)), m);
     }
-    mock.buckets.delete(BUCKET);
+    mock.buckets.delete(BUCKET); mock.sessionFail = 0;
 
     mock.d1 = []; // (이용자가 대시보드에서 그 D1 을 지웠다고 침)
     mock.buckets.add(BUCKET); // 다른 사이트의 R2 가 같은 이름으로 있음
