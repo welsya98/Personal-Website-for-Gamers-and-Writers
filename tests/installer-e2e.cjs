@@ -400,6 +400,25 @@ async function startInstaller() {
       await R.click('#btn-copy').catch(() => {});
       await R.waitForFunction(() => /복사했습니다/.test((document.getElementById('copy-msg') || {}).textContent || ''), null, { timeout: 5000 }).catch(() => {});
       check('…[주소 복사]를 누르면 그 주소가 복사됨', await R.evaluate(() => navigator.clipboard.readText()).catch(() => '') === keyUrl());
+      // 안내대로 같은 창에서 [설치]를 다시 누름 → 같은 열쇠를 다시 쓰고, 보여 준 주소도 그대로
+      const firstKey = mock.d1[0].installKey.v, firstUrl = keyUrl();
+      mock.buckets.delete(BUCKET); mock.deploy = null;
+      R.once('dialog', (dd) => dd.accept());
+      await R.click('#btn-install');
+      check('…같은 창에서 [설치]를 다시 눌러도 주소는 그대로 보임', await R.locator('#key-box').isVisible().catch(() => false)
+        && await R.locator('#key-url').innerText().catch(() => '') === firstUrl
+        && await R.evaluate(() => localStorage.getItem('install-key')) === firstKey);
+      await R.waitForFunction(() => !document.getElementById('install-msg').hidden, null, { timeout: 240000 });
+      check('…다시 시도해도 같은 열쇠를 D1·저장 공간·주소에 씀', !!mock.deploy && mock.d1[0].installKey.v === firstKey
+        && await R.evaluate(() => localStorage.getItem('install-key')) === firstKey
+        && await R.locator('#key-url').innerText().catch(() => '') === firstUrl, await R.locator('#install-msg').innerText());
+      // 그다음 시도는 배포 전에 확실히 실패 → 앞에서 보여 준 주소(여전히 쓸 수 있음)와 창 닫기 경고는 그대로
+      mock.buckets.delete(BUCKET); mock.keyFail = 1; await R.unroute('**/__install/deploy');
+      R.once('dialog', (dd) => dd.accept());
+      await R.click('#btn-install');
+      await R.waitForFunction(() => /거절/.test(document.getElementById('install-msg').textContent), null, { timeout: 240000 });
+      check('…그 뒤 다시 시도가 실패해도 앞의 주소·창 닫기 경고는 남음', await R.locator('#key-box').isVisible().catch(() => false)
+        && await R.locator('#key-url').innerText().catch(() => '') === firstUrl && await guarded(R));
       await R.close();
     }
     // ② 정말 실패한 경우(배포 요청을 다시 보낸 것이 아님) → 주소를 보여 주지 않고 경고도 끔

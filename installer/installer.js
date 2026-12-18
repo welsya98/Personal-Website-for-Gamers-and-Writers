@@ -487,7 +487,7 @@ function page(s, nonce) {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var info = null;   // 연결 확인 결과
-  var busy = false;
+  var busy = false, pageKey = '';
   function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function say(t) { $('status').textContent = t; }
   function showErr(el, msg) { el.textContent = msg; el.hidden = !msg; }
@@ -568,11 +568,12 @@ function page(s, nonce) {
     if (!confirm('설치를 시작할까요?\\n\\n몇 분 걸릴 수 있습니다. 끝날 때까지 이 창을 닫지 마세요.')) return;
     busy = true; $('btn-install').disabled = true; showErr($('install-msg'), '');
     window.addEventListener('beforeunload', guard);
-    var dbId = '', bucket = '', job = null, key = '';
-    crypto.getRandomValues(new Uint8Array(16)).forEach(function (n) { key += (n < 16 ? '0' : '') + n.toString(16); });
+    var dbId = '', bucket = '', job = null;
+    // 이 창에서 [설치]를 다시 눌러도 처음 만든 열쇠를 그대로 씀 (앞 시도가 실제로 배포됐다면 사이트 D1 에는 그 열쇠가 있음)
+    if (!pageKey) crypto.getRandomValues(new Uint8Array(16)).forEach(function (n) { pageKey += (n < 16 ? '0' : '') + n.toString(16); });
+    var key = pageKey;
     // 같은 주소가 곧 사이트가 되므로, /install 이 새로고침·창 닫기 뒤에도 열쇠를 찾게 맡겨 둠 (시크릿 창 등에선 못 씀)
     try { localStorage.setItem('install-key', key); } catch (x) { /* 화면의 주소로 대신 */ }
-    $('key-box').hidden = true;
     say('D1 데이터베이스 준비 중…'); progress(0, 1);
     call('db').then(function (r) {
       dbId = r.dbId;
@@ -623,7 +624,8 @@ function page(s, nonce) {
         showKey();
         return;
       }
-      window.removeEventListener('beforeunload', guard);
+      // 앞 시도에서 보여 준 주소가 있으면 그 주소와 창 닫기 경고는 그대로 둠 (같은 열쇠라 여전히 쓸 수 있음)
+      if ($('key-box').hidden) window.removeEventListener('beforeunload', guard);
       showErr($('install-msg'), '설치하지 못했습니다.\\n' + e.message);
     });
 
