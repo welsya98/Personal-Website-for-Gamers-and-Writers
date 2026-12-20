@@ -204,6 +204,11 @@ async function startInstaller() {
   throw new Error('시험 서버가 뜨지 않았습니다:\n' + log);
 }
 
+// 새 사이트의 관리자 비밀번호 화면(설치 도우미는 이 화면이 열려야 사이트로 바뀐 것으로 봄)
+const SITE_INSTALL = '<h1>설치</h1><form method="post" action="/install" class="stack"><input name="key"><input type="password" name="password"><input type="password" name="password2"></form>';
+const SITE_404 = '<p class="empty">찾는 글이나 페이지가 없습니다.</p>';
+const CF_ERROR = '<!DOCTYPE html><title>Error 1101</title><h1>Worker threw exception</h1>';
+
 (async () => {
   // ---------- Worker 이름 길이 (R2 이름 '이름-images' 가 63자를 넘지 않게 56자까지) — 서버 없이 바로 불러서 확인 ----------
   const mod = (await import(require('url').pathToFileURL(path.join(ROOT, 'installer', 'installer.js')).href)).default;
@@ -358,7 +363,7 @@ async function startInstaller() {
     });
     // 시험 도우미는 실제로 사이트로 바뀌지 않으므로, 배포 뒤에는 "사이트의 응답"을 흉내 냄
     await P.route('**/__install/ping', (route) => (mock.deploy ? route.fulfill({ status: 404, contentType: 'text/html', body: '<p>site</p>' }) : route.continue()));
-    await P.route('**/install', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>설치</h1>' }));
+    await P.route('**/install', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: SITE_INSTALL }));
     await install();
     await P.waitForURL(/\/install#/, { timeout: 15000 }).catch(() => {});
     const ik = mock.d1[0] && mock.d1[0].installKey;
@@ -455,6 +460,85 @@ async function startInstaller() {
         && await R.locator('#key-box').isVisible().catch(() => false) && await R.locator('#key-url').innerText().catch(() => '') === keyUrl()
         && await R.locator('#btn-copy').isVisible().catch(() => false));
       check('…창 닫기 경고는 켜 둠', await guarded(R));
+      await R.close();
+    }
+    // ---------- 5. 사이트로 바뀌었는지 판정 (엉뚱한 응답·대답 없는 요청·다른 버전) ----------
+    check('설치 도우미가 찾는 표시가 실제 사이트의 비밀번호 화면에 있음',
+      ['action="/install"', 'name="password2"'].every((t) => fs.readFileSync(path.join(ROOT, 'site', 'src', 'install.js'), 'utf8').includes(t)));
+    {
+      const page0 = await (await at(SCRIPT)).text();
+      check('설치 도우미 화면에는 비밀번호 화면 표시가 없음', !page0.includes('action="/install"') && !page0.includes('name="password2"'));
+    }
+    mock.keyFail = 0;
+    // 배포 뒤 대답을 흉내 냄: ping·/install 응답을 시나리오마다 바꿈
+    const begin = async (ping, inst, deploy) => {
+      mock.buckets.delete(BUCKET); mock.deploy = null;
+      const R = await ctx.newPage();
+      R.on('pageerror', (e) => errors.push(e.message));
+      await R.route('**/__install/ping', (route) => (mock.deploy ? ping(route) : route.continue()));
+      await R.route('**/install', (route) => inst(route));
+      if (deploy) await R.route('**/__install/deploy', deploy);
+      await R.goto(B + '/');
+      await R.fill('#token', TOKEN);
+      await R.click('#btn-check');
+      await R.waitForSelector('#step-install:not([hidden])');
+      R.once('dialog', (dd) => dd.accept());
+      await R.click('#btn-install');
+      return R;
+    };
+    const done = (R, ms) => R.waitForURL(/\/install#/, { timeout: ms }).then(() => true, () => false);
+    // ⑤-1 배포 뒤 Cloudflare 오류 페이지만 옴 → 완료로 보지 않음, 사이트 화면이 열리면 그때 완료
+    {
+      let ready = false;
+      const R = await begin(
+        (route) => route.fulfill({ status: ready ? 404 : 500, contentType: 'text/html', body: ready ? SITE_404 : CF_ERROR }),
+        (route) => route.fulfill({ status: ready ? 200 : 500, contentType: 'text/html', body: ready ? SITE_INSTALL : CF_ERROR }));
+      await R.waitForFunction(() => /\/install#/.test(location.href) || /사이트가 열리기를 기다리는/.test((document.getElementById('status') || {}).textContent || ''), null, { timeout: 120000 });
+      check('배포 뒤 오류 페이지만 오면 완료로 보지 않음', !(await done(R, 8000)), R.url());
+      ready = true;
+      check('…사이트 비밀번호 화면이 열리면 완료', await done(R, 15000), R.url());
+      await R.close();
+    }
+    // ⑤-2 /install 이 열리지만 비밀번호 화면이 아님(설치 도우미 화면 등) → 완료로 보지 않음
+    {
+      const R = await begin(
+        (route) => route.fulfill({ status: 404, contentType: 'text/html', body: SITE_404 }),
+        (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>개인 홈페이지 설치 도우미</h1>' }));
+      await R.waitForFunction(() => /\/install#/.test(location.href) || /사이트가 열리기를 기다리는/.test((document.getElementById('status') || {}).textContent || ''), null, { timeout: 120000 });
+      check('/install 이 비밀번호 화면이 아니면 완료로 보지 않음', !(await done(R, 8000)), R.url());
+      await R.close();
+    }
+    // ⑤-2b 배포가 퍼지는 사이: ping 은 새 사이트, /install 은 아직 실제 설치 도우미가 받음 → 완료로 보지 않음
+    {
+      // (완료로 보면 /install 로 옮기지만 실제 설치 도우미가 / 로 되돌리므로, 마지막 주소가 아니라 옮기려 했는지를 봄)
+      let moved = false;
+      const R = await begin(
+        (route) => route.fulfill({ status: 404, contentType: 'text/html', body: SITE_404 }),
+        (route) => { if (route.request().isNavigationRequest()) moved = true; return route.continue(); });
+      await R.waitForFunction(() => /사이트가 열리기를 기다리는/.test((document.getElementById('status') || {}).textContent || ''), null, { timeout: 120000 }).catch(() => {});
+      await R.waitForTimeout(8000);
+      check('/install 을 아직 설치 도우미가 받으면 완료로 보지 않음', !moved && /사이트가 열리기를 기다리는/.test(await R.locator('#status').innerText().catch(() => '')), R.url());
+      await R.close();
+    }
+    // ⑤-3 배포 뒤 첫 확인 요청이 대답 없이 걸림 → 10초 뒤 다시 물어 완료
+    {
+      let hung = 0;
+      const R = await begin(
+        (route) => { if (!hung) { hung = 1; return; } return route.fulfill({ status: 404, contentType: 'text/html', body: SITE_404 }); },
+        (route) => route.fulfill({ status: 200, contentType: 'text/html', body: SITE_INSTALL }));
+      check('확인 요청 하나가 대답 없이 걸려도 시간 제한 뒤 다시 물어 완료', await done(R, 150000) && hung === 1, R.url());
+      await R.close();
+    }
+    // ⑤-4 배포 응답이 이번에 고른 버전이 아님 → 사이트가 열려 보여도 완료로 보지 않고 "됐을 수도" 안내·주소
+    {
+      const R = await begin(
+        (route) => route.fulfill({ status: 404, contentType: 'text/html', body: SITE_404 }),
+        (route) => route.fulfill({ status: 200, contentType: 'text/html', body: SITE_INSTALL }),
+        async (route) => { await route.fetch(); return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ deployed: '0.0.1' }) }); });
+      await R.waitForFunction(() => /\/install#/.test(location.href) || !(document.getElementById('install-msg') || { hidden: true }).hidden, null, { timeout: 120000 }).catch(() => {});
+      check('배포 응답의 버전이 다르면 완료로 보지 않고 "됐을 수도" 안내·주소',
+        !/\/install#/.test(R.url()) && /됐을 수도/.test(await R.locator('#install-msg').innerText().catch(() => ''))
+        && await R.locator('#key-url').innerText().catch(() => '') === keyUrl(), R.url());
       await R.close();
     }
     check('브라우저 오류 없음', errors.length === 0, errors.join(' | '));
