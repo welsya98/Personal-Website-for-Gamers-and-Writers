@@ -265,8 +265,9 @@ html:not(.js) #search-toggle { display: none; }
 .lightbox.open { display: block; }
 .lb-stage { position: absolute; inset: 0; display: grid; place-items: center; padding: 48px 56px; overflow: auto; }
 .lb-stage img { max-width: 100%; max-height: calc(100vh - 96px); object-fit: contain; cursor: zoom-in; }
-.lightbox.zoomed .lb-stage { display: block; padding: 0; }
-.lightbox.zoomed .lb-stage img { max-width: none; max-height: none; cursor: zoom-out; }
+/* 확대: 창보다 작으면 가운데, 크면 auto 여백이 0이 되어 왼쪽·위 끝부터 스크롤 */
+.lightbox.zoomed .lb-stage { display: flex; padding: 0; }
+.lightbox.zoomed .lb-stage img { max-width: none; max-height: none; margin: auto; flex: none; cursor: zoom-out; }
 .lightbox button {
   position: absolute;
   z-index: 2;
