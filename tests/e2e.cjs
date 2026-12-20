@@ -1844,6 +1844,50 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     check('크게 보기: 열 때는 본문이 고른 작은 사진, 확대하면 원본, 확대 풀고 넘겼다 오면 다시 작은 사진',
       picked.includes(nameOf(zS)) && z0.includes(nameOf(zS)) && z1.includes(nameOf(zL)) && z2.includes(nameOf(zS)), [picked, z0, z1, z2].join(' | '));
 
+    // 크게 보기 확대 위치: 창보다 작은 사진은 가운데, 큰 쪽은 왼쪽·위 끝부터 끝까지 스크롤, 다시 누르면 원래대로 (PC·휴대폰 크기)
+    // 시험 사진은 작아서, 확대한 뒤 사진 크기만 style 로 바꿔 큰 사진을 흉내 냄
+    const lbPlace = async (P) => {
+      await P.goto(zUrl);
+      const im = P.locator('.entry img').nth(1);
+      await im.evaluate((el) => (el.complete ? 0 : new Promise((r) => { el.onload = r; })));
+      await im.click(); await P.waitForSelector('.lightbox.open');
+      await P.locator('.lightbox img').click();
+      const out = [];
+      for (const [w, h] of [[0, 0], [3000, 100], [100, 3000], [3000, 3000]]) {
+        out.push(await P.evaluate(([w, h]) => {
+          const s = document.querySelector('.lb-stage'), i = s.querySelector('img');
+          i.style.width = w ? w + 'px' : ''; i.style.height = h ? h + 'px' : '';
+          s.scrollTo(0, 0);
+          const sr = s.getBoundingClientRect(), a = i.getBoundingClientRect();
+          const L = a.left - sr.left, T = a.top - sr.top, R = s.clientWidth - (a.right - sr.left), Bt = s.clientHeight - (a.bottom - sr.top);
+          s.scrollTo(s.scrollWidth, s.scrollHeight);
+          const z = i.getBoundingClientRect();
+          const endR = s.clientWidth - (z.right - sr.left), endB = s.clientHeight - (z.bottom - sr.top);
+          const near = (x, y) => Math.abs(x - y) <= 1;
+          const xOk = a.width < s.clientWidth ? L > 0 && near(L, R) : near(L, 0) && near(endR, 0);
+          const yOk = a.height < s.clientHeight ? T > 0 && near(T, Bt) : near(T, 0) && near(endB, 0);
+          i.style.width = ''; i.style.height = '';
+          return xOk && yOk ? 'ok' : `${w}x${h}: L${L} R${R} T${T} B${Bt} endR${endR} endB${endB}`;
+        }, [w, h]));
+      }
+      await P.locator('.lightbox img').click();
+      out.push(await P.evaluate(() => {
+        const box = document.querySelector('.lightbox'), s = box.querySelector('.lb-stage'), i = s.querySelector('img');
+        const sr = s.getBoundingClientRect(), a = i.getBoundingClientRect();
+        const L = a.left - sr.left, R = sr.right - a.right, T = a.top - sr.top, Bt = sr.bottom - a.bottom;
+        return !box.classList.contains('zoomed') && Math.abs(L - R) <= 1 && Math.abs(T - Bt) <= 1 && getComputedStyle(s).display === 'grid' ? 'ok' : `unzoom: L${L} R${R} T${T} B${Bt}`;
+      }));
+      await P.keyboard.press('Escape');
+      return out;
+    };
+    const lbPc = await lbPlace(V);
+    const lbMc = await b.newContext({ viewport: { width: 390, height: 800 }, userAgent: UA });
+    const lbM = await lbMc.newPage(); watch(lbM, 'visitor-mobile');
+    const lbMo = await lbPlace(lbM);
+    await lbMc.close();
+    check('크게 보기 확대: 작은 사진은 가운데, 가로·세로·둘 다 큰 사진은 왼쪽·위부터 끝까지 스크롤, 다시 누르면 원래대로 (PC·휴대폰)',
+      lbPc.every((x) => x === 'ok') && lbMo.every((x) => x === 'ok'), 'PC ' + lbPc.join(',') + ' | 폰 ' + lbMo.join(','));
+
     await A.goto(B + '/list?q=SPOILERSECRET7');
     const hidN = await A.locator('.post-list .post-item').count();
     await A.goto(B + '/list?q=' + encodeURIComponent('스포공개문장'));
