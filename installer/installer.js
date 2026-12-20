@@ -159,9 +159,9 @@ async function cf(s, bearer, path, { method = 'GET', body, headers = {}, need = 
 }
 
 const TOO_LONG = 'Worker 이름이 너무 깁니다. 사진 저장소 이름(이름-images)이 Cloudflare 의 제한(63자)을 넘지 않도록, 대시보드에서 56자 이하의 이름으로 Worker 를 새로 만들어 설치하세요.';
-const P_WORKERS = 'Workers Scripts · 편집';
-const P_D1 = 'D1 · 편집';
-const P_R2 = 'Workers R2 Storage · 편집';
+const P_WORKERS = 'Workers Scripts · Edit';
+const P_D1 = 'D1 · Edit';
+const P_R2 = 'Workers R2 Storage · Edit';
 
 // 복사·붙여넣기 때 딸려 오는 공백과 눈에 안 보이는 글자
 const INVISIBLE = /[\s\u00ad\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g;
@@ -173,7 +173,7 @@ function creds(b, needAccount = true) {
   if (needAccount && !/^[0-9a-f]{32}$/.test(account)) {
     throw new InstallError(/^[0-9a-f]{8}-/.test(account)
       ? '데이터베이스 ID(하이픈이 들어간 36자)가 들어 있습니다. 계정 ID(Account ID, 하이픈 없는 32자)를 넣으세요.'
-      : '계정 ID 는 영문 a~f·숫자 32자입니다. 대시보드의 Workers 및 Pages 화면 오른쪽(좁은 화면에서는 아래쪽) "계정 세부 정보"에서 복사하세요.');
+      : '계정 ID 는 영문 a~f·숫자 32자입니다. 대시보드 왼쪽 메뉴의 ◇ 컴퓨트 → Workers 및 Pages 화면 오른쪽(좁은 화면에서는 아래쪽) "계정 세부 정보"에서 복사하세요.');
   }
   return { token, account };
 }
@@ -458,7 +458,7 @@ function page(s, nonce) {
     <span class="hint">만들어지는 저장소: D1 데이터베이스 <code>${esc(s.script)}</code> · R2 사진 저장소 <code>${esc(s.script)}-images</code></span></div>`
     : s.tooLong ? `<div class="box warn">${esc(TOO_LONG)}</div>`
     : `<div class="box warn">이 화면은 Worker 의 <b>workers.dev 주소</b>(https://이름.계정.workers.dev)로 열어야 설치할 수 있습니다.<br>
-    대시보드에서 코드를 붙여넣고 <b>[배포]</b>를 누른 뒤, <b>[방문]</b> 버튼으로 연 주소인지 확인하세요. (코드 편집 화면 안의 미리 보기에서는 설치하지 마세요)</div>`}
+    대시보드에서 코드를 붙여넣고 <b>[배포]</b>를 누른 뒤, <b>[방문]</b> 버튼으로 연 주소인지 확인하세요. (<b>&lt;/&gt; 코드 편집</b> 화면 오른쪽 미리보기에서는 설치하지 마세요)</div>`}
 
   <section id="step-check">
     <h2>1. 연결 확인</h2>
@@ -468,7 +468,7 @@ function page(s, nonce) {
     <div id="account-box" hidden>
       <label for="account">계정 ID (Account ID)</label>
       <input id="account" autocomplete="off" spellcheck="false" placeholder="하이픈 없는 영문·숫자 32자">
-      <p class="hint">토큰으로 계정을 자동으로 찾지 못했습니다. 대시보드의 <b>Workers 및 Pages</b> 화면 오른쪽(좁은 화면에서는 아래쪽) <b>계정 세부 정보</b>에서 Account ID 를 복사해 넣어 주세요.</p>
+      <p class="hint">토큰으로 계정을 자동으로 찾지 못했습니다. 대시보드 왼쪽 메뉴의 <b>◇ 컴퓨트 → Workers 및 Pages</b> 화면 오른쪽(좁은 화면에서는 아래쪽) <b>계정 세부 정보</b>에서 Account ID 를 복사해 넣어 주세요.</p>
     </div>
     <button type="button" id="btn-check" ${s.script ? '' : 'disabled'}>연결 확인</button>
     <p id="check-msg" class="error" hidden></p>
@@ -528,11 +528,27 @@ function page(s, nonce) {
     });
   }
 
-  // 사이트로 바뀌었는지: 설치 도우미만 대답하는 주소가 사라지면 바뀐 것
+  // 요청 하나에 10초까지만 기다림 (대답 없는 요청 하나에 확인이 멈추지 않게)
+  function get(path) {
+    var ctl = new AbortController();
+    var timer = setTimeout(function () { ctl.abort(); }, 10000);
+    return fetch(path, { cache: 'no-store', signal: ctl.signal }).then(function (r) {
+      return r.text().then(function (t) { return { ok: r.ok, redirected: r.redirected, text: t }; });
+    }).then(function (x) { clearTimeout(timer); return x; }, function (e) { clearTimeout(timer); throw e; });
+  }
+  // 사이트로 바뀌었는지: 설치 도우미의 대답이 사라지고, 새 사이트의 관리자 비밀번호 화면이 실제로 열려야 바뀐 것
+  // (Cloudflare 오류 페이지처럼 엉뚱한 응답은 바뀐 것으로 보지 않음. 이 화면은 D1 이 연결돼야 열림)
   function switched() {
-    return fetch('/__install/ping', { cache: 'no-store' }).then(function (r) {
-      return r.json().then(function (j) { return !(j && j.installer); }, function () { return true; });
-    }, function () { return false; });
+    return get('/__install/ping').then(function (p) {
+      var j = null;
+      try { j = JSON.parse(p.text); } catch (e) { /* 설치 도우미의 대답이 아님 */ }
+      if (j && j.installer) return false;
+      // 넘겨진 응답(설치 도우미, 또는 비밀번호를 이미 정한 사이트는 / 로 넘김)은 바뀐 것으로 보지 않음
+      // 표시 글자는 쪼개 둠: 이 스크립트가 든 설치 도우미 화면에 그대로 나오지 않게
+      return get('/install').then(function (r) {
+        return r.ok && !r.redirected && r.text.indexOf('action="/ins' + 'tall"') >= 0 && r.text.indexOf('name="pass' + 'word2"') >= 0;
+      });
+    }).catch(function () { return false; });
   }
   function waitSwitch(left) {
     return switched().then(function (ok) {
@@ -605,7 +621,10 @@ function page(s, nonce) {
     }).then(function () {
       if (!job.completion) throw new Error('Cloudflare 가 파일 올리기 완료를 확인해 주지 않았습니다. [설치]를 다시 눌러 주세요.');
       say('배포하는 중…');
-      return call('deploy', { version: job.version, completion: job.completion, dbId: dbId, bucket: bucket, key: key }, 3).catch(function (e) {
+      return call('deploy', { version: job.version, completion: job.completion, dbId: dbId, bucket: bucket, key: key }, 3).then(function (r) {
+        // 이번에 고른 버전을 배포했다는 대답이 아니면 결과를 확신할 수 없음
+        if (!r || r.deployed !== job.version) { var e = new Error('deployed'); e.maybe = true; throw e; }
+      }, function (e) {
         // 배포는 됐는데 응답만 끊긴 경우: 다시 보낸 요청이 실패해도 사이트로 바뀌었는지 먼저 확인
         if (!e.resent) throw e;
         return waitSwitch(10).then(function (ok) { if (!ok) { e.maybe = true; throw e; } });
