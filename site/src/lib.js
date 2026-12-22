@@ -10,6 +10,9 @@ export const textToHtml = (s) => h(s).replace(/\r?\n/g, '<br>');
 export const UPLOAD_IMG_RE = /^\/uploads\/\d{4}\/\d{2}\/[\w-]+\.(jpg|png|gif|webp|avif)$/;
 
 // ---------- 사이트 설정 ----------
+// 헤더 높이(px). '' 은 비움: 그림이 있으면 그림 비율대로, 없으면 기본 높이
+export const HEADER_H = { pc: 180, m: 110 };
+export const hdPx = (v) => (/^\d{1,4}$/.test(String(v ?? '').trim()) && +v >= 20 && +v <= 1000 ? +v : '');
 export const TITLE_FONTS = [
   ['pretendard', '프리텐다드 (기본)'],
   ['maruburi', '마루 부리'],
@@ -58,6 +61,13 @@ export async function loadSite(env) {
     titleWave: s.title_wave === '1',
     titleWaveColor: s.title_wave_color === 'text' ? 'text' : 'accent',
     headerCorner: s.header_corner !== '0',
+    headerImage: UPLOAD_IMG_RE.test(s.header_image || '') ? s.header_image : '',
+    headerDarkOn: s.header_dark_on === '1',
+    headerImageDark: UPLOAD_IMG_RE.test(s.header_image_dark || '') ? s.header_image_dark : '',
+    headerHPc: s.header_h_pc == null ? HEADER_H.pc : hdPx(s.header_h_pc),
+    headerHM: s.header_h_m == null ? HEADER_H.m : hdPx(s.header_h_m),
+    headerPos: ['top', 'center', 'bottom'].includes(s.header_pos) ? s.header_pos : 'center',
+    headerFit: s.header_fit === 'orig' ? 'orig' : 'cover',
     categories,
     categoriesRaw: s.categories ?? null,           // 설정 저장 충돌 확인용
     secret: s.secret || null,

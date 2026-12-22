@@ -1,6 +1,6 @@
 // 공통 레이아웃: 헤더(사이트 이름) + 왼쪽 세로 메뉴 + 본문 + 꼬리말
 import { ASSET_VER } from './config.js';
-import { h, mbSubstr, HAND_FONTS } from './lib.js';
+import { h, mbSubstr, HAND_FONTS, HEADER_H } from './lib.js';
 
 // 아이콘: Feather Icons(MIT)·Lucide(ISC) 모양, 라이선스는 THIRD-PARTY-NOTICES.md
 const svg = (d, w = 20) => `<svg viewBox="0 0 24 24" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -17,13 +17,26 @@ export function titleFontClass(f, bold, wave, waveColor) {
   return font + (bold ? ' tb' : '') + (wave ? ` tw${waveColor === 'text' ? ' twc-text' : ''}` : '');
 }
 
-function banner(site) {
-  const corner = site.headerCorner
-    ? `<img class="hd-corner hd-light" src="/assets/header/transparent.png?v=${ASSET_VER}" alt="" decoding="async"><img class="hd-corner hd-dark" src="/assets/header/dark.png?v=${ASSET_VER}" alt="" decoding="async">`
-    : '';
-  return `<div class="site-banner${site.titleAlign !== 'left' ? ` ta-${site.titleAlign}` : ''}${titleFontClass(site.titleFont, site.titleBold, site.titleWave, site.titleWaveColor)}">
-  <a href="/" aria-label="${h(site.title)} 첫 페이지">${corner}<span class="site-title"><span><em>${h(site.title)}</em></span></span></a>
+// mode: '' 라이트·다크 공통 / 'light'·'dark' 그 모드에서만 보임 (숨긴 쪽 그림은 loading="lazy" 로 내려받지 않게)
+function bannerBox(site, img, mode) {
+  const lazy = mode ? ' loading="lazy"' : '';
+  const corner = (m, file) => (mode && mode !== m ? ''
+    : `<img class="hd-corner hd-${m}" src="/assets/header/${file}.png?v=${ASSET_VER}" alt="" decoding="async"${lazy}>`);
+  const pic = img ? `<img class="hd-img" src="${h(img)}" alt="" decoding="async"${lazy || ' fetchpriority="high"'}>`
+    : site.headerCorner ? corner('light', 'transparent') + corner('dark', 'dark') : '';
+  // 기본 높이는 style.css 에 있음
+  const hv = (name, v, def) => { const x = v || (img ? 'auto' : def); return x === def ? '' : `--${name}:${x === 'auto' ? x : x + 'px'};`; };
+  const css = hv('hd-hp', site.headerHPc, HEADER_H.pc) + hv('hd-hm', site.headerHM, HEADER_H.m);
+  return `<div class="site-banner${mode ? ` bn-${mode}` : ''}${img ? ` ${site.headerFit === 'orig' ? 'fit-orig' : `fit-cover pos-${site.headerPos}`}` : ''}${site.titleAlign !== 'left' ? ` ta-${site.titleAlign}` : ''}${titleFontClass(site.titleFont, site.titleBold, site.titleWave, site.titleWaveColor)}"${css ? ` style="${css}"` : ''}>
+  <a href="/" aria-label="${h(site.title)} 첫 페이지">${pic}<span class="site-title"><span><em>${h(site.title)}</em></span></span></a>
 </div>`;
+}
+
+// 그림이 있는 모드는 그림, 없는 모드는 모서리 장식
+function banner(site) {
+  const dark = site.headerDarkOn ? site.headerImageDark : site.headerImage;
+  if (dark === site.headerImage) return bannerBox(site, dark, '');
+  return bannerBox(site, site.headerImage, 'light') + '\n' + bannerBox(site, dark, 'dark');
 }
 
 export function layout(c, o, body) {

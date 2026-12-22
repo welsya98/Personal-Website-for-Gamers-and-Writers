@@ -1,4 +1,4 @@
-/* 설정 화면: 탭, 카테고리 편집, 파비콘, 사이트 이름 글꼴 미리보기 */
+/* 설정 화면: 탭, 카테고리 편집, 파비콘, 헤더 이미지, 사이트 이름 글꼴 미리보기 */
 (function () {
   'use strict';
   var form = document.getElementById('settings-form');
@@ -192,6 +192,11 @@
     if (mv >= 0 && mv < moveSel.options.length) moveSel.selectedIndex = mv;
   }
 
+  var uploading = 0; // 올리는 중이면 저장하지 않음 (파비콘·헤더 이미지)
+  form.addEventListener('submit', function (e) {
+    if (uploading) { e.preventDefault(); alert('이미지를 올리는 중입니다. 끝난 뒤 저장해 주세요.'); }
+  });
+
   // ---------- 파비콘 (가운데 정사각형 → 192×192 PNG) ----------
   var favFile = form.querySelector('[data-fav-file]');
   if (favFile) {
@@ -211,14 +216,10 @@
       favShow('');
       favStatus.textContent = '저장 버튼을 누르면 현재 파비콘이 사라집니다.';
     });
-    var favUploading = 0; // 올리는 중이면 저장하지 않음
-    form.addEventListener('submit', function (e) {
-      if (favUploading) { e.preventDefault(); alert('이미지를 올리는 중입니다. 끝난 뒤 저장해 주세요.'); }
-    });
     favFile.addEventListener('change', async function () {
       var f = favFile.files && favFile.files[0];
       if (!f) return;
-      favUploading++;
+      uploading++;
       favStatus.textContent = '업로드 중';
       try {
         var bmp = await createImageBitmap(f);
@@ -235,8 +236,67 @@
         favStatus.textContent = e.message || '업로드하지 못했습니다.';
       } finally {
         favFile.value = '';
-        favUploading--;
+        uploading--;
       }
+    });
+  }
+
+  // ---------- 헤더 이미지 ----------
+  var hdUps = Array.prototype.slice.call(form.querySelectorAll('[data-hd-up]'));
+  var hdShow = function (up, url) {
+    up.querySelector('input[type="hidden"]').value = url || '';
+    up.querySelector('[data-hd-preview]').hidden = !url;
+    up.querySelector('[data-hd-clear]').hidden = !url;
+    if (url) up.querySelector('[data-hd-img]').src = url;
+  };
+  if (hdUps.length) {
+    var hdHpc = form.querySelector('[data-hd-hpc]');
+    var hdPos = form.querySelector('[data-hd-pos]');
+    var hdFit = form.querySelector('[data-hd-fit]');
+    var hdDarkOn = form.querySelector('[data-hd-dark-on]');
+    var hdLook = function () {
+      hdUps.forEach(function (up) {
+        var im = up.querySelector('[data-hd-img]');
+        im.dataset.height = hdHpc.value.trim() ? '' : 'auto';
+        im.dataset.pos = hdPos.value;
+        im.dataset.fit = hdFit.value;
+      });
+      form.querySelector('[data-hd-pos-row]').hidden = hdFit.value === 'orig';
+      form.querySelector('[data-hd-dark-box]').hidden = !hdDarkOn.checked;
+    };
+    hdHpc.addEventListener('input', hdLook);
+    [hdPos, hdFit, hdDarkOn].forEach(function (el) { el.addEventListener('change', hdLook); });
+    hdUps.forEach(function (up) {
+      var file = up.querySelector('[data-hd-file]');
+      var status = up.querySelector('[data-hd-status]');
+      up.querySelector('[data-hd-clear]').addEventListener('click', function () {
+        hdShow(up, '');
+        status.textContent = '저장 버튼을 누르면 현재 이미지가 사라집니다.';
+      });
+      file.addEventListener('change', async function () {
+        var f = file.files && file.files[0];
+        if (!f) return;
+        uploading++;
+        status.textContent = '업로드 중';
+        try {
+          var bmp = await createImageBitmap(f);
+          var scale = Math.min(1, 2400 / bmp.width);
+          var c = document.createElement('canvas');
+          c.width = Math.round(bmp.width * scale); c.height = Math.max(1, Math.round(bmp.height * scale));
+          var ctx = c.getContext('2d');
+          var alpha = /^image\/(png|webp|gif)$/.test(f.type); // 투명 배경 유지
+          if (!alpha) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
+          ctx.drawImage(bmp, 0, 0, c.width, c.height);
+          hdShow(up, await window.siteUploadCanvas(c, alpha ? 'image/png' : 'image/jpeg', 0.86, alpha ? 'header.png' : 'header.jpg',
+            form.querySelector('input[name="csrf"]').value));
+          status.textContent = '업로드했습니다. 저장 버튼을 눌러야 적용됩니다.';
+        } catch (e) {
+          status.textContent = e.message || '업로드하지 못했습니다.';
+        } finally {
+          file.value = '';
+          uploading--;
+        }
+      });
     });
   }
 
@@ -300,6 +360,7 @@
       }
       window.siteUnsaved.fill(form, d.f || {});
       if (favInput) favShow(favInput.value);
+      hdUps.forEach(function (up) { hdShow(up, up.querySelector('input[type="hidden"]').value); });
     });
   }
 })();

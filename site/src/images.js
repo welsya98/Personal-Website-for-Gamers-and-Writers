@@ -65,11 +65,14 @@ export async function imageVisibility(env, key) {
   return r.n ? 'private' : 'unused';
 }
 
+// 사이트 꾸미기 사진이 든 설정 (공개 여부와 사진 정리가 함께 씀. 한쪽만 빠지면 방문자에게 안 보이거나 지워짐)
+const SITE_IMAGE_KEYS = "'home_html', 'favicon', 'header_image', 'header_image_dark'";
+
 // 사이트 꾸미기 사진이고 그 화면이 방문자에게 보이는지 (프로필 꺼짐·표지 회차가 모두 비공개면 아님)
 async function isSiteImage(env, key) {
   const path = '/uploads/' + key;
   const s = await env.DB.prepare(`SELECT 1 AS x FROM settings
-      WHERE (k IN ('home_html', 'favicon')
+      WHERE (k IN (${SITE_IMAGE_KEYS})
         OR (k = 'profile_data' AND COALESCE((SELECT v FROM settings WHERE k = 'profile_enabled'), '1') = '1'))
       AND instr(v, ?) > 0 LIMIT 1`).bind(path).first();
   if (s) return true;
@@ -91,12 +94,8 @@ export async function findUnusedImages(env, all = null) {
   const used = new Set();
   const { results } = await env.DB.prepare('SELECT DISTINCT key FROM post_images').all();
   for (const r of results) used.add(r.key);
-  const pd = await env.DB.prepare("SELECT v FROM settings WHERE k = 'profile_data'").first();
-  for (const k of extractKeys(pd && pd.v)) used.add(k);
-  const hm = await env.DB.prepare("SELECT v FROM settings WHERE k = 'home_html'").first();
-  for (const k of extractKeys(hm && hm.v)) used.add(k);
-  const fv = await env.DB.prepare("SELECT v FROM settings WHERE k = 'favicon'").first();
-  for (const k of extractKeys(fv && fv.v)) used.add(k);
+  const { results: site } = await env.DB.prepare(`SELECT v FROM settings WHERE k IN ('profile_data', ${SITE_IMAGE_KEYS})`).all();
+  for (const r of site) for (const k of extractKeys(r.v)) used.add(k);
   const { results: covers } = await env.DB.prepare('SELECT cover FROM series_info WHERE cover IS NOT NULL').all();
   for (const r of covers) for (const k of extractKeys(r.cover)) used.add(k);
 

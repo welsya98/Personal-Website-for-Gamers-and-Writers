@@ -3,7 +3,7 @@ import { ASSET_VER } from './config.js';
 import { VERSION } from './version.js';
 import {
   h, errorList, findCat, mbSubstr, randomHex, normColor, colorField, DEFAULT_ACCENT, upsertStmt, countsStaleStmt,
-  TITLE_FONTS, HAND_FONTS, titleFontOf, subTabs, loadSite,
+  TITLE_FONTS, HAND_FONTS, titleFontOf, subTabs, loadSite, hdPx, HEADER_H, UPLOAD_IMG_RE,
 } from './lib.js';
 import { titleFontClass } from './layout.js';
 import { page, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
@@ -26,7 +26,7 @@ async function shownCounts(c) {
 }
 
 const SETTINGS_TABS = [['design', '디자인'], ['profile', '프로필'], ['category', '카테고리'], ['manage', '관리']];
-const DESIGN_SUBS = [['sitename', '사이트 이름'], ['corner', '모서리 장식'], ['favicon', '파비콘'], ['accent', '포인트 색상']];
+const DESIGN_SUBS = [['sitename', '사이트 이름'], ['header', '헤더 이미지'], ['corner', '모서리 장식'], ['favicon', '파비콘'], ['accent', '포인트 색상']];
 const MANAGE_SUBS = [['images', '사진 정리'], ['security', '보안'], ['update', '업데이트']];
 
 const seriesClashMsg = (names) => `옮길 카테고리에 같은 이름의 작품이 있어 실패했습니다: ${names.map((x) => `「${x}」`).join(', ')}`;
@@ -38,6 +38,20 @@ const catsBase = (raw) => {
   return x.toString(16).padStart(8, '0');
 };
 
+function hdUploader(name, url, s, cls) {
+  return `<div class="hd-up" data-hd-up>
+        <input type="hidden" name="${name}" value="${h(url)}">
+        <div class="hd-preview${cls}" data-hd-preview ${url ? '' : 'hidden'}>
+          <img ${url ? `src="${h(url)}" ` : ''}alt="" data-hd-img data-pos="${h(s.headerPos)}" data-height="${s.headerHPc ? '' : 'auto'}" data-fit="${h(s.headerFit)}">
+        </div>
+        <div class="cmt-row">
+          <label class="btn sm">이미지 업로드<input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" data-hd-file hidden></label>
+          <button type="button" class="btn sm danger" data-hd-clear ${url ? '' : 'hidden'}>이미지 삭제</button>
+          <span class="hint" data-hd-status></span>
+        </div>
+      </div>`;
+}
+
 export async function settingsForm(c, form = null, errors = [], saved = false) {
   requireAdmin(c);
   const counts = await shownCounts(c);
@@ -47,6 +61,8 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
     favicon: c.site.favicon,
     titleAlign: c.site.titleAlign, titleFont: c.site.titleFont, titleBold: c.site.titleBold,
     titleWave: c.site.titleWave, titleWaveColor: c.site.titleWaveColor, headerCorner: c.site.headerCorner,
+    headerImage: c.site.headerImage, headerDarkOn: c.site.headerDarkOn, headerImageDark: c.site.headerImageDark,
+    headerHPc: c.site.headerHPc, headerHM: c.site.headerHM, headerPos: c.site.headerPos, headerFit: c.site.headerFit,
     accentColor: c.site.accentColor,
   };
   const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
@@ -125,10 +141,45 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
     </section>
     </div>
 
+    <div class="sub-panel" id="subpanel-header" role="tabpanel" aria-labelledby="sub-header" data-subpanel="header">
+    <section class="set-group" id="header-image">
+      <h2 class="nojs-only">헤더 이미지</h2>
+      <p class="hint">사이트 최상단에 표시되는 이미지입니다. <b>채우기</b>는 가로 폭에 맞추어 이미지를 늘립니다. <b>원본 크기</b>는 늘리지 않고 화면 왼쪽 상단에 붙입니다.</p>
+      ${hdUploader('header_image', s.headerImage, s, '')}
+      <label class="check"><input type="checkbox" name="header_dark_on" value="1" data-hd-dark-on ${s.headerDarkOn ? 'checked' : ''}> 다크 모드에서는 다른 이미지 쓰기</label>
+      <div class="hd-dark-box" data-hd-dark-box ${s.headerDarkOn ? '' : 'hidden'}>
+        <p class="hint">다크 모드에서 기본 헤더 이미지 대신 표시될 이미지입니다.<br>
+          기능을 켠 채로 새로운 이미지를 등록하지 않을 시, 다크 모드에서는 모서리 장식이 표시됩니다. 모서리 장식을 꺼 두면 아무것도 표시되지 않습니다.</p>
+        ${hdUploader('header_image_dark', s.headerImageDark, s, ' dark')}
+      </div>
+      <label>크기
+        <select name="header_fit" data-hd-fit>
+          ${opt('cover', s.headerFit, '채우기 (가로 폭에 맞춤)')}${opt('orig', s.headerFit, '원본 크기 (왼쪽 상단에 붙임)')}
+        </select>
+      </label>
+      <div class="hd-h-row">
+        <label>높이 · PC
+          <span class="px-input"><input type="number" name="header_h_pc" value="${h(s.headerHPc)}" min="20" max="1000" step="1" inputmode="numeric" data-hd-hpc><span>px</span></span>
+        </label>
+        <label>높이 · 모바일
+          <span class="px-input"><input type="number" name="header_h_m" value="${h(s.headerHM)}" min="20" max="1000" step="1" inputmode="numeric"><span>px</span></span>
+        </label>
+      </div>
+      <p class="hint">20~1000 사이의 숫자를 입력해 주세요. 비워 두면 헤더 이미지의 비율 그대로 표시되고, 헤더 이미지가 없을 시 PC ${HEADER_H.pc}px · 모바일 ${HEADER_H.m}px로 설정됩니다.<br>
+        너무 작은 값을 입력 시 사이트 이름이 잘릴 수 있습니다. (PC 70px · 모바일 45px 권장)</p>
+      <label data-hd-pos-row ${s.headerFit === 'orig' ? 'hidden' : ''}>사진 표시 위치 <small>높이에 맞추어 잘릴 때 남길 부분</small>
+        <select name="header_pos" data-hd-pos>
+          ${opt('top', s.headerPos, '위쪽')}${opt('center', s.headerPos, '가운데')}${opt('bottom', s.headerPos, '아래쪽')}
+        </select>
+      </label>
+      <p class="hint">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
+    </section>
+    </div>
+
     <div class="sub-panel" id="subpanel-corner" role="tabpanel" aria-labelledby="sub-corner" data-subpanel="corner">
     <section class="set-group" id="corner">
       <h2 class="nojs-only">모서리 장식</h2>
-      <p class="hint">화면 왼쪽 위 구석에 붙는 접힌 종이 모양 장식입니다. 라이트 모드와 다크 모드에서 각각 어울리는 그림이 나옵니다.</p>
+      <p class="hint">화면 왼쪽 위 구석에 붙는 접힌 종이 모양 장식입니다. 라이트 모드와 다크 모드에서 각각 어울리는 그림이 나옵니다. 헤더 이미지를 등록 시 장식 대신 등록한 이미지가 표시됩니다.</p>
       <label class="check"><input type="checkbox" name="header_corner" value="1" ${s.headerCorner ? 'checked' : ''}> 왼쪽 위 모서리 장식 표시</label>
       <div class="corner-preview" aria-label="모서리 장식 미리보기">
         <span class="corner-box"><img src="/assets/header/transparent.png?v=${ASSET_VER}" alt="" width="100" height="100"><small>라이트 모드</small></span>
@@ -302,6 +353,8 @@ export async function settingsSave(c) {
   }
   if (!cats.length) errors.push('카테고리는 하나 이상 있어야 합니다.');
 
+  const hdIn = (k) => String(f.get(k) ?? '').trim();
+  const hdImage = (k) => (UPLOAD_IMG_RE.test(hdIn(k)) ? hdIn(k) : '');
   const form = {
     title: str('site_title', 60), desc: str('site_desc', 160),
     allLabel: str('all_label', 20) || '전체', profileLabel: str('profile_label', 20) || '프로필',
@@ -315,11 +368,19 @@ export async function settingsSave(c) {
     titleWave: !!f.get('title_wave'),
     titleWaveColor: f.get('title_wave_color') === 'text' ? 'text' : 'accent',
     headerCorner: !!f.get('header_corner'),
+    headerImage: hdImage('header_image'),
+    headerDarkOn: !!f.get('header_dark_on'),
+    headerImageDark: hdImage('header_image_dark'),
+    headerHPc: hdIn('header_h_pc'),
+    headerHM: hdIn('header_h_m'),
+    headerPos: ['top', 'bottom'].includes(hdIn('header_pos')) ? hdIn('header_pos') : 'center',
+    headerFit: hdIn('header_fit') === 'orig' ? 'orig' : 'cover',
     accentColor: normColor(f.get('accent_color')),
     tab: SETTINGS_TABS.some(([k]) => k === f.get('tab')) ? String(f.get('tab')) : 'design',
   };
   if (String(f.get('accent_color') || '').trim() && !form.accentColor)
     errors.push('색상 코드는 #7044C4처럼 HEX 형식으로 입력해 주세요. (# 뒤에 숫자 0~9·영문 A~F 6자리)');
+  if ([form.headerHPc, form.headerHM].some((v) => v && !hdPx(v))) errors.push('헤더 높이는 20~1000 사이의 숫자로 입력해 주세요.');
   if (!form.title) errors.push('사이트 제목을 입력하세요.');
   // 다른 창에서 카테고리가 바뀌었으면 지금 목록으로 다시 고르게 함 (새 카테고리의 글이 옮겨지지 않게)
   const catsStale = f.has('cats_base') && String(f.get('cats_base')) !== catsBase(c.site.categoriesRaw);
@@ -365,6 +426,13 @@ export async function settingsSave(c) {
     upsertStmt(c.env, 'title_wave', form.titleWave ? '1' : '0'),
     upsertStmt(c.env, 'title_wave_color', form.titleWaveColor),
     upsertStmt(c.env, 'header_corner', form.headerCorner ? '1' : '0'),
+    upsertStmt(c.env, 'header_image', form.headerImage),
+    upsertStmt(c.env, 'header_dark_on', form.headerDarkOn ? '1' : '0'),
+    upsertStmt(c.env, 'header_image_dark', form.headerImageDark),
+    upsertStmt(c.env, 'header_h_pc', String(hdPx(form.headerHPc))),
+    upsertStmt(c.env, 'header_h_m', String(hdPx(form.headerHM))),
+    upsertStmt(c.env, 'header_pos', form.headerPos),
+    upsertStmt(c.env, 'header_fit', form.headerFit),
     upsertStmt(c.env, 'accent_color', form.accentColor && form.accentColor !== DEFAULT_ACCENT ? form.accentColor : ''),
   ];
   for (const [oldKey, newKey] of Object.entries(renames)) {

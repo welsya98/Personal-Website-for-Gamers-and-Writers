@@ -1040,6 +1040,149 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await V.goto(B + '/');
   }
 
+  // ---------- 9-4. 헤더 이미지·헤더 높이 ----------
+  {
+    const setHd = (o) => d1("DELETE FROM settings WHERE k LIKE 'header_%';" + (Object.keys(o).length ? ` INSERT INTO settings (k, v) VALUES ${Object.entries(o).map(([k, v]) => `('header_${k}', '${v}')`).join(', ')}` : ''));
+    const step = async (name, fn) => { try { const [ok, detail] = await fn(); check(name, ok, detail); } catch (e) { check(name, false, String(e.message).split('\n')[0]); } };
+    const png = async (w, h, color) => Buffer.from(await V.evaluate(([w, h, color]) => {
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d'); g.fillStyle = color; g.fillRect(0, 0, w, h); return c.toDataURL('image/png').split(',')[1];
+    }, [w, h, color]), 'base64');
+    const hc = await b.newContext({ viewport: { width: 1300, height: 900 }, userAgent: UA }); const H = await hc.newPage(); watch(H, 'header');
+    // 지금 보이는 헤더: 그림(그림·장식·없음), 높이, 이름 색이 흰색인지
+    const look = async (mode, w = 1300) => {
+      await H.setViewportSize({ width: w, height: 900 });
+      await H.emulateMedia({ colorScheme: mode });
+      await H.goto(B + '/list', { waitUntil: 'load' });
+      return H.evaluate(async () => {
+        const seen = (e) => e.getClientRects().length > 0;
+        const boxes = [...document.querySelectorAll('.site-banner')].filter(seen);
+        const imgs = [...boxes[0].querySelectorAll('img')].filter(seen);
+        await Promise.all(imgs.map((i) => i.decode().catch(() => {})));
+        return { n: boxes.length, img: imgs.map((i) => new URL(i.src).pathname).join(), h: Math.round(boxes[0].getBoundingClientRect().height),
+          white: getComputedStyle(boxes[0].querySelector('.site-title span')).color === 'rgb(255, 255, 255)', dark: getComputedStyle(document.body).backgroundColor };
+      });
+    };
+    const CL = '/assets/header/transparent.png', CD = '/assets/header/dark.png';
+
+    await step('헤더: 설정을 건드리지 않은 사이트는 모서리 장식 그대로, 높이 PC 180·휴대폰 110', async () => {
+      setHd({});
+      const r = [await look('light'), await look('dark'), await look('light', 390)];
+      const html = await (await V.request.get(B + '/list')).text();
+      return [r.map((x) => x.img + x.h).join() === [CL + 180, CD + 180, CL + 110].join() && /<div class="site-banner[^"]*">/.test(html), JSON.stringify(r)];
+    });
+    await step('헤더: 그림 없이 높이를 비워도 PC 180·휴대폰 110, 장식을 껐으면 비어 있음', async () => {
+      setHd({ h_pc: '', h_m: '', corner: '0' });
+      const r = [await look('light'), await look('dark'), await look('light', 390)];
+      return [r.map((x) => x.img + x.h).join() === '180,180,110', JSON.stringify(r)];
+    });
+
+    // 설정 화면에서 실제로 올리고 저장
+    let IA = '', IB = '';
+    A.setDefaultTimeout(8000);
+    await step('헤더 이미지: 설정에서 라이트·다크 그림을 올려 저장하면 방문자에게 보임', async () => {
+      setHd({});
+      await A.goto(B + '/settings#design');
+      await A.click('#sub-header');
+      const ups = A.locator('[data-hd-up]');
+      const put = async (i, buffer) => {
+        await ups.nth(i).locator('[data-hd-file]').setInputFiles({ name: 'h.png', mimeType: 'image/png', buffer });
+        await A.waitForFunction((i) => /업로드했습니다/.test(document.querySelectorAll('[data-hd-status]')[i].textContent), i);
+      };
+      const boxHidden = await A.locator('[data-hd-dark-box]').isHidden();
+      await put(0, await png(1200, 400, '#c03030'));
+      await A.check('[data-hd-dark-on]');
+      await put(1, await png(1200, 400, '#3030c0'));
+      const h0 = [await A.inputValue('input[name=header_h_pc]'), await A.inputValue('input[name=header_h_m]')].join();
+      await Promise.all([A.waitForNavigation(), A.click('[data-save-actions] button[type=submit]')]);
+      const s = Object.fromEntries(JSON.parse(d1("SELECT k, v FROM settings WHERE k LIKE 'header_%'"))[0].results.map((x) => [x.k, x.v]));
+      IA = s.header_image; IB = s.header_image_dark;
+      const got = [(await V.request.get(B + IA)).status(), (await V.request.get(B + IB)).status()];
+      const l = await look('light'), d = await look('dark');
+      return [boxHidden && h0 === '180,110' && IA !== IB && got.join() === '200,200' && l.img === IA && d.img === IB && l.h === 180 && l.white && d.white, JSON.stringify([h0, got, l, d])];
+    });
+
+    const NO = '/uploads/2026/01/01000000_0000000000.png';
+    const X = IA || NO, Y = IB || NO.replace('01000000', '02000000');
+    for (const [name, o, l, d, lw, dw] of [
+      ['다른 이미지 쓰기를 끄면 다크용을 올렸어도 둘 다 A', { image: X, image_dark: Y, dark_on: '0' }, X, X, true, true],
+      ['켰지만 다크용이 비면 라이트 A·다크 장식', { image: X, dark_on: '1' }, X, CD, true, false],
+      ['켜고 다크용만 올리면 라이트 장식·다크 B', { image_dark: Y, dark_on: '1' }, CL, Y, false, true],
+      ['다크용이 비고 장식을 껐으면 다크는 비어 있음', { image: X, dark_on: '1', corner: '0' }, X, '', true, false],
+      ['원본 크기면 이름 색은 그대로', { image: X, fit: 'orig' }, X, X, false, false],
+    ]) {
+      await step(`헤더 이미지: ${name}`, async () => {
+        setHd(o);
+        const a = await look('light'), z = await look('dark');
+        // 화면의 다크 모드 버튼으로 바꿔도 같음
+        await H.emulateMedia({ colorScheme: 'light' });
+        await H.evaluate(() => localStorage.setItem('theme', 'dark'));
+        const t = await look('light');
+        await H.evaluate(() => localStorage.removeItem('theme'));
+        return [a.n === 1 && z.n === 1 && a.img === l && z.img === d && t.img === d && a.white === lw && z.white === dw && t.white === dw && a.dark !== z.dark, JSON.stringify([a, z, t])];
+      });
+    }
+
+    await step('헤더 높이: 그림이 있고 비우면 그림 비율대로, 장식이 나오는 모드는 기본 높이', async () => {
+      setHd({ image: X, dark_on: '1', h_pc: '', h_m: '' });
+      const r = [await look('light'), await look('light', 390), await look('dark'), await look('dark', 390)].map((x) => x.h);
+      setHd({ image: X, h_pc: '300', h_m: '90' });
+      const f = [await look('light'), await look('light', 390)].map((x) => x.h);
+      return [r.join() === '433,130,180,110' && f.join() === '300,90', JSON.stringify([r, f])];
+    });
+
+    // 낮은 헤더: 장식·큰 원본 그림이 본문을 덮거나 클릭을 가로채지 않음
+    for (const [name, o] of [['모서리 장식', {}], ['원본 크기의 큰 그림', { image: X, fit: 'orig' }]]) {
+      await step(`헤더 높이 20px: ${name}이 헤더 밖으로 나가지 않음`, async () => {
+        setHd({ ...o, h_pc: '20', h_m: '20' });
+        const out = [];
+        for (const w of [1300, 390]) {
+          const r = await look('light', w);
+          const over = await H.evaluate(() => [25, 60, 95].some((y) => { const e = document.elementFromPoint(30, y); return !!e && !!e.closest('.site-banner'); }));
+          out.push([r.h, over, !!r.img]);
+        }
+        return [out.every(([h, over, img]) => h === 20 && !over && img), JSON.stringify(out)];
+      });
+    }
+
+    await step('헤더 높이: 범위 밖이거나 숫자가 아니면 서버도 저장하지 않음', async () => {
+      setHd({ h_pc: '200', h_m: '100' });
+      const out = [];
+      for (const v of ['19', '1001', 'abc', '-50', '20.5', '100;color:red']) {
+        await A.goto(B + '/settings#design');
+        out.push(await A.evaluate(async (v) => {
+          const f = new FormData(document.getElementById('settings-form')); f.set('header_h_pc', v);
+          return (await (await fetch('/settings', { method: 'POST', body: f })).text()).includes('헤더 높이는 20~1000');
+        }, v));
+      }
+      const now = JSON.parse(d1("SELECT v FROM settings WHERE k = 'header_h_pc'"))[0].results[0].v;
+      return [out.every(Boolean) && now === '200', JSON.stringify([out, now])];
+    });
+
+    await step('헤더 이미지: 로그인이 끊긴 채 저장해도 다시 로그인하면 올린 그림·설정이 되살아남', async () => {
+      setHd({});
+      const dc = await b.newContext({ userAgent: UA }); const D = await dc.newPage(); D.setDefaultTimeout(8000);
+      try {
+        const login = async () => { await D.fill('input[name=password]', PW); await Promise.all([D.waitForNavigation(), D.click('button[type=submit]')]); };
+        await D.goto(B + '/login'); await login();
+        await D.goto(B + '/settings#design'); await D.click('#sub-header');
+        await D.locator('[data-hd-file]').first().setInputFiles({ name: 'h.png', mimeType: 'image/png', buffer: await png(300, 100, '#30a030') });
+        await D.waitForFunction(() => /업로드했습니다/.test(document.querySelector('[data-hd-status]').textContent));
+        await D.selectOption('[data-hd-fit]', 'orig'); await D.check('[data-hd-dark-on]');
+        const v0 = await D.inputValue('input[name=header_image]');
+        await dc.clearCookies();
+        await Promise.all([D.waitForNavigation(), D.click('[data-save-actions] button[type=submit]')]);
+        await login(); await D.waitForTimeout(300);
+        const s = await D.evaluate(() => [document.querySelector('input[name=header_image]').value, !document.querySelector('[data-hd-preview]').hidden, document.querySelector('[data-hd-fit]').value, !document.querySelector('[data-hd-dark-box]').hidden, getComputedStyle(document.querySelector('[data-hd-pos-row]')).display]);
+        return [v0 && s.join() === [v0, true, 'orig', true, 'none'].join(), JSON.stringify(s)];
+      } finally { await dc.close(); }
+    });
+
+    A.setDefaultTimeout(30000);
+    setHd({});
+    await hc.close();
+  }
+
   // ---------- 10. 글 삭제 ----------
   await A.goto(B + '/post?id=' + privId);
   A.once('dialog', (d) => d.accept());

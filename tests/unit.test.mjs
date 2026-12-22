@@ -1060,7 +1060,7 @@ async function cleanSetup(files) {
     const { cleanImages } = await import('../site/src/settings.js');
     return (await cleanImages(await ctx(new Request('https://a.example/settings/images' + q, { headers: ua ? { 'User-Agent': ua } : {} })))).text();
   };
-  return { store, deleted, use, post, postOld, get, hooks, db: DB.raw };
+  return { env, store, deleted, use, post, postOld, get, hooks, db: DB.raw };
 }
 
 test('사진 정리: 프로필·첫 화면·파비콘·표지에 쓰인 사진은 목록에 안 나옴', async () => {
@@ -1073,6 +1073,18 @@ test('사진 정리: 프로필·첫 화면·파비콘·표지에 쓰인 사진�
   s.db.prepare('INSERT INTO series_info (category, name, cover) VALUES (?, ?, ?)').run('c', 's', `/uploads/${k(4)}.jpg`);
   const listed = [...(await s.get()).matchAll(/name="pick" value="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(listed, [k(5)]);
+});
+
+test('헤더 이미지(라이트·다크): 방문자에게 공개되고, 3일이 지나도 사진 정리 목록에 안 나옴', async () => {
+  const { imageVisibility } = await import('../site/src/images.js');
+  const k = (d) => `2026/01/0${d}000000_aaaaabbbbb`;
+  const s = await cleanSetup([1, 2, 3].map((d) => k(d) + '.png'));
+  const set = (key, v) => s.db.prepare('INSERT INTO settings (k, v) VALUES (?, ?)').run(key, v);
+  set('header_image', `/uploads/${k(1)}.png`);
+  set('header_image_dark', `/uploads/${k(2)}.png`);
+  const listed = [...(await s.get()).matchAll(/name="pick" value="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(listed, [k(3)]);
+  assert.deepEqual(await Promise.all([1, 2, 3].map((d) => imageVisibility(s.env, k(d) + '.png'))), ['public', 'public', 'unused']);
 });
 
 test('사진 정리: 지우기 양식은 v1.5.2가 모르는 주소로 보내고, 옛 주소로 온 요청은 고른 것이 있어도 안 지움', async () => {
