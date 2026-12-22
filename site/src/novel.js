@@ -30,6 +30,7 @@ export async function nextEpisode(env, cat, series, exceptId = 0) {
   return (r && r.m ? r.m : 0) + 1;
 }
 
+const TOC_PER_PAGE = 30; // 목차 한 페이지의 회차 수
 const seriesUrl = (cat, name) => `/?cat=${encodeURIComponent(cat)}&series=${encodeURIComponent(name)}`;
 const num = (n) => Number(n || 0).toLocaleString('ko-KR');
 
@@ -100,7 +101,24 @@ export async function seriesPage(c, cat, series) {
   const total = eps.reduce((a, e) => a + (e.char_count || 0), 0);
   const first = eps[0];
 
-  const toc = eps.map((e) => `<li><a href="/post?id=${e.id}" data-ep="${e.id}">
+  // 목차는 TOC_PER_PAGE 화씩 나눔. 없는 페이지면 마지막 페이지
+  const pages = Math.ceil(eps.length / TOC_PER_PAGE);
+  const pageNo = Math.min(pages, Math.max(1, parseInt(c.url.searchParams.get('page'), 10) || 1));
+  const shown = eps.slice((pageNo - 1) * TOC_PER_PAGE, pageNo * TOC_PER_PAGE);
+  let paging = '';
+  if (pages > 1) {
+    const link = (n) => seriesUrl(cat, series) + (n > 1 ? `&page=${n}` : '');
+    let start = Math.max(1, pageNo - 2);
+    const end = Math.min(pages, start + 4);
+    start = Math.max(1, end - 4);
+    paging = '\n  <nav class="paging nv-paging" aria-label="페이지">';
+    if (pageNo > 1) paging += `<a class="prev" href="${h(link(pageNo - 1))}">‹ 이전</a>`;
+    for (let n = start; n <= end; n++) paging += `<a href="${h(link(n))}" class="${n === pageNo ? 'on' : ''}">${n}</a>`;
+    if (pageNo < pages) paging += `<a class="next" href="${h(link(pageNo + 1))}">다음 ›</a>`;
+    paging += '</nav>';
+  }
+
+  const toc = shown.map((e) => `<li><a href="/post?id=${e.id}" data-ep="${e.id}">
       <span class="nv-ep-title">${e.is_private ? '🔒 ' : ''}${h(e.title)}</span>
       <span class="nv-ep-meta"><span class="nv-m-last"></span><span class="nv-m-date">${h(fmtDate(e.created_at, false))}</span><span>${num(e.char_count)}자</span><span>Hit ${num(e.views)}</span></span>
     </a></li>`).join('');
@@ -109,7 +127,8 @@ export async function seriesPage(c, cat, series) {
       <a href="/series/edit?cat=${h(encodeURIComponent(cat))}&amp;series=${h(encodeURIComponent(series))}">작품 정보 편집</a> ·
       <a href="/write?cat=${h(encodeURIComponent(cat))}&amp;series=${h(encodeURIComponent(series))}">다음 화 쓰기</a></p>` : '';
 
-  const body = `<div class="nv-series" data-series-key="${h(cat + '|' + series)}">
+  // 이어서 읽기: 다른 페이지 회차여도 뜨게 전체 회차 번호를 넣어 둠
+  const body = `<div class="nv-series" data-series-key="${h(cat + '|' + series)}" data-eps="${eps.map((e) => e.id).join(',')}">
   <header class="nv-hero">
     ${coverHtml(i, series, 'nv-hero-cover')}
     <div class="nv-hero-txt">
@@ -124,7 +143,7 @@ export async function seriesPage(c, cat, series) {
     </div>
   </header>
   <h2 class="nv-toc-h">목차</h2>
-  <ol class="nv-toc">${toc}</ol>
+  <ol class="nv-toc">${toc}</ol>${paging}
 </div>`;
 
   return page(c, {
@@ -140,6 +159,7 @@ export async function episodeParts(c, post) {
   const series = post.series || '';
   let prev = null;
   let next = null;
+  let tocPage = 1; // 이 회차가 있는 목차 페이지
   if (series) {
     const ep = post.episode ?? 0;
     // 번호 없는 화는 0화로 (NULL 은 < 비교에서 빠져 건너뛰어짐)
@@ -152,9 +172,14 @@ export async function episodeParts(c, post) {
         AND (${e} > ? OR (${e} = ? AND (created_at > ? OR (created_at = ? AND id > ?))))
         ORDER BY ${e} ASC, created_at ASC, id ASC LIMIT 1`)
       .bind(post.category, series, ep, ep, post.created_at, post.created_at, post.id).first();
+    // 목차와 같은 순서로 앞의 화를 셈
+    const before = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM posts WHERE category = ? AND series = ? ${vis}
+        AND (${e} < ? OR (${e} = ? AND (created_at < ? OR (created_at = ? AND id < ?))))`)
+      .bind(post.category, series, ep, ep, post.created_at, post.created_at, post.id).first();
+    tocPage = Math.floor(before.n / TOC_PER_PAGE) + 1;
   }
   const chars = post.char_count ?? countChars(post.content);
-  const tocUrl = series ? seriesUrl(post.category, series) : `/?cat=${encodeURIComponent(post.category)}`;
+  const tocUrl = series ? seriesUrl(post.category, series) + (tocPage > 1 ? `&page=${tocPage}` : '') : `/?cat=${encodeURIComponent(post.category)}`;
   const epLabel = post.episode != null ? `${post.episode}화` : '';
 
   const head = `<p class="nv-crumb"><a href="/?cat=${h(encodeURIComponent(post.category))}">${h(categoryName(c.site, post.category))}</a>${series ? ` › <a href="${h(tocUrl)}">${h(series)}</a>` : ''}</p>`;

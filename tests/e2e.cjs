@@ -919,6 +919,127 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   await Promise.all([A.waitForNavigation(), A.click('#series-form button[type=submit]')]);
   check('작품명 합치기: 회차는 모이고 원래 작품 정보(완결) 유지', await A.locator('.nv-toc li').count() === 3 && (await text(A, '.nv-hero-meta .nv-status')) === '완결' && !(await A.content()).includes('외전 줄거리'));
 
+  // ---------- 9-3. 소설 목차 페이지 나누기 (30화씩). 시험 작품은 여기서만 만들고 끝나면 지움 ----------
+  {
+    const SPECIAL = `A&B #1 "큰" '작은' 한글 100%`;
+    const q1 = (s) => `'${String(s).replace(/'/g, "''")}'`;
+    const cols = '(category, title, content, is_private, created_at, updated_at, series, episode, char_count)';
+    const make = (name, n, priv = '0') => `INSERT INTO posts ${cols} WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < ${n})
+      SELECT ${q1(NOVEL)}, i || '화', '<p>x</p>', ${priv}, '2026-01-01 00:00:00', '2026-01-01 00:00:00', ${q1(name)}, i, 1000 FROM k;`;
+    // 번호 없음·겹침·작성 시각 같음이 섞인 작품: 넣는 순서(id)를 화수·시각 순서와 어긋나게
+    const odd = Array.from({ length: 65 }, (_, i) => { const m = (i * 37) % 65; return [m < 8 ? null : Math.floor(m / 3), `2026-01-0${1 + (m % 3 === 0 ? 1 : 0)} 00:00:00`]; });
+    d1([30, 31, 60, 61].map((n) => make('쪽 시험 ' + n, n)).join('') + make('쪽 비공개', 45, 'i <= 5') + make(SPECIAL, 31) + make('쪽 많음', 200)
+      + `INSERT INTO posts ${cols} VALUES ` + odd.map(([ep, at], i) => `(${q1(NOVEL)}, '뒤섞임 ${i}', '<p>x</p>', 0, '${at}', '${at}', '쪽 뒤섞임', ${ep}, 1000)`).join(',') + ';');
+    const rows = JSON.parse(d1(`SELECT id, series, episode, created_at, is_private FROM posts WHERE series LIKE '쪽 %' OR series = ${q1(SPECIAL)} ORDER BY id`))[0].results;
+    const idOf = (name, ep) => rows.find((x) => x.series === name && x.episode === ep).id;
+    const url = (name, pg) => `/?cat=${NOVEL}&series=${encodeURIComponent(name)}` + (pg === undefined ? '' : `&page=${pg}`);
+    const get = async (P, u) => (await P.request.get(B + u, { headers: { 'CF-Connecting-IP': '198.51.100.77' } })).text();
+    const listed = (html) => [...html.matchAll(/data-ep="(\d+)"/g)].map((m) => Number(m[1]));
+    const onPage = (html) => ((html.match(/<nav class="paging nv-paging"[\s\S]*?<\/nav>/) || [''])[0].match(/class="on">(\d+)</) || [])[1] || '없음';
+    const epsAttr = (html) => ((html.match(/data-eps="([^"]*)"/) || [])[1] || '').split(',').filter(Boolean).map(Number);
+    const tocHref = (html) => ((html.match(/class="nv-toc-btn" href="([^"]*)"/) || [])[1] || '').replace(/&amp;/g, '&');
+    const crumbHref = (html) => ((html.match(/ › <a href="([^"]*)"/) || [])[1] || '').replace(/&amp;/g, '&');
+
+    for (const [n, want] of [[30, [30]], [31, [30, 1]], [60, [30, 30]], [61, [30, 30, 1]]]) {
+      const name = '쪽 시험 ' + n;
+      const got = [];
+      for (let p = 1; p <= want.length; p++) got.push(await get(V, url(name, p)));
+      const all = got.flatMap(listed);
+      const wantIds = rows.filter((x) => x.series === name).sort((a, b) => a.episode - b.episode).map((x) => x.id);
+      const pager = got[0].includes('nv-paging');
+      check(`소설 목차 ${n}화: ${want.join('+')}줄로 나뉘고 빠지거나 겹치는 화가 없음${n === 30 ? ' (페이저 없음)' : ''}`,
+        got.map((x) => listed(x).length).join() === want.join() && all.join() === wantIds.join() && pager === (n > 30)
+        && got.every((x) => x.includes(`총 ${n}화 · 공백 포함 ${(n * 1000).toLocaleString('ko-KR')}자`) && x.includes(`href="/post?id=${wantIds[0]}">처음부터 읽기`)),
+        got.map((x) => listed(x).length).join('+'));
+    }
+
+    const bad = [];
+    for (const [v, want] of [['0', '1'], ['-1', '1'], ['abc', '1'], ['', '1'], ['99', '3'], ['2', '2']]) {
+      const g = onPage(await get(V, url('쪽 시험 61', v)));
+      if (g !== want) bad.push(`${v || '빈 값'}→${g}`);
+    }
+    check('소설 목차: 페이지 값 0·-1·abc·빈 값은 1페이지, 99는 마지막 페이지', bad.length === 0, bad.join(' '));
+
+    const pagerOf = async (pg) => { await V.goto(B + url('쪽 많음', pg)); return V.$$eval('.nv-paging a', (x) => x.map((e) => (e.classList.contains('on') ? `[${e.textContent}]` : e.textContent)).join(' ')); };
+    const pagers = [await pagerOf(), await pagerOf(4), await pagerOf(7)];
+    check('소설 목차: 번호는 5개씩, 처음·끝에서는 이전·다음이 없음',
+      pagers.join(' / ') === '[1] 2 3 4 5 다음 › / ‹ 이전 2 3 [4] 5 6 다음 › / ‹ 이전 3 4 5 6 [7]', pagers.join(' / '));
+
+    // 이어서 읽기: 2페이지 회차(45화)를 읽은 뒤
+    const LONG = '쪽 시험 61', key = `nv:${NOVEL}|${LONG}`, e45 = idOf(LONG, 45);
+    await V.goto(B + '/post?id=' + e45);
+    const state = async (pg) => { await V.goto(B + url(LONG, pg)); return V.evaluate(() => { const b = document.querySelector('[data-continue]'); return [b.hidden ? '숨김' : b.getAttribute('href'), [...document.querySelectorAll('.nv-toc a')].filter((a) => a.querySelector('.nv-m-last').textContent === '읽던 곳' && a.classList.contains('last-read')).map((a) => a.dataset.ep).join()]; }); };
+    const c1 = await state(), c2 = await state(2);
+    await V.evaluate(([k, id]) => localStorage.setItem(k, JSON.stringify({ id, title: '지워진 화' })), [key, '99999999']);
+    const c3 = await state();
+    await V.evaluate((k) => localStorage.removeItem(k), key);
+    check('소설 이어서 읽기: 다른 페이지 회차여도 뜨고, 「읽던 곳」은 그 회차가 있는 페이지에서만, 지워진 회차면 안 뜸',
+      c1.join('|') === `/post?id=${e45}|` && c2.join('|') === `/post?id=${e45}|${e45}` && c3.join('|') === '숨김|', JSON.stringify([c1, c2, c3]));
+
+    // 회차 안 「목차」·맨 위 작품명 → 그 화가 있는 페이지
+    const links = [];
+    for (const ep of [1, 30, 31, 45, 60, 61]) {
+      const id = idOf(LONG, ep), html = await get(V, '/post?id=' + id);
+      const href = tocHref(html), want = url(LONG, ep > 60 ? 3 : ep > 30 ? 2 : undefined);
+      if (href !== want || crumbHref(html) !== want || !listed(await get(V, href || '/')).includes(id)) links.push(`${ep}화→${href}`);
+    }
+    check('소설 회차: 「목차」와 맨 위 작품명이 그 화가 있는 페이지로 (1·30·31·45·60·61화)', links.length === 0, links.join(' '));
+
+    // 앞쪽 1~5화가 비공개: 33화는 방문자에게 28번째(1페이지), 관리자에게 33번째(2페이지)
+    {
+      const P = '쪽 비공개', id = idOf(P, 33), secret = rows.filter((x) => x.series === P && x.is_private).map((x) => x.id);
+      const vh = tocHref(await get(V, '/post?id=' + id)), ah = tocHref(await get(A, '/post?id=' + id));
+      const v1 = await get(V, url(P)), v2 = await get(V, url(P, 2)), a1 = await get(A, url(P)), a2 = await get(A, url(P, 2));
+      const leak = secret.filter((s) => [v1, v2].some((x) => epsAttr(x).includes(s) || new RegExp(`(post\\?id=|data-ep=")${s}\\b`).test(x)));
+      check('소설 목차: 비공개 회차가 섞이면 방문자·관리자 페이지가 각각 맞고, 방문자 화면에 비공개 회차 번호가 없음',
+        vh === url(P) && ah === url(P, 2) && listed(v1).includes(id) && listed(a2).includes(id)
+        && [v1, v2, a1, a2].map((x) => listed(x).length).join() === '30,10,30,15' && epsAttr(v1).length === 40 && epsAttr(a1).length === 45 && leak.length === 0,
+        JSON.stringify([vh.slice(-7), ah.slice(-7), [v1, v2, a1, a2].map((x) => listed(x).length), epsAttr(v1).length, epsAttr(a1).length, leak]));
+    }
+
+    // 번호 없음·겹침·같은 시각
+    {
+      const O = '쪽 뒤섞임';
+      const want = rows.filter((x) => x.series === O).sort((a, b) => (a.episode ?? 0) - (b.episode ?? 0) || (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0) || a.id - b.id).map((x) => x.id);
+      const pagesHtml = [await get(V, url(O)), await get(V, url(O, 2)), await get(V, url(O, 3))];
+      const wrong = [];
+      for (const [i, id] of want.entries()) {
+        const p = Math.floor(i / 30) + 1;
+        if (tocHref(await get(V, '/post?id=' + id)) !== url(O, p > 1 ? p : undefined)) wrong.push(id);
+      }
+      check('소설 목차: 번호가 없거나 겹치거나 작성 시각이 같아도 순서와 「목차」가 가는 페이지가 맞음 (65화 모두)',
+        pagesHtml.flatMap(listed).join() === want.join() && wrong.length === 0, `어긋난 화 ${wrong.length}`);
+    }
+
+    // 작품명에 특수 문자
+    await V.goto(B + url(SPECIAL));
+    const nextA = V.locator('.nv-paging a.next');
+    if (await nextA.count()) await Promise.all([V.waitForNavigation(), nextA.click()]);
+    const sp = await V.evaluate(() => [document.querySelector('.nv-hero h1').textContent, document.querySelectorAll('.nv-toc a').length, (document.querySelector('.nv-paging a.on') || {}).textContent, (document.querySelector('.nv-paging a.prev') || { getAttribute: () => '' }).getAttribute('href')]);
+    check('소설 목차: 작품명에 & # 따옴표 % 한글이 있어도 페이저로 넘어가고, 1페이지 주소에는 page 가 없음', sp[0] === SPECIAL && sp[1] === 1 && sp[2] === '2' && sp[3] === url(SPECIAL), JSON.stringify(sp));
+
+    // 모양: 동그라미 배경 없음·포인트 색 (라이트·다크), 375px 에서 옆으로 넘치지 않음. 글 목록 페이저는 그대로
+    {
+      const look = [];
+      for (const colorScheme of ['light', 'dark']) {
+        const mc = await b.newContext({ viewport: { width: 375, height: 812 }, userAgent: UA, colorScheme }); const M = await mc.newPage(); watch(M, 'toc-' + colorScheme);
+        await M.goto(B + url('쪽 많음', 4));
+        look.push(await M.evaluate(() => {
+          const on = document.querySelector('.nv-paging a.on'); if (!on) return '페이저 없음';
+          const s = getComputedStyle(on), t = document.createElement('i'); t.style.color = 'var(--accent)'; on.parentNode.appendChild(t);
+          return [s.backgroundColor === 'rgba(0, 0, 0, 0)', s.color === getComputedStyle(t).color, Number(s.fontWeight) >= 700, document.documentElement.scrollWidth <= innerWidth].join();
+        }));
+        await M.goto(B + '/list');
+        look.push(await M.evaluate(() => { const on = document.querySelector('.paging a.on'); return on ? String(getComputedStyle(on).backgroundColor !== 'rgba(0, 0, 0, 0)') : '글 목록 페이저 없음'; }));
+        await mc.close();
+      }
+      check('소설 목차 페이저 모양: 배경 없이 굵은 포인트 색 (라이트·다크), 375px 에서 넘치지 않음, 글 목록 페이저는 그대로', look.join(' ') === 'true,true,true,true true true,true,true,true true', look.join(' '));
+    }
+
+    d1(`DELETE FROM posts WHERE series LIKE '쪽 %' OR series = ${q1(SPECIAL)}; DELETE FROM settings WHERE k = 'post_counts'`);
+    await V.goto(B + '/');
+  }
+
   // ---------- 10. 글 삭제 ----------
   await A.goto(B + '/post?id=' + privId);
   A.once('dialog', (d) => d.accept());

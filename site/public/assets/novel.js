@@ -38,12 +38,16 @@
     try { saved = JSON.parse(get('nv:' + series.dataset.seriesKey) || 'null'); } catch (e) {}
     if (!saved || !/^\d+$/.test(String(saved.id))) saved = null;
     var btn = series.querySelector('[data-continue]');
+    // 버튼은 작품 전체 회차에 있으면 뜸 (목차가 여러 페이지여도). 「읽던 곳」은 이 페이지에 있을 때만
+    var all = (series.dataset.eps || '').split(',');
     var item = saved && series.querySelector('.nv-toc a[data-ep="' + saved.id + '"]');
-    if (btn && item) {
+    if (btn && saved && all.indexOf(String(saved.id)) >= 0) {
       btn.href = '/post?id=' + saved.id;
       btn.textContent = '이어서 읽기';
       if (saved.title) btn.title = saved.title;
       btn.hidden = false;
+    }
+    if (item) {
       item.classList.add('last-read');
       var slot = item.querySelector('.nv-m-last');
       if (slot) slot.textContent = '읽던 곳';

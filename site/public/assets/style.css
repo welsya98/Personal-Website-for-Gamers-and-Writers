@@ -666,6 +666,9 @@ html:not(.js) .cmt-btns { display: none; }
 .nv-ep-meta > span { text-align: center; line-height: 1.1; }
 .nv-ep-meta > span:last-child { text-align: left; padding-left: .8em; }
 .nv-ep-meta > .nv-m-date ~ span { border-left: 1px solid var(--line); }
+/* 목차 페이저: 동그라미 없이 글자만. 현재 페이지는 굵은 포인트 색 */
+.nv-paging a:hover { background: none; color: var(--text-strong); }
+.nv-paging a.on, .nv-paging a.on:hover { background: none; color: var(--accent); }
 .nv-toc a.last-read { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .nv-m-last { color: #e8553e; font-weight: 600; }
 
