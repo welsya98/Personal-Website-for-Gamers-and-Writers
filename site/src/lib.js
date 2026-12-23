@@ -56,6 +56,9 @@ export async function loadSite(env) {
       ? String(pf.photo) : '',
     adminPhotoRing: normColor((pf.colors || {}).soft) || DEFAULT_PF_SOFT,
     accentColor: /^#[0-9a-f]{6}$/i.test(s.accent_color || '') ? s.accent_color.toLowerCase() : '',
+    // 포인트 색 버튼의 글자색: light(밝게) · dark(어둡게). 기본은 라이트 모드 밝게, 다크 모드 어둡게
+    btnInkLight: s.btn_ink_light === 'dark' ? 'dark' : 'light',
+    btnInkDark: s.btn_ink_dark === 'light' ? 'light' : 'dark',
     favicon: /^\/uploads\/\d{4}\/\d{2}\/[\w-]+\.png$/.test(s.favicon || '') ? s.favicon : '',
     titleAlign: ['center', 'right'].includes(s.title_align) ? s.title_align : 'left',
     titleFont: titleFontOf(s.title_font),
@@ -95,6 +98,8 @@ export function findCat(site, key) {
 }
 
 export const DEFAULT_ACCENT = '#7044c4';
+export const DEFAULT_ACCENT_DARK = '#a98bf0'; // 다크 모드의 기본 포인트 색 (entry.css 와 같은 값)
+export const BTN_INK = { light: '#ffffff', dark: '#16171a' };
 export const DEFAULT_PF_SOFT = '#efe8fb';
 export const DEFAULT_PF_INK = '#5a2ead';
 

@@ -1,6 +1,6 @@
 // 공통 레이아웃: 헤더(사이트 이름) + 왼쪽 세로 메뉴 + 본문 + 꼬리말
 import { ASSET_VER } from './config.js';
-import { h, mbSubstr, HAND_FONTS, HEADER_H } from './lib.js';
+import { h, mbSubstr, HAND_FONTS, HEADER_H, BTN_INK } from './lib.js';
 
 // 아이콘: Feather Icons(MIT)·Lucide(ISC) 모양, 라이선스는 THIRD-PARTY-NOTICES.md
 const svg = (d, w = 20) => `<svg viewBox="0 0 24 24" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -15,6 +15,18 @@ const ICON_MENU = svg('<path d="M4 6h16M4 12h16M4 18h16"/>', 22);
 export function titleFontClass(f, bold, wave, waveColor) {
   const font = !f || f === 'pretendard' ? '' : ` tf-${f}${HAND_FONTS.includes(f) ? ' tf-hand' : ''}`;
   return font + (bold ? ' tb' : '') + (wave ? ` tw${waveColor === 'text' ? ' twc-text' : ''}` : '');
+}
+
+// 설정에서 고른 포인트 색(다크 모드는 같은 색을 밝게)과 버튼 글자색. 둘 다 기본값이면 아무것도 넣지 않음
+function accentStyle(site) {
+  const ink = site.btnInkLight !== 'light' || site.btnInkDark !== 'dark';
+  if (!site.accentColor && !ink) return '';
+  const vars = (accent, k) => (site.accentColor ? `--accent:${accent};` : '') + (ink ? `--btn-ink:${BTN_INK[k]};` : '');
+  const dark = vars(`color-mix(in srgb,${site.accentColor} 60%,#fff)`, site.btnInkDark);
+  return `<style>/* 설정에서 고른 포인트 색·버튼 글자색 */
+:root{${vars(site.accentColor, site.btnInkLight)}}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){${dark}}}
+:root[data-theme="dark"]{${dark}}</style>`;
 }
 
 // mode: '' 라이트·다크 공통 / 'light'·'dark' 그 모드에서만 보임 (숨긴 쪽 그림은 loading="lazy" 로 내려받지 않게)
@@ -103,10 +115,7 @@ ${HAND_FONTS.includes(site.titleFont) ? `<link rel="stylesheet" href="/assets/fo
 ` : ''}<link rel="stylesheet" href="/assets/entry.css?v=${ASSET_VER}">
 <link rel="stylesheet" href="/assets/style.css?v=${ASSET_VER}">
 ${o.extraStyles || ''}
-${site.accentColor ? `<style>/* 설정에서 고른 포인트 색 (다크 모드는 같은 색을 밝게) */
-:root{--accent:${site.accentColor}}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--accent:color-mix(in srgb,${site.accentColor} 60%,#fff)}}
-:root[data-theme="dark"]{--accent:color-mix(in srgb,${site.accentColor} 60%,#fff)}</style>` : ''}
+${accentStyle(site)}
 <script nonce="${h(c.nonce || '')}">(function(){var d=document.documentElement;d.classList.add('js');try{var t=localStorage.getItem('theme');if(!t){var m=/(?:^|;\\s*)site_keep=([^;]*)/.exec(document.cookie);if(m)t=(JSON.parse(decodeURIComponent(m[1]))||{}).theme;}if(t==='dark'||t==='light')d.setAttribute('data-theme',t);}catch(e){}})();</script>
 </head>
 <body class="${h(o.bodyClass || '')}">

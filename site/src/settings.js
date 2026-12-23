@@ -2,7 +2,7 @@
 import { ASSET_VER } from './config.js';
 import { VERSION } from './version.js';
 import {
-  h, errorList, findCat, mbSubstr, randomHex, normColor, colorField, DEFAULT_ACCENT, upsertStmt, countsStaleStmt,
+  h, errorList, findCat, mbSubstr, randomHex, normColor, colorField, DEFAULT_ACCENT, DEFAULT_ACCENT_DARK, BTN_INK, upsertStmt, countsStaleStmt,
   TITLE_FONTS, HAND_FONTS, titleFontOf, subTabs, loadSite, hdPx, HEADER_H, UPLOAD_IMG_RE,
 } from './lib.js';
 import { titleFontClass } from './layout.js';
@@ -53,6 +53,14 @@ function hdUploader(name, url, s, cls) {
       </div>`;
 }
 
+function accentPreview(name, cls, accent, ink) {
+  return `<div class="ac-box${cls}" style="--ac:${accent};--ac-ink:${ink}">
+          <small>${name} 미리보기</small>
+          <span class="ac-cat">카테고리 이름</span>
+          <span class="ac-btn">버튼 미리보기</span>
+        </div>`;
+}
+
 export async function settingsForm(c, form = null, errors = [], saved = false) {
   requireAdmin(c);
   const counts = await shownCounts(c);
@@ -64,7 +72,7 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
     titleWave: c.site.titleWave, titleWaveColor: c.site.titleWaveColor, headerCorner: c.site.headerCorner,
     headerImage: c.site.headerImage, headerDarkOn: c.site.headerDarkOn, headerImageDark: c.site.headerImageDark,
     headerHPc: c.site.headerHPc, headerHM: c.site.headerHM, headerPos: c.site.headerPos, headerFit: c.site.headerFit,
-    accentColor: c.site.accentColor,
+    accentColor: c.site.accentColor, btnInkLight: c.site.btnInkLight, btnInkDark: c.site.btnInkDark,
   };
   const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
   const known = new Set(c.site.categories.map((x) => x.key));
@@ -218,6 +226,19 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
       <h2 class="nojs-only">포인트 색상</h2>
       <p class="hint lead">카테고리 이름·글 수·링크 등 사이트 곳곳에 적용되는 강조 색입니다. 다크 모드에서는 조금 더 밝게 표시됩니다.</p>
       ${colorField('accent_color', s.accentColor || DEFAULT_ACCENT, DEFAULT_ACCENT)}
+      <div class="ac-row mt20">
+        <label><b>버튼 글자색 · 라이트 모드</b>
+          <select name="btn_ink_light" data-ink-light>${opt('light', s.btnInkLight, '밝게')}${opt('dark', s.btnInkLight, '어둡게')}</select>
+        </label>
+        <label><b>버튼 글자색 · 다크 모드</b>
+          <select name="btn_ink_dark" data-ink-dark>${opt('light', s.btnInkDark, '밝게')}${opt('dark', s.btnInkDark, '어둡게')}</select>
+        </label>
+      </div>
+      <!-- 보고 있는 모드와 상관없이 두 상자는 늘 각자의 색으로 보임 -->
+      <div class="ac-row mt20" data-ac-prev data-inks="${h(JSON.stringify(BTN_INK))}" data-default-dark="${DEFAULT_ACCENT_DARK}">
+        ${accentPreview('라이트 모드', '', s.accentColor || DEFAULT_ACCENT, BTN_INK[s.btnInkLight])}
+        ${accentPreview('다크 모드', ' dark', s.accentColor && s.accentColor !== DEFAULT_ACCENT ? `color-mix(in srgb,${s.accentColor} 60%,#fff)` : DEFAULT_ACCENT_DARK, BTN_INK[s.btnInkDark])}
+      </div>
       <p class="hint save-note">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
     </section>
     </div>
@@ -389,6 +410,8 @@ export async function settingsSave(c) {
     headerPos: ['top', 'bottom'].includes(hdIn('header_pos')) ? hdIn('header_pos') : 'center',
     headerFit: hdIn('header_fit') === 'orig' ? 'orig' : 'cover',
     accentColor: normColor(f.get('accent_color')),
+    btnInkLight: f.get('btn_ink_light') === 'dark' ? 'dark' : 'light',
+    btnInkDark: f.get('btn_ink_dark') === 'light' ? 'light' : 'dark',
     tab: SETTINGS_TABS.some(([k]) => k === f.get('tab')) ? String(f.get('tab')) : 'design',
   };
   if (String(f.get('accent_color') || '').trim() && !form.accentColor)
@@ -447,6 +470,8 @@ export async function settingsSave(c) {
     upsertStmt(c.env, 'header_pos', form.headerPos),
     upsertStmt(c.env, 'header_fit', form.headerFit),
     upsertStmt(c.env, 'accent_color', form.accentColor && form.accentColor !== DEFAULT_ACCENT ? form.accentColor : ''),
+    upsertStmt(c.env, 'btn_ink_light', form.btnInkLight),
+    upsertStmt(c.env, 'btn_ink_dark', form.btnInkDark),
   ];
   for (const [oldKey, newKey] of Object.entries(renames)) {
     stmts.push(c.env.DB.prepare('UPDATE posts SET category = ?, submit_tok = NULL WHERE category = ?')

@@ -2834,6 +2834,105 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     }
   }
 
+  // ---------- 22-6. 설정 화면: 버튼 글자색·미리보기 ----------
+  {
+    const adctx = await b.newContext({ userAgent: UA, storageState: await A.context().storageState() }), nctx = await b.newContext({ userAgent: UA });
+    let made = '';
+    try {
+      const ad = await adctx.newPage(); watch(ad, '버튼 글자색 관리자');
+      const openAccent = async () => { await ad.goto('about:blank'); await ad.goto(B + '/settings#design'); await ad.click('#sub-accent'); }; // (# 뒤만 다르면 화면을 새로 받지 않으므로)
+      const V6 = await nctx.newPage(); watch(V6, '버튼 글자색 방문자');
+      // 포인트 색 버튼 세 곳(프로필 메뉴·이미지 넣기 창 확인·오늘 하루 안 보기)의 글자색을 라이트·다크에서 읽음
+      const inks = async () => {
+        await V6.goto(B + '/list');
+        const out = [];
+        for (const how of ['light', 'dark', 'os-dark']) {
+          await V6.emulateMedia({ colorScheme: how === 'os-dark' ? 'dark' : 'light' });
+          out.push(await V6.evaluate((how) => {
+            const d = document.documentElement;
+            if (how === 'os-dark') d.removeAttribute('data-theme'); else d.setAttribute('data-theme', how);
+            const box = document.createElement('div');
+            box.innerHTML = '<a class="profile-link">가</a><div class="ig-ft"><button class="ig-ok">가</button></div><div class="nt-btns"><button class="btn nt-snooze">가</button></div>';
+            document.body.appendChild(box);
+            const c = [...box.querySelectorAll('.profile-link, .ig-ok, .nt-snooze')].map((e) => getComputedStyle(e).color);
+            box.remove();
+            return new Set(c).size === 1 ? { 'rgb(255, 255, 255)': '밝게', 'rgb(22, 23, 26)': '어둡게' }[c[0]] || c[0] : c.join('/');
+          }, how));
+        }
+        await V6.emulateMedia({ colorScheme: null });
+        return out.join();
+      };
+      const setInk = (l, d) => d1(`DELETE FROM settings WHERE k IN ('btn_ink_light', 'btn_ink_dark')${l === null ? '' : `; INSERT INTO settings (k, v) VALUES ('btn_ink_light', '${l}'), ('btn_ink_dark', '${d}')`}`);
+      const accentOrig = JSON.parse(d1("SELECT v FROM settings WHERE k = 'accent_color'"))[0].results[0]?.v || '';
+      d1("DELETE FROM settings WHERE k = 'accent_color'");
+      setInk(null);
+      const asIs = await inks();
+      const noStyle = !(await V6.content()).includes('--btn-ink');
+      setInk('zzz', '<b>');
+      const odd = await inks();
+      check('버튼 글자색: 설정값이 없거나 이상하면 예전과 같은 색 (라이트 밝게, 다크 어둡게)', asIs === '밝게,어둡게,어둡게' && noStyle && odd === asIs, `${asIs} | ${odd}`);
+
+      // 설정 화면에서 고르기: 미리보기가 바로 따라오고, 보고 있는 모드와 상관없이 두 상자의 색이 각각 맞음
+      setInk(null);
+      await openAccent();
+      const prev = () => ad.$$eval('[data-ac-prev] .ac-box', (bs) => {
+        const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const hex = (s) => { cv.fillStyle = s; cv.fillRect(0, 0, 1, 1); return [...cv.getImageData(0, 0, 1, 1).data].slice(0, 3).map((x) => x.toString(16).padStart(2, '0')).join(''); };
+        return bs.map((x) => { const t = x.querySelector('.ac-btn'); const g = (e, k) => hex(getComputedStyle(e)[k]); return [g(x, 'backgroundColor'), g(x.querySelector('.ac-cat'), 'color'), g(t, 'backgroundColor'), g(t, 'color')].join(' '); }).join(' | ');
+      });
+      const seen = [await prev()];
+      await ad.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark')); seen.push(await prev());
+      await ad.selectOption('[name=btn_ink_light]', 'dark'); await ad.selectOption('[name=btn_ink_dark]', 'light'); seen.push(await prev());
+      await ad.fill('[name=accent_color]', '#ff0000'); seen.push(await prev());
+      await ad.locator('[data-color-pick]').first().evaluate((e) => { e.value = '#0000ff'; e.dispatchEvent(new Event('input', { bubbles: true })); }); seen.push(await prev());
+      await ad.click('#accent-color [data-color-reset]'); seen.push(await prev());
+      const D = 'ffffff 7044c4 7044c4 ffffff | 16171a a98bf0 a98bf0 16171a', S2 = 'ffffff 7044c4 7044c4 16171a | 16171a a98bf0 a98bf0 ffffff';
+      check('포인트 색상 미리보기: 기본색·글자색·코드 입력·색 고르기·기본값 버튼을 바로 따라옴 (보는 모드와 무관)',
+        JSON.stringify(seen) === JSON.stringify([D, D, S2, 'ffffff ff0000 ff0000 16171a | 16171a ff6666 ff6666 ffffff', 'ffffff 0000ff 0000ff 16171a | 16171a 6666ff 6666ff ffffff', S2]), seen.join(' // '));
+
+      // 포인트 색상은 기본값 그대로, 글자색만 바꿔 저장
+      const save = () => Promise.all([ad.waitForNavigation(), ad.click('[data-save-actions] button[type=submit]')]);
+      const picked = () => ad.$$eval('[name=btn_ink_light], [name=btn_ink_dark]', (l) => l.map((x) => x.value).join());
+      const got = [];
+      for (const [l, d] of [['dark', 'light'], ['dark', 'dark'], ['light', 'light'], ['light', 'dark']]) {
+        await openAccent();
+        await ad.selectOption('[name=btn_ink_light]', l); await ad.selectOption('[name=btn_ink_dark]', d);
+        await save();
+        await ad.goto(B + '/settings');
+        got.push(`${await picked()}=${await inks()}`);
+      }
+      const accentRow = JSON.parse(d1("SELECT v FROM settings WHERE k = 'accent_color'"))[0].results[0].v;
+      check('버튼 글자색: 네 가지 조합이 저장되고 버튼 세 곳에 맞게 나옴 (포인트 색상은 기본값 그대로)',
+        got.join(' ') === 'dark,light=어둡게,밝게,밝게 dark,dark=어둡게,어둡게,어둡게 light,light=밝게,밝게,밝게 light,dark=밝게,어둡게,어둡게' && accentRow === '', got.join(' '));
+      // 포인트 색상도 함께 바꾼 경우
+      d1("INSERT OR REPLACE INTO settings (k, v) VALUES ('accent_color', '#ff0000')"); setInk('dark', 'light');
+      const both = await inks();
+      const accents = await V6.evaluate(() => ['light', 'dark'].map((t) => { document.documentElement.setAttribute('data-theme', t); const e = document.createElement('a'); e.className = 'profile-link'; document.body.appendChild(e); const c = getComputedStyle(e).backgroundColor; e.remove(); return c; }).join(' '));
+      check('버튼 글자색: 포인트 색상과 함께 바꿔도 둘 다 적용', both === '어둡게,밝게,밝게' && accents.startsWith('rgb(255, 0, 0) ') && !accents.endsWith('rgb(255, 0, 0)'), `${both} ${accents}`);
+      // 저장이 실패해 다시 그린 화면에도 고른 값이 남음. 목록에 없는 값은 기본값으로 저장
+      setInk('light', 'dark');
+      await openAccent();
+      await ad.selectOption('[name=btn_ink_light]', 'dark'); await ad.selectOption('[name=btn_ink_dark]', 'light');
+      await ad.evaluate(() => { document.querySelector('input[name=site_title]').required = false; document.querySelector('input[name=site_title]').value = ' '; });
+      await save();
+      const kept = [(await ad.content()).includes('사이트 제목을 입력하세요'), await picked(), await prev()];
+      await openAccent();
+      await ad.evaluate(() => document.querySelectorAll('[name=btn_ink_light], [name=btn_ink_dark]').forEach((s) => { s.options[0].value = '"><i>'; s.selectedIndex = 0; }));
+      await save();
+      const stored = JSON.parse(d1("SELECT k, v FROM settings WHERE k LIKE 'btn_ink_%' ORDER BY k"))[0].results.map((r) => r.v).join();
+      check('버튼 글자색: 저장이 실패해도 고른 값이 남고, 이상한 값은 기본값으로 저장', kept[0] && kept[1] === 'dark,light' && /^ffffff ff0000 ff0000 16171a \| 16171a ff6666 ff6666 ffffff$/.test(kept[2]) && stored === 'dark,light', JSON.stringify([kept, stored]));
+      d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('accent_color', '${accentOrig}')`); setInk(null);
+
+      // 카테고리: 글 수가 없음·한 자리~세 자리여도 이름 칸 폭이 같음
+      await ad.setViewportSize({ width: 1300, height: 900 }); await ad.goto('about:blank'); await ad.goto(B + '/settings#category');
+      const ws = await ad.evaluate(() => { const r = document.querySelector('.cat-row'); return ['글 없음', '글 3개', '글 12개', '글 123개', '글 999개'].map((t) => { r.querySelector('.cat-count').textContent = t; return r.querySelector('.cat-name').getBoundingClientRect().width; }); });
+      check('카테고리: 글 수가 달라도 이름 칸 폭이 같음 (PC, 세 자리까지)', new Set(ws).size === 1, ws.join());
+    } finally {
+      if (made) d1(`DELETE FROM comments WHERE post_id IN (SELECT id FROM posts WHERE ${made}); DELETE FROM post_images WHERE post_id IN (SELECT id FROM posts WHERE ${made}); DELETE FROM posts WHERE ${made}; DELETE FROM settings WHERE k = 'post_counts'`);
+      await adctx.close(); await nctx.close();
+    }
+  }
+
   // ---------- 23. "비밀번호를 잊었어요"로 다시 설치하면 예전 로그인은 모두 끊김 ----------
   // README 의 복구 명령을 README 순서 그대로 한 줄씩 실행. 어느 줄 뒤에 멈춰도 예전 열쇠로는 관리자 자리를 못 가짐
   const RESET = [
