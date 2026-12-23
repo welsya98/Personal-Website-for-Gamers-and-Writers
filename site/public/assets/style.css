@@ -669,6 +669,7 @@ html:not(.js) .cmt-btns { display: none; }
 @media (max-width: 760px) {
   /* 「맨 위로」 버튼 바로 위 */
   .notify-stack { top: auto; bottom: calc(72px + env(safe-area-inset-bottom, 0px)); right: 12px; width: min(320px, calc(100vw - 24px)); }
+  .page-write .notify-stack { top: 140px; bottom: auto; } /* 글쓰기 화면 맨 아래의 취소·등록 버튼을 가리지 않게 */
   .nt-list { max-height: min(330px, 35vh); }
   /* 관리자 알림이 겹치면(오류·새 버전 아래에 댓글) 맨 위 알림이 화면 밖으로 나가지 않게 댓글 목록을 줄임. 410·540px = 다른 알림의 높이와 여백 */
   .notify + .notify .nt-list { max-height: min(330px, 35vh, max(92px, calc(100dvh - 410px))); }

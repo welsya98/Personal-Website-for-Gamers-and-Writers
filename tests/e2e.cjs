@@ -2958,6 +2958,25 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
         ph.every((m) => m.gap === 12 && m.top >= 0 && m.items === 5 && m.scroll && m.inX) && ph[0].listH <= 196 && ph[2].listH <= 296 && ph[0].more === '외 2개', JSON.stringify(ph));
       const pc = await (async () => { const p = await vctx.newPage(); await p.setViewportSize({ width: 1300, height: 900 }); await p.goto(B + '/list'); await p.waitForSelector('.np-box'); await p.waitForTimeout(400); const m = await p.evaluate(() => { const r = document.querySelector('.np-box').getBoundingClientRect(); return [Math.round(r.top), document.querySelector('.np-box .nt-list').clientHeight]; }); await p.close(); return m; })();
       check('PC 새 글 알림: 자리는 그대로(위에서 76px), 목록은 330px 까지', pc[0] === 76 && pc[1] <= 330, pc.join());
+      // 글쓰기 화면: 맨 아래로 내렸을 때 댓글 알림이 취소·등록 버튼을 가리지 않음 (버튼 가운데와 네 귀퉁이 안쪽을 짚어 봄). 글 보기 화면은 아래쪽 그대로
+      {
+        const p = await adctx.newPage(); watch(p, '글쓰기 화면 알림');
+        const free = [];
+        for (const hh of [844, 664]) {
+          await p.setViewportSize({ width: 390, height: hh });
+          await p.goto(B + '/write'); await p.waitForFunction(() => window.tinymce && tinymce.activeEditor && tinymce.activeEditor.initialized); await p.waitForSelector('#notify');
+          await p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await p.waitForTimeout(400);
+          free.push(await p.evaluate(() => [...document.querySelectorAll('.write-bar .actions .btn')].filter((e) => e.offsetParent).map((e) => {
+            const r = e.getBoundingClientRect();
+            const pts = [[.5, .5], [.05, .1], [.95, .1], [.05, .9], [.95, .9]].map(([x, y]) => document.elementFromPoint(r.left + r.width * x, r.top + r.height * y));
+            return e.textContent.trim() + ':' + pts.every((t) => t && e.contains(t));
+          }).join() + ' ' + Math.round(document.querySelector('.notify-stack').getBoundingClientRect().top)));
+        }
+        await p.close();
+        const view = await place(adctx, '#notify', 390, 664);
+        check('휴대폰 글쓰기 화면: 맨 아래로 내려도 댓글 알림이 「취소」「등록」을 가리지 않음, 글 보기 화면의 알림은 아래쪽 그대로',
+          free.every((x) => x === '취소:true,등록:true 140') && view.gap === 12, JSON.stringify([free, view.gap]));
+      }
       // 관리자 알림이 겹칠 때(새 버전 + 새 댓글, 서버 오류까지 세 개): 댓글 목록이 줄어 맨 위 알림이 아이콘 줄을 덮거나 화면 밖으로 나가지 않음
       {
         const stacked = [];
