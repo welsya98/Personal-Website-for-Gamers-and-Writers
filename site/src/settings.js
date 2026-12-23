@@ -145,7 +145,8 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
     <div class="sub-panel" id="subpanel-header" role="tabpanel" aria-labelledby="sub-header" data-subpanel="header">
     <section class="set-group" id="header-image">
       <h2 class="nojs-only">헤더 이미지</h2>
-      <p class="hint">사이트 최상단에 표시되는 이미지입니다. <b>채우기</b>는 가로 폭에 맞추어 이미지를 늘립니다. <b>원본 크기</b>는 늘리지 않고 화면 왼쪽 상단에 붙입니다.</p>
+      <p class="hint">사이트 최상단에 표시되는 이미지입니다. <b>채우기</b>는 가로 폭에 맞추어 이미지를 늘립니다. <b>원본 크기</b>는 늘리지 않고 화면 왼쪽 상단에 붙입니다.<br>
+        움직이는 이미지(움짤, GIF)는 재생되지 않습니다.</p>
       ${hdUploader('header_image', s.headerImage, s, '')}
       <label class="check"><input type="checkbox" name="header_dark_on" value="1" data-hd-dark-on ${s.headerDarkOn ? 'checked' : ''}> 다크 모드에서는 다른 이미지 쓰기</label>
       <div class="hd-dark-box" data-hd-dark-box ${s.headerDarkOn ? '' : 'hidden'}>
