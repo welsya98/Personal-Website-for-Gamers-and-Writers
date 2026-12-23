@@ -2383,7 +2383,12 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     // 다른 조작과 겹치는 경우
     const U = (n) => `/uploads/2026/01/${n}.png`;
     const G2 = `<div class="img-group cols-2"><img src="${U('ga')}" alt=""><img src="${U('gb')}" alt=""></div>`;
-    const set = (html) => G.evaluate((h) => { const ed = tinymce.get('editor-area'); ed.notificationManager.close(); ed.setContent(h); ed.selection.setCursorLocation(ed.getBody().lastChild, 0); }, html);
+    // 앞 시험이 띄운 알림이 남아 도구 버튼을 가리지 않게 모두 닫고, 화면에서 사라질 때까지 기다림 (notificationManager.close() 는 한 번에 하나만 닫음)
+    const closeNotes = async () => {
+      await G.evaluate(() => { const m = tinymce.get('editor-area').notificationManager; while (m.getNotifications().length) m.close(); });
+      await G.waitForFunction(() => !document.querySelector('.tox-notification'));
+    };
+    const set = async (html) => { await closeNotes(); await G.evaluate((h) => { const ed = tinymce.get('editor-area'); ed.setContent(h); ed.selection.setCursorLocation(ed.getBody().lastChild, 0); }, html); };
     const notes = () => G.$$eval('.tox-notification', (l) => l.map((n) => n.textContent).join(' / '));
     let release;
     const hold = async () => { const gate = new Promise((res) => { release = res; }); await G.route('**/upload', async (rt) => { await gate; await rt.continue(); }); };
@@ -2498,7 +2503,8 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const state = () => G.evaluate(() => { const ed = tinymce.get('editor-area'), y = ed.getBody(); return y ? { text: y.textContent, html: ed.getContent() } : null; });
     const afterTool = async (html, key, tool) => {
       if (!(await state())) { G.once('dialog', (d) => d.accept()); await G.goto(B + '/write?cat=' + DIARY); await ready(); }
-      await G.evaluate((h) => { const ed = tinymce.get('editor-area'); ed.notificationManager.close(); ed.setContent(h); ed.undoManager.clear(); ed.undoManager.add(); }, html);
+      await closeNotes();
+      await G.evaluate((h) => { const ed = tinymce.get('editor-area'); ed.setContent(h); ed.undoManager.clear(); ed.undoManager.add(); }, html);
       await GF.locator('.img-group img').first().click();
       await tool();
       if (key === '가') await G.keyboard.insertText('가'); else await G.keyboard.press(key);
