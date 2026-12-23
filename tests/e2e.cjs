@@ -1103,6 +1103,19 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
       return [boxHidden && h0 === '180,110' && IA !== IB && got.join() === '200,200' && l.img === IA && d.img === IB && l.h === 180 && l.white && d.white, JSON.stringify([h0, got, l, d])];
     });
 
+    // 다크용을 꺼 두면 그 그림은 방문자에게 안 보이고 관리자에게만 보임. 서버 보관본(1시간)과 섞이지 않게 아직 아무도 안 본 새 그림으로 봄
+    await step('헤더 이미지: 꺼 둔 다크용 그림은 방문자에게 404, 켜면 200 (관리자는 늘 보임, 안내문 표시)', async () => {
+      const hint = await A.evaluate(() => document.getElementById('header-image').textContent.includes('움직이는 이미지(움짤, GIF)는 재생되지 않습니다.'));
+      const csrf = await A.getAttribute('input[name=csrf]', 'value');
+      const up = await A.request.post(B + '/upload', { headers: { 'X-CSRF-Token': csrf }, multipart: { file: { name: 'd.png', mimeType: 'image/png', buffer: await png(300, 100, '#208080') } } });
+      const D = (await up.json()).location, st = [];
+      for (const on of [null, '0', '1']) {
+        setHd({ image: IA, image_dark: D, ...(on === null ? {} : { dark_on: on }) });
+        st.push((await A.request.get(B + D)).status(), (await V.request.get(B + D)).status());
+      }
+      return [hint && st.join() === '200,404,200,404,200,200', JSON.stringify([hint, st])];
+    });
+
     const NO = '/uploads/2026/01/01000000_0000000000.png';
     const X = IA || NO, Y = IB || NO.replace('01000000', '02000000');
     for (const [name, o, l, d, lw, dw] of [

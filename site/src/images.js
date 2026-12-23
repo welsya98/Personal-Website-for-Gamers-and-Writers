@@ -68,11 +68,12 @@ export async function imageVisibility(env, key) {
 // 사이트 꾸미기 사진이 든 설정 (공개 여부와 사진 정리가 함께 씀. 한쪽만 빠지면 방문자에게 안 보이거나 지워짐)
 const SITE_IMAGE_KEYS = "'home_html', 'favicon', 'header_image', 'header_image_dark'";
 
-// 사이트 꾸미기 사진이고 그 화면이 방문자에게 보이는지 (프로필 꺼짐·표지 회차가 모두 비공개면 아님)
+// 사이트 꾸미기 사진이고 그 화면이 방문자에게 보이는지 (프로필 꺼짐·다크 모드용 헤더 꺼짐·표지 회차가 모두 비공개면 아님)
 async function isSiteImage(env, key) {
   const path = '/uploads/' + key;
   const s = await env.DB.prepare(`SELECT 1 AS x FROM settings
-      WHERE (k IN (${SITE_IMAGE_KEYS})
+      WHERE ((k IN (${SITE_IMAGE_KEYS})
+        AND (k <> 'header_image_dark' OR (SELECT v FROM settings WHERE k = 'header_dark_on') = '1'))
         OR (k = 'profile_data' AND COALESCE((SELECT v FROM settings WHERE k = 'profile_enabled'), '1') = '1'))
       AND instr(v, ?) > 0 LIMIT 1`).bind(path).first();
   if (s) return true;

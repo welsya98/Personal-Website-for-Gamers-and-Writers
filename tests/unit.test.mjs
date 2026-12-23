@@ -1093,16 +1093,24 @@ test('사진 정리: 프로필·첫 화면·파비콘·표지에 쓰인 사진�
   assert.deepEqual(listed, [k(5)]);
 });
 
-test('헤더 이미지(라이트·다크): 방문자에게 공개되고, 3일이 지나도 사진 정리 목록에 안 나옴', async () => {
+test('헤더 이미지(라이트·다크): 쓰는 그림만 방문자에게 공개되고, 다크용을 꺼 두어도 3일이 지나도 사진 정리 목록에 안 나옴', async () => {
   const { imageVisibility } = await import('../site/src/images.js');
   const k = (d) => `2026/01/0${d}000000_aaaaabbbbb`;
   const s = await cleanSetup([1, 2, 3].map((d) => k(d) + '.png'));
   const set = (key, v) => s.db.prepare('INSERT INTO settings (k, v) VALUES (?, ?)').run(key, v);
   set('header_image', `/uploads/${k(1)}.png`);
   set('header_image_dark', `/uploads/${k(2)}.png`);
-  const listed = [...(await s.get()).matchAll(/name="pick" value="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(listed, [k(3)]);
-  assert.deepEqual(await Promise.all([1, 2, 3].map((d) => imageVisibility(s.env, k(d) + '.png'))), ['public', 'public', 'unused']);
+  // 다크용 켜기: 설정 없음 → 끔 → 켬
+  for (const [on, dark] of [[null, 'unused'], ['0', 'unused'], ['1', 'public']]) {
+    if (on !== null) s.db.prepare("INSERT OR REPLACE INTO settings (k, v) VALUES ('header_dark_on', ?)").run(on);
+    const listed = [...(await s.get()).matchAll(/name="pick" value="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(listed, [k(3)]);
+    assert.deepEqual(await Promise.all([1, 2, 3].map((d) => imageVisibility(s.env, k(d) + '.png'))), ['public', dark, 'unused']);
+  }
+  // 라이트용으로도 쓰는 그림이면 다크용을 꺼도 공개
+  s.db.prepare("UPDATE settings SET v = '0' WHERE k = 'header_dark_on'").run();
+  s.db.prepare("UPDATE settings SET v = ? WHERE k = 'header_image'").run(`/uploads/${k(2)}.png`);
+  assert.equal(await imageVisibility(s.env, k(2) + '.png'), 'public');
 });
 
 test('이미지 묶음: 글·첫 페이지의 묶음 안 사진(중간 크기 포함)은 3일이 지나도 사진 정리 목록에 안 나옴', async () => {
