@@ -17,6 +17,7 @@ import { seriesEdit } from './novel.js';
 import { handleComment, unseenComments, notifyHtml, markCommentsSeen } from './comments.js';
 import { homePage, homeSave, homeForm } from './home.js';
 import { writeSave, deletePost, writeForm } from './write.js';
+import { newPostsJson, newPostsSave } from './newposts.js';
 import { sideCounts, postPage, LIST_PARAMS, listPage } from './posts.js';
 
 export async function handle(request, env, ctx) {
@@ -56,7 +57,7 @@ export async function handle(request, env, ctx) {
     c.session = await readSession(request, sessionSecret(c.site));
     c.csrf = await csrfToken(c.session);
     // 메뉴의 글 수: 못 읽어도 화면은 떠야 하므로 오류 무시
-    if (!/^\/(notifications\/seen|upload|logout|comment|delete|settings\/logout-all|settings\/password|settings\/images\/delete)$/.test(path)) {
+    if (!/^\/(new-posts|settings\/new-posts|notifications\/seen|upload|logout|comment|delete|settings\/logout-all|settings\/password|settings\/images\/delete)$/.test(path)) {
       c.side = await sideCounts(c).catch(() => null);
     }
     const m = request.method;
@@ -70,6 +71,7 @@ export async function handle(request, env, ctx) {
 
     switch (path) {
       case '/notifications/seen': return await markCommentsSeen(c);
+      case '/new-posts':  return await newPostsJson(c);
       case '/':           return LIST_PARAMS.some((k) => url.searchParams.has(k))
         ? await listPage(c) : await homePage(c);
       case '/list':       return await listPage(c);
@@ -85,6 +87,7 @@ export async function handle(request, env, ctx) {
         ? await settingsSave(c) : await settingsForm(c, null, [], url.searchParams.has('saved'));
       case '/settings/logout-all': return await logoutAllDevices(c);
       case '/settings/password': return await changePassword(c);
+      case '/settings/new-posts': return await newPostsSave(c);
       case '/settings/images': return await cleanImages(c);
       case '/settings/images/delete': return await deletePickedImages(c);
       case '/settings/update': requireAdmin(c); return await updatePage(c);

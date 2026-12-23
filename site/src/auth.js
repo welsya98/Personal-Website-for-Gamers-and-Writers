@@ -37,7 +37,7 @@ export async function login(c) {
       : `틀린 비밀번호입니다. 로그인 실패 ${r.left}번 시 10분 동안 로그인할 수 없습니다.`;
   }
 
-  return page(c, { title: '로그인', noIndex: true, mainClass: 'container' }, `<div class="form-page auth-page">
+  return page(c, { title: '로그인', noIndex: true, noNewPosts: true, mainClass: 'container' }, `<div class="form-page auth-page">
   <h1>관리자 로그인</h1>
   ${err ? `<p class="error">${h(err)}</p>` : ''}
   <form method="post" action="/login" class="stack">

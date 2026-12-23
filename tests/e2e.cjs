@@ -57,6 +57,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   check('설치 전 첫 페이지는 설치 안내', r.status() === 500 && (await V.content()).includes('/install'));
   const adminHashSet = () => JSON.parse(d1("SELECT COUNT(*) AS n FROM settings WHERE k = 'admin_hash'"))[0].results[0].n === 1;
   r = await V.goto(B + '/install');
+  check('설치 화면에는 방문자 새 글 알림 스크립트를 넣지 않음', r.status() === 200 && !(await V.content()).includes('/assets/newposts.js'));
   const installCache = r.headers()['cache-control'];
   // 설치 열쇠가 없으면(주소만 아는 사람) 관리자 비밀번호를 정하지 못함
   await V.evaluate(async (pw) => {
@@ -2636,6 +2637,151 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     await G.evaluate(() => { tinymce.activeEditor.setContent(''); tinymce.activeEditor.setDirty(false); });
     d1(`DELETE FROM posts WHERE id = ${id}; DELETE FROM post_images WHERE post_id = ${id}`);
     await gc.close();
+  }
+
+  // ---------- 22-5. 방문자 새 글 알림 ----------
+  {
+    const ok = (cond, name, detail) => check(name, cond, detail);
+    const rows = (q) => JSON.parse(d1(q))[0].results;
+    const wide = { viewport: { width: 1300, height: 900 }, userAgent: UA };
+    const adctx = await b.newContext({ ...wide, storageState: await A.context().storageState() });
+    const nctx = await b.newContext(wide);
+    const made = []; let catsOrig = null;
+    try {
+    const ad = await adctx.newPage(); watch(ad, '새 글 알림 관리자');
+    await ad.goto(B + '/settings');
+    const adCsrf = await ad.getAttribute('input[name=csrf]', 'value');
+    const write = async (form) => {
+      const res = await adctx.request.post(B + '/write', { form: { csrf: adCsrf, created_at: '', submit_id: String(made.length + 1).padStart(32, 'a'), ...form }, maxRedirects: 0 });
+      const id = ((res.headers().location || '').match(/id=(\d+)/) || [])[1];
+      if (id) made.push(id);
+      return { status: res.status(), id };
+    };
+    const np = await nctx.newPage(); watch(np, '새 글 알림 방문자');
+    const box = () => np.locator('.np-box').count();
+    const opened = async (p = np) => { await p.waitForLoadState('load'); await p.waitForTimeout(700); };
+    // 1. 처음 온 사람: 팝업 없이 지금 마지막 공개 글 번호만 기억
+    await np.goto(B + '/'); await opened();
+    const base = await np.evaluate(() => localStorage.getItem('np-last'));
+    const firstRes = await nctx.request.get(B + '/new-posts');
+    const maxPub = (await firstRes.json()).maxId;
+    ok((await box()) === 0 && base !== null && Number(base) === maxPub && maxPub > 0, '새 글 알림: 처음 온 사람에게는 안 띄우고 기준 번호만 기억', `${base} / ${maxPub}`);
+    const cc = (await nctx.request.get(B + '/new-posts?after=1')).headers()['cache-control'] || '';
+    const cc0 = firstRes.headers()['cache-control'] || '';
+    ok(/private/.test(cc) && !/public/.test(cc) && /no-store/.test(cc0), '새 글 알림: 조회 결과는 방문자 브라우저에만 저장 (공용 프록시 저장 안 함, 기준점은 저장 안 함)', `${cc} / ${cc0}`);
+
+    // 2. 새 공개 글 3개(일기 + 소설 회차 + 우클릭 금지) + 비공개 글 → 다시 오면 공개 글 3개만, 스포일러·우클릭 금지 글 앞부분은 안 보임
+    const n1 = await write({ category: DIARY, title: '새 글 알림 시험 일기', content: '<p>앞부분 문장 <span class="spoiler">숨은반전XYZ</span> 뒷부분</p>' });
+    // 이 묶음 동안만 소설 연재 카테고리를 더함 (끝에서 되돌림)
+    catsOrig = rows("SELECT v FROM settings WHERE k = 'categories'")[0].v;
+    const catsTmp = JSON.stringify([...JSON.parse(catsOrig), { key: 'npnv', name: '연재', game: false, novel: true }]);
+    d1(`UPDATE settings SET v = '${catsTmp.replace(/'/g, "''")}' WHERE k = 'categories'`);
+    const n2 = await write({ category: 'npnv', title: '새 회차 제목', content: '<p>회차 본문 시작</p>', series: '달팽이 기사단' });
+    const n3 = await write({ category: DIARY, title: '새 글 비공개 QQQ', content: '<p>비공개 본문</p>', is_private: '1' });
+    const n4 = await write({ category: DIARY, title: '우클릭 금지 새 글', content: '<p>복사금지본문ZZZ 문장</p>', no_copy: '1' });
+    ok(n1.id && n2.id && n3.id && n4.id, '새 글 알림: (준비) 글 4개 저장');
+    await np.goto(B + '/list'); await opened();
+    const t2 = await np.locator('.np-box').innerText().catch(() => '');
+    ok(t2.includes('새 글 3개') && t2.includes('일기 > 새 글 알림 시험 일기') && t2.includes('달팽이 기사단 > 새 회차 제목') && !t2.includes('소설 >')
+      && !t2.includes('QQQ') && !t2.includes('숨은반전') && t2.includes('앞부분 문장') && t2.includes('모두 확인') && t2.includes('오늘 하루 안 보기'),
+      '새 글 알림: 공개 글만 (소설은 작품명 > 회차 제목), 스포일러는 가림', t2.replace(/\n+/g, ' | '));
+    ok(t2.includes('일기 > 우클릭 금지 새 글') && !t2.includes('ZZZ'), '새 글 알림: 우클릭 금지 글은 제목·날짜만 (글 목록처럼 앞부분 숨김)', t2.replace(/\n+/g, ' | '));
+    const raw = await (await nctx.request.get(B + '/new-posts?after=0')).text();
+    ok(!raw.includes('QQQ') && !raw.includes('비공개 일기') && !raw.includes('숨은반전') && !raw.includes('ZZZ'), '새 글 알림: 조회 주소에 비공개 글·스포일러·우클릭 금지 글 앞부분이 없음', raw.slice(0, 200));
+
+    // 3. × = 이번 방문 동안만 (새 탭 = 새 방문이면 다시 뜸)
+    await np.click('.np-box .nt-close'); await np.waitForTimeout(300);
+    await np.goto(B + '/'); await opened();
+    const afterX = await box();
+    const np2 = await nctx.newPage(); watch(np2, '새 글 알림 방문자 2');
+    await np2.goto(B + '/'); await opened(np2);
+    ok(afterX === 0 && (await np2.locator('.np-box').count()) === 1, '새 글 알림: × 는 이번 방문 동안만 닫음', `${afterX}`);
+
+    // 4. 오늘 하루 안 보기 = 오늘만 (본 것으로 치지 않아 다음 날 다시 뜸)
+    await np2.click('.np-box .nt-snooze'); await np2.waitForTimeout(300);
+    const np3 = await nctx.newPage(); watch(np3, '새 글 알림 방문자 3');
+    await np3.goto(B + '/'); await opened(np3);
+    const snoozed = await np3.locator('.np-box').count();
+    await np3.evaluate(() => localStorage.setItem('np-snooze', '2000-1-1'));
+    await np3.goto(B + '/list'); await opened(np3);
+    ok(snoozed === 0 && (await np3.locator('.np-box').count()) === 1 && (await np3.evaluate(() => localStorage.getItem('np-last'))) === base,
+      '새 글 알림: 오늘 하루 안 보기는 오늘만 (다음 날 같은 글이 다시 뜸)', `${snoozed}`);
+
+    // 5. 모두 확인 = 여기까지 봤음 (그 뒤 글만). 다른 탭이 더 뒤까지 확인했으면 더 작은 값으로 덮어쓰지 않음
+    const np3b = await nctx.newPage(); watch(np3b, '새 글 알림 방문자 3b');
+    await np3b.goto(B + '/'); await opened(np3b);
+    await np3b.click('.np-box .nt-btns .btn:not(.nt-snooze)'); await np3b.waitForTimeout(300);
+    const readOne = await np3b.evaluate(() => localStorage.getItem('np-last'));
+    const ahead = String(Number(n4.id) + 50);
+    await np3b.evaluate((v) => localStorage.setItem('np-last', v), ahead);
+    await np3.click('.np-box .nt-btns .btn:not(.nt-snooze)'); await np3.waitForTimeout(300);
+    const kept = await np3.evaluate(() => localStorage.getItem('np-last'));
+    ok(Number(readOne) === Number(n4.id) && kept === ahead, '새 글 알림: 여러 탭에서 모두 확인해도 더 뒤까지 본 기록을 되돌리지 않음', `${readOne} / ${kept}`);
+    await np3.evaluate((v) => localStorage.setItem('np-last', v), String(n4.id));
+    const np4 = await nctx.newPage(); watch(np4, '새 글 알림 방문자 4');
+    await np4.goto(B + '/'); await opened(np4);
+    const seen = await np4.evaluate(() => localStorage.getItem('np-last'));
+    ok((await np4.locator('.np-box').count()) === 0 && Number(seen) === Number(n4.id), '새 글 알림: 모두 확인하면 다음엔 안 뜸', `${seen} / ${n4.id}`);
+
+    // 6. 기억한 번호가 망가졌으면(16자리 이상 등) 처음 온 사람처럼 기준을 다시 잡음
+    await np4.evaluate(() => localStorage.setItem('np-last', '1234567890123456'));
+    const np4b = await nctx.newPage(); watch(np4b, '새 글 알림 방문자 4b');
+    await np4b.goto(B + '/list'); await opened(np4b);
+    const fixed = await np4b.evaluate(() => localStorage.getItem('np-last'));
+    ok((await np4b.locator('.np-box').count()) === 0 && Number(fixed) === Number(n4.id), '새 글 알림: 망가진 기억 번호는 기준을 다시 잡음', fixed);
+
+    // 7. 관리자에게는 안 띄움 (스크립트도 안 넣음)
+    await ad.goto(B + '/'); await ad.waitForTimeout(500);
+    ok((await ad.locator('script[src*="newposts.js"]').count()) === 0 && (await ad.locator('.np-box').count()) === 0, '새 글 알림: 관리자에게는 안 띄움');
+
+    // 8. 관리자 페이지 「알림」 칸에서 끄면 안 뜨고, 다시 켜면 뜸 (꺼짐 응답은 저장하지 않으므로 켜자마자 같은 주소로 물어도 뜸)
+    await ad.goto(B + '/settings?x=1#manage');
+    const subName = await ad.locator('#sub-notify').innerText();
+    const order = await ad.$$eval('#subpanel-notify h2', (els) => els.map((e) => e.textContent.trim()).join(','));
+    const tabs = await ad.$$eval('#panel-manage [data-sub]', (els) => els.map((e) => e.textContent.trim()).join(','));
+    await ad.locator('#new-posts input[name=on]').uncheck();
+    await Promise.all([ad.waitForNavigation(), ad.click('#new-posts button[type=submit]')]);
+    const offNotice = (await ad.locator('#new-posts .notice').innerText().catch(() => '')) === '저장했습니다.' && (await ad.locator('#subpanel-notify').isVisible());
+    const np5 = await nctx.newPage(); watch(np5, '새 글 알림 방문자 5');
+    await np5.goto(B + '/'); await np5.evaluate(() => localStorage.setItem('np-last', '1'));
+    await np5.goto(B + '/list'); await opened(np5);
+    const offCount = await np5.locator('.np-box').count();
+    const offRes = await nctx.request.get(B + '/new-posts?after=2');
+    const offJson = await offRes.json();
+    const offCc = offRes.headers()['cache-control'] || '';
+    const offCc0 = (await nctx.request.get(B + '/new-posts')).headers()['cache-control'] || '';
+    await ad.goto(B + '/settings#manage');
+    await ad.locator('#new-posts input[name=on]').check();
+    await Promise.all([ad.waitForNavigation(), ad.click('#new-posts button[type=submit]')]);
+    const np5b = await nctx.newPage(); watch(np5b, '새 글 알림 방문자 5b');
+    await np5b.goto(B + '/'); await np5b.evaluate(() => localStorage.setItem('np-last', '1'));
+    await np5b.goto(B + '/list'); await opened(np5b);
+    ok(subName.trim() === '알림' && order === '새 글 알림' && tabs === '알림,사진 정리,보안,업데이트' && offNotice && offCount === 0 && offJson.off === true && /no-store/.test(offCc) && /no-store/.test(offCc0) && (await np5b.locator('.np-box').count()) === 1,
+      '새 글 알림: 관리 → 알림(맨 앞 칸)에서 끄고 켜기 (꺼짐 응답은 저장 안 해 켜면 바로 뜸)', JSON.stringify({ subName, order, tabs, offNotice, offCount, offJson, offCc, offCc0 }));
+
+    // 9. 설정 저장: 관리자가 아니거나 보안 토큰이 틀리면 거절
+    const forged = await nctx.request.post(B + '/settings/new-posts', { form: { csrf: 'x', on: '' }, maxRedirects: 0 });
+    const badTok = await adctx.request.post(B + '/settings/new-posts', { form: { csrf: 'bad-token', on: '' }, maxRedirects: 0 });
+    const stillOn = (await (await nctx.request.get(B + '/new-posts?after=4')).json()).off !== true;
+    ok(forged.status() === 303 && (forged.headers().location || '').startsWith('/login') && badTok.status() === 400 && stillOn, '새 글 알림: 관리자 아니거나 보안 토큰이 틀리면 설정을 못 바꿈', `${forged.status()} / ${badTok.status()}`);
+    // 10. 로그아웃·비밀번호 변경 뒤에는 그대로 「보안」 칸이 열림. 로그인 화면에는 스크립트를 넣지 않음 (설치 화면은 1번 묶음에서 확인)
+    const opens = [];
+    for (const q of ['loggedout=1', 'pwchanged=1', 'pwerr=wrong']) {
+      await ad.goto(B + '/settings?' + q + '#manage');
+      opens.push(await ad.$$eval('#panel-manage [data-subpanel]', (l) => l.filter((x) => x.offsetParent).map((x) => x.dataset.subpanel).join()));
+    }
+    ok(opens.every((x) => x === 'security'), '새 글 알림: 로그아웃·비밀번호 변경 뒤에는 「보안」 칸이 열림', opens.join());
+    const scripts = [];
+    for (const u of ['/login', '/list']) scripts.push((await (await nctx.request.get(B + u)).text()).includes('/assets/newposts.js'));
+    ok(scripts.join() === 'false,true', '새 글 알림: 로그인 화면에는 스크립트를 넣지 않음', scripts.join());
+    for (const id of made.splice(0)) await adctx.request.post(B + '/delete', { form: { csrf: adCsrf, id }, maxRedirects: 0 });
+    } finally {
+      // 중간에 멈춰도 뒤 시험이 깨지지 않게 정리 (남은 글은 DB에서 바로 지움)
+      d1("DELETE FROM settings WHERE k = 'new_post_notify'");
+      if (made.length) d1(`DELETE FROM posts WHERE id IN (${made.map(Number).join(',')}); DELETE FROM post_images WHERE post_id IN (${made.map(Number).join(',')}); DELETE FROM settings WHERE k = 'post_counts'`);
+      if (catsOrig !== null) d1(`UPDATE settings SET v = '${catsOrig.replace(/'/g, "''")}' WHERE k = 'categories'; DELETE FROM series_info WHERE category = 'npnv'`);
+      await nctx.close(); await adctx.close();
+    }
   }
 
   // ---------- 23. "비밀번호를 잊었어요"로 다시 설치하면 예전 로그인은 모두 끊김 ----------

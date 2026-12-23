@@ -50,6 +50,7 @@ export async function loadSite(env) {
     profileLabel: s.profile_label || DEFAULT_SITE.profileLabel,
     profileEnabled: s.profile_enabled == null ? DEFAULT_SITE.profileEnabled : s.profile_enabled === '1',
     profileHasContent: s.profile_has_content === '1',
+    newPostNotify: s.new_post_notify == null ? DEFAULT_SITE.newPostNotify : s.new_post_notify === '1',
     adminNick: String(pf.nickname || '').trim() || '무명',
     adminPhoto: UPLOAD_IMG_RE.test(String(pf.photo || ''))
       ? String(pf.photo) : '',

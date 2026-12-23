@@ -7,6 +7,7 @@ export const DEFAULT_SITE = {
   allLabel: '전체',
   profileLabel: '프로필',
   profileEnabled: true,
+  newPostNotify: true, // 방문자 새 글 알림 (설정의 「관리 → 알림」에서 끔)
   // game: true 인 카테고리는 글쓰기에 게임 정보 입력란이 나옴
   categories: [
     { key: 'diary', name: '일기', game: false },

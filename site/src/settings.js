@@ -9,6 +9,7 @@ import { titleFontClass } from './layout.js';
 import { page, redirect, requireAdmin, requireCsrf, readForm } from './http.js';
 import { pwError } from './auth.js';
 import { countRows } from './counts.js';
+import { newPostsSection } from './newposts.js';
 import { findUnusedImages, deleteImages, unusedBundles } from './images.js';
 
 const MAX_CATEGORIES = 30;
@@ -27,7 +28,7 @@ async function shownCounts(c) {
 
 const SETTINGS_TABS = [['design', '디자인'], ['profile', '프로필'], ['category', '카테고리'], ['manage', '관리']];
 const DESIGN_SUBS = [['sitename', '사이트 이름'], ['header', '헤더 이미지'], ['corner', '모서리 장식'], ['favicon', '파비콘'], ['accent', '포인트 색상']];
-const MANAGE_SUBS = [['images', '사진 정리'], ['security', '보안'], ['update', '업데이트']];
+const MANAGE_SUBS = [['notify', '알림'], ['images', '사진 정리'], ['security', '보안'], ['update', '업데이트']];
 
 const seriesClashMsg = (names) => `옮길 카테고리에 같은 이름의 작품이 있어 실패했습니다: ${names.map((x) => `「${x}」`).join(', ')}`;
 const CATS_STALE_MSG = '다른 창에서 카테고리가 수정되었습니다. 아래는 현재 카테고리 목록입니다. 확인한 뒤 다시 저장해 주세요. (카테고리 외 설정은 이 창에서 수정한 그대로입니다)';
@@ -255,7 +256,12 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
   </form>
 
   <div class="tab-panel" id="panel-manage" role="tabpanel" aria-labelledby="tab-manage" data-panel="manage">
-  ${subTabs(MANAGE_SUBS, '관리 설정 메뉴', ['loggedout', 'pwchanged', 'pwerr'].some((k) => c.url.searchParams.has(k)) ? 'security' : '')}
+  ${subTabs(MANAGE_SUBS, '관리 설정 메뉴',
+    c.url.searchParams.has('newposts') ? 'notify' : ['loggedout', 'pwchanged', 'pwerr'].some((k) => c.url.searchParams.has(k)) ? 'security' : '')}
+  <div class="sub-panel" id="subpanel-notify" role="tabpanel" aria-labelledby="sub-notify" data-subpanel="notify">
+  ${newPostsSection(c)}
+  </div>
+
   <div class="sub-panel" id="subpanel-images" role="tabpanel" aria-labelledby="sub-images" data-subpanel="images">
   <section class="set-group" id="images">
     <h2 class="nojs-only">사진 정리</h2>
