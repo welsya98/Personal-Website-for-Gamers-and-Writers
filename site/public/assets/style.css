@@ -609,6 +609,7 @@ html:not(.js) .cmt-btns { display: none; }
   width: 320px; max-width: calc(100vw - 32px);
   display: grid; gap: 10px;
 }
+.side-open .notify-stack { display: none; } /* 휴대폰 메뉴 서랍을 가리지 않게 */
 .notify {
   background: var(--bg); color: var(--text);
   border: 1px solid var(--line); border-radius: 12px;

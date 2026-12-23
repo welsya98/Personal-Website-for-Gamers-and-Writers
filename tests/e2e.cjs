@@ -2759,6 +2759,15 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     ok(subName.trim() === '알림' && order === '새 글 알림' && tabs === '알림,사진 정리,보안,업데이트' && offNotice && offCount === 0 && offJson.off === true && /no-store/.test(offCc) && /no-store/.test(offCc0) && (await np5b.locator('.np-box').count()) === 1,
       '새 글 알림: 관리 → 알림(맨 앞 칸)에서 끄고 켜기 (꺼짐 응답은 저장 안 해 켜면 바로 뜸)', JSON.stringify({ subName, order, tabs, offNotice, offCount, offJson, offCc, offCc0 }));
 
+    // 휴대폰: ☰ 메뉴를 열면 팝업을 숨기고, 닫으면 다시 보임
+    await np5b.setViewportSize({ width: 390, height: 844 });
+    const pop = [await np5b.locator('.np-box').isVisible()];
+    await np5b.click('#side-toggle'); await np5b.waitForTimeout(400);
+    pop.push(await np5b.locator('.np-box').isVisible());
+    await np5b.click('#side-toggle'); await np5b.waitForTimeout(400);
+    pop.push(await np5b.locator('.np-box').isVisible());
+    ok(pop.join() === 'true,false,true', '새 글 알림: 휴대폰에서 메뉴를 열면 팝업을 숨기고, 닫으면 다시 보임', pop.join());
+
     // 9. 설정 저장: 관리자가 아니거나 보안 토큰이 틀리면 거절
     const forged = await nctx.request.post(B + '/settings/new-posts', { form: { csrf: 'x', on: '' }, maxRedirects: 0 });
     const badTok = await adctx.request.post(B + '/settings/new-posts', { form: { csrf: 'bad-token', on: '' }, maxRedirects: 0 });
