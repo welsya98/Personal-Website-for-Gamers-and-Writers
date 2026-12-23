@@ -90,6 +90,19 @@ body.mce-content-body {
   margin: .5em 0;
   cursor: zoom-in;
 }
+/* 사진 묶음: 2열 · 3열(폰 2열) · 웹툰(틈 없이). 이름은 저장된 글에 남으므로 바꾸지 않음 */
+.entry .img-group { display: grid; gap: 6px; margin: .8em 0; }
+.entry .img-group.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.entry .img-group.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.entry .img-group img { display: block; width: 100%; height: auto; margin: 0; }
+.entry .img-group.webtoon { gap: 0; max-width: 560px; margin-left: auto; margin-right: auto; }
+.entry .img-group.webtoon img { border-radius: 0; }
+.entry .img-group.webtoon img:first-child { border-radius: 4px 4px 0 0; }
+.entry .img-group.webtoon img:last-child { border-radius: 0 0 4px 4px; }
+.entry .img-group.webtoon img:only-child { border-radius: 4px; }
+@media (max-width: 600px) { .entry .img-group.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mce-content-body .img-group { cursor: default; }
+.mce-content-body .img-group[data-mce-selected] { outline: 3px solid var(--accent); outline-offset: 2px; }
 .entry figure { margin: 1.6em 0; text-align: center; }
 .entry figure img { margin: 0; }
 .entry figcaption { margin-top: .6em; font-size: 14px; color: var(--sub); }

@@ -2225,6 +2225,283 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     check('글쓰기 화면에서 달 버튼 → 편집기 바탕·도구 모양도 바로 바뀜', bg0 !== bg1 && bg2 === bg0 && skin1, [bg0, bg1, bg2, skin1].join(' | '));
   }
 
+  // ---------- 22-3. 이미지 묶음 (2열·3열·웹툰) ----------
+  {
+    const gc = await b.newContext({ storageState: await A.context().storageState(), userAgent: UA, viewport: { width: 1300, height: 900 } });
+    const G = await gc.newPage(); watch(G, '묶음');
+    const png = fs.readFileSync(FX('clean.png'));
+    const P = (name) => ({ name, mimeType: 'image/png', buffer: png });
+    const ready = () => G.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized, null, { timeout: 20000 });
+    const btn = (k) => G.evaluate((k) => tinymce.get('editor-area').ui.registry.getAll().buttons[k].onAction(), k);
+    const selectGroup = (i = 0) => G.evaluate((i) => { const ed = tinymce.get('editor-area'); ed.selection.select(ed.getBody().querySelectorAll('.img-group')[i]); }, i);
+    const edit = async () => { await selectGroup(); await btn('imggroupedit'); await G.waitForSelector('.ig-dlg'); };
+    const addFiles = async (names) => {
+      const [fc] = await Promise.all([G.waitForEvent('filechooser'), G.click('.ig-drop:not([hidden]), .ig-more:not([hidden])')]);
+      await fc.setFiles(names.map(P));
+    };
+    const names = () => G.$$eval('.ig-fn', (x) => x.map((e) => e.textContent).join(','));
+    const content = () => G.evaluate(() => tinymce.get('editor-area').getContent());
+    const parts = (html) => G.evaluate((html) => {
+      const d = new DOMParser().parseFromString(html, 'text/html');
+      return Array.from(d.querySelectorAll('.img-group')).map((g) => g.className + ':' + Array.from(g.children).map((c) => (c.nodeName === 'IMG' ? c.getAttribute('src') : c.nodeName)).join(','));
+    }, html);
+    const marks = /contenteditable|data-mce|data-ig/;
+    const locked = () => G.evaluate(() => Array.from(tinymce.get('editor-area').getBody().querySelectorAll('.img-group')).every((g) => g.getAttribute('contenteditable') === 'false'));
+    const waitGroup = (cls) => G.waitForFunction((cls) => tinymce.get('editor-area').getBody().querySelector('.img-group' + cls), cls || '', { timeout: 20000 });
+    const reset = () => G.evaluate(() => { const ed = tinymce.get('editor-area'); ed.setContent(''); ed.setDirty(false); });
+
+    // 넣기 창
+    await G.goto(B + '/write?cat=' + DIARY); await ready();
+    await btn('multiupload'); await G.waitForSelector('.ig-dlg');
+    const empty = await G.evaluate(() => [!document.querySelector('.ig-drop').hidden, document.querySelector('.ig-list').hidden, document.querySelector('.ig-ok').disabled].join(','));
+    await addFiles(['b.png', 'c.png', 'a.png']);
+    const n1 = await names();
+    await G.locator('.ig-row').nth(0).locator('[data-mv="1"]').click();
+    const n2 = await names();
+    await G.click('[data-layout="cols-3"]'); await G.click('.ig-ok');
+    await waitGroup('.cols-3');
+    const h1 = await content(), g1 = await parts(h1), src1 = g1[0].split(':')[1].split(',');
+    check('이미지 묶음: 빈 창 → 이름순 → 순서 바꾸기 → 3열로 넣음 (편집 중에는 한 덩어리, 저장할 글에는 표시 없음)',
+      empty === 'true,true,true' && n1 === 'a.png,b.png,c.png' && n2 === 'b.png,a.png,c.png' && g1.length === 1 && g1[0].startsWith('img-group cols-3:') && src1.length === 3 && !marks.test(h1) && await locked(),
+      [empty, n1, n2, h1].join(' | '));
+    // 창에 파일을 끌어다 놓기, 닫기(Esc)
+    await btn('multiupload'); await G.waitForSelector('.ig-dlg');
+    await G.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['x'], 'z.png', { type: 'image/png' })); dt.items.add(new File(['x'], 'memo.txt', { type: 'text/plain' }));
+      document.querySelector('.ig-dlg').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    });
+    const dropped = await names();
+    await G.keyboard.press('Escape');
+    check('이미지 묶음: 창에 끌어다 놓은 파일은 이미지만 담고, Esc 로 닫으면 글은 그대로', dropped === 'z.png' && await G.locator('.ig-dlg').count() === 0 && await content() === h1, dropped);
+
+    // 묶음을 눌러 나오는 도구로 편집·삭제
+    await G.frameLocator('.tox-edit-area iframe').locator('.img-group img').first().click();
+    await G.click('.tox-pop .tox-tbtn[aria-label="묶음 이미지 편집"]'); await G.waitForSelector('.ig-dlg');
+    const opened = await G.evaluate(() => [document.querySelectorAll('.ig-row').length, document.querySelector('.ig-lay [aria-checked="true"]').getAttribute('data-layout'), document.querySelector('.ig-ok').textContent].join(','));
+    await G.locator('.ig-row').nth(1).locator('[data-rm]').click();
+    await G.click('[data-layout="cols-2"]'); await G.click('.ig-ok');
+    await waitGroup('.cols-2');
+    const h2 = await content(), g2 = await parts(h2);
+    check('이미지 묶음: 묶음을 눌러 다시 열고 한 장 빼고 2열로 → 제자리에서 바뀜', opened === '3,cols-3,적용 (3장)' && g2.join() === `img-group cols-2:${src1[0]},${src1[2]}` && !marks.test(h2), opened + ' | ' + h2);
+    // 실행 취소·다시 실행
+    const step = async (k) => { await G.evaluate((k) => tinymce.get('editor-area').undoManager[k](), k); return [(await parts(await content())).join(), await locked(), marks.test(await content())].join(); };
+    const back = await step('undo'), again = await step('redo');
+    check('이미지 묶음: 실행 취소 한 번에 편집 전으로, 다시 실행하면 편집한 모양으로 (한 덩어리 유지)', back === [g1.join(), true, false].join() && again === [g2.join(), true, false].join(), back + ' | ' + again);
+    // HTML 탭 왕복
+    await G.click('.editor-tabs [data-mode="html"]');
+    const src = await G.inputValue('#html-source');
+    await G.click('.editor-tabs [data-mode="visual"]');
+    check('이미지 묶음: HTML 탭에 다녀와도 그대로', src === h2 && await content() === h2 && await locked(), src);
+    // 웹툰 묶음도 넣고 저장 → 글 화면·다시 열기
+    await G.evaluate(() => { const ed = tinymce.get('editor-area'); ed.selection.select(ed.getBody(), true); ed.selection.collapse(false); });
+    await btn('multiupload'); await G.waitForSelector('.ig-dlg'); await addFiles(['w1.png', 'w2.png']);
+    await G.click('[data-layout="webtoon"]'); await G.click('.ig-ok'); await waitGroup('.webtoon');
+    await G.fill('input[name=title]', '이미지 묶음 시험');
+    await Promise.all([G.waitForNavigation(), G.click('.write-bar button[type=submit]')]);
+    const gid = Number(new URL(G.url()).searchParams.get('id'));
+    const saved = () => JSON.parse(d1(`SELECT content FROM posts WHERE id = ${gid}`))[0].results[0].content;
+    const s1 = saved(), sp = await parts(s1), used = sp.flatMap((x) => x.split(':')[1].split(','));
+    await G.goto(B + '/write?id=' + gid); await ready();
+    const reopened = await locked();
+    await Promise.all([G.waitForNavigation(), G.click('.write-bar button[type=submit]')]);
+    check('이미지 묶음: 저장한 글에 편집기 표시가 없고, 다시 열어 그대로 저장해도 같음', sp.length === 2 && sp[1].startsWith('img-group webtoon:') && used.length === 4 && !marks.test(s1) && reopened && saved() === s1, s1);
+
+    // 방문자: 묶음 안 사진이 보이고, 눌러서 크게 보면 묶음 사진끼리 넘어감
+    await V.goto(B + '/post?id=' + gid);
+    const seen = await Promise.all(used.map(async (u) => (await V.request.get(B + u)).status()));
+    await V.locator('.entry .img-group img').first().click();
+    const lb1 = await text(V, '.lightbox.open .lb-count');
+    await V.keyboard.press('ArrowRight');
+    const lb2 = await text(V, '.lightbox.open .lb-count');
+    await V.keyboard.press('Escape');
+    check('이미지 묶음: 방문자에게 사진이 모두 보이고 크게 보기에서 넘어감', seen.every((x) => x === 200) && lb1 === '1 / 4' && lb2 === '2 / 4', [seen, lb1, lb2].join(' | '));
+    // 배치: PC 3열·폰 2열, 웹툰은 틈 없음
+    const lay = async (html, w) => {
+      await V.setViewportSize({ width: w, height: 900 });
+      return V.evaluate((html) => {
+        const e = document.querySelector('.entry'); e.innerHTML = html;
+        return Array.from(e.querySelectorAll('.img-group')).map((g) => {
+          const r = Array.from(g.children).map((c) => c.getBoundingClientRect());
+          return new Set(r.map((x) => Math.round(x.left))).size + (g.classList.contains('webtoon') ? '/' + Math.round(r[1].top - r[0].bottom) : '');
+        }).join();
+      }, html);
+    };
+    const I = '<img src="/uploads/none.png" alt="" style="height:40px">', L = ['cols-2', 'cols-3', 'webtoon'].map((k) => `<div class="img-group ${k}">${I.repeat(3)}</div>`).join('');
+    const pc = await lay(L, 1300), ph = await lay(L, 390);
+    await V.setViewportSize({ width: 1300, height: 900 });
+    check('이미지 묶음: PC 는 2열·3열, 휴대폰은 3열도 2열, 웹툰은 사이 틈 없음', pc === '2,3,1/0' && ph === '2,2,1/0', pc + ' | ' + ph);
+    const inUse = d1(`SELECT key FROM post_images WHERE post_id = ${gid}`);
+    check('이미지 묶음: 저장하면 묶음 안 사진이 모두 사용 중으로 기록됨 (사진 정리 대상이 아님)', used.every((u) => inUse.includes('"' + u.replace('/uploads/', '') + '"')), used.join());
+
+    // 첫 페이지에 넣은 묶음
+    const homeBefore = d1("SELECT v FROM settings WHERE k = 'home_html'");
+    await G.goto(B + '/home/edit'); await ready();
+    await G.evaluate((h) => { const ed = tinymce.get('editor-area'); ed.setContent(h + '<p>첫 페이지</p>'); }, s1);
+    const homeLocked = await locked();
+    await Promise.all([G.waitForNavigation(), G.click('.write-bar button[type=submit]')]);
+    await V.goto(B + '/');
+    check('이미지 묶음: 첫 페이지에도 들어감', homeLocked && JSON.stringify(await V.$$eval('.home-page .img-group', (g) => g.map((x) => x.className + ':' + x.querySelectorAll('img').length))) === '["img-group cols-2:2","img-group webtoon:2"]' && !marks.test(d1("SELECT v FROM settings WHERE k = 'home_html'")));
+    const hv = JSON.parse(homeBefore)[0].results[0]?.v || '';
+    d1(`UPDATE settings SET v = '${hv.replace(/'/g, "''")}' WHERE k = 'home_html'`);
+
+    // 임시 저장본을 되살려도 묶음 그대로, 저장할 글에 표시 없음
+    await G.goto(B + '/write?cat=' + DIARY); await ready();
+    await G.evaluate((h) => { const ed = tinymce.get('editor-area'); ed.setContent(h); ed.setDirty(true); ed.plugins.autosave.storeDraft(); ed.setDirty(false); }, s1);
+    await G.reload(); await ready();
+    await G.waitForFunction(() => tinymce.get('editor-area').getBody().querySelector('.img-group'), null, { timeout: 5000 }).catch(() => {});
+    const dr = await content();
+    check('이미지 묶음: 임시 저장글을 불러와도 그대로', (await parts(dr)).join() === sp.join() && !marks.test(dr) && await locked(), dr);
+    // 「기본」을 고르면 묶음이 풀림, 휴지통은 묶음만 지움
+    await edit(); await G.click('[data-layout=""]'); await G.click('.ig-ok'); await G.waitForSelector('.ig-dlg', { state: 'detached' });
+    const h3 = await content(), solo = src1[0] && h3.includes(`<p><img src="${src1[0]}"`) && h3.includes(`<p><img src="${src1[2]}"`);
+    await selectGroup(); await btn('imggroupremove');
+    const h4 = await content();
+    check('이미지 묶음: 「기본」으로 바꾸면 한 장씩 풀리고, 삭제는 묶음만 지움', solo && (await parts(h3)).join() === sp[1] && (await parts(h4)).length === 0 && h4.includes(src1[0]) && h4.includes(src1[2]), h3 + ' | ' + h4);
+    // 「기본」으로 넣은 글은 예전과 같은 HTML
+    await G.evaluate(() => { const ed = tinymce.get('editor-area'); ed.setContent('<p>가나다라</p>'); ed.selection.setCursorLocation(ed.getBody().firstChild.firstChild, 2); });
+    await btn('multiupload'); await G.waitForSelector('.ig-dlg'); await addFiles(['2.png', '10.png']); await G.click('.ig-ok');
+    await G.waitForFunction(() => tinymce.get('editor-area').getBody().querySelectorAll('img').length === 2);
+    const plain = (await content()).replace(/src="[^"]+"/g, 'src').replace(/ (width|height)="\d+"/g, '').replace(/\n/g, '');
+    check('이미지 여러 장: 「기본」은 예전처럼 한 장씩 문단으로 들어감', plain === '<p>가나</p><p><img src alt=""></p><p><img src alt=""></p><p>다라</p>', plain);
+    await reset();
+
+    // 다른 조작과 겹치는 경우
+    const U = (n) => `/uploads/2026/01/${n}.png`;
+    const G2 = `<div class="img-group cols-2"><img src="${U('ga')}" alt=""><img src="${U('gb')}" alt=""></div>`;
+    const set = (html) => G.evaluate((h) => { const ed = tinymce.get('editor-area'); ed.notificationManager.close(); ed.setContent(h); ed.selection.setCursorLocation(ed.getBody().lastChild, 0); }, html);
+    const notes = () => G.$$eval('.tox-notification', (l) => l.map((n) => n.textContent).join(' / '));
+    let release;
+    const hold = async () => { const gate = new Promise((res) => { release = res; }); await G.route('**/upload', async (rt) => { await gate; await rt.continue(); }); };
+    const finish = async () => { release(); await G.waitForFunction(() => !document.querySelector('.tox-notification--info'), null, { timeout: 20000 }); await G.waitForTimeout(100); await G.unroute('**/upload'); };
+    const apply = async () => { await G.click('.ig-ok'); await G.waitForSelector('.tox-notification--info'); };
+
+    await set(G2 + '<p>뒤</p>'); await hold(); await edit(); await addFiles(['t1.png']); await apply();
+    await G.evaluate(() => { const ed = tinymce.get('editor-area'); ed.dom.remove(ed.getBody().querySelector('.img-group')); });
+    await finish();
+    const r1 = await content(), m1 = await notes();
+    check('이미지 묶음 (반례 1): 올리는 동안 지운 묶음은 다시 생기지 않고 알림', !r1.includes('img-group') && m1.includes('수정되거나 삭제되어 실패했습니다') && !m1.includes('업로드 완료'), r1 + ' | ' + m1);
+
+    await set(G2 + '<p>뒤</p>'); await hold(); await edit(); await addFiles(['t2.png']); await apply();
+    await G.evaluate(() => { const g = tinymce.get('editor-area').getBody().querySelector('.img-group'); g.classList.replace('cols-2', 'cols-3'); });
+    await finish();
+    const r1b = await parts(await content());
+    check('이미지 묶음 (반례 1-2): 올리는 동안 바뀐 묶음은 바뀐 그대로 둠', r1b.join() === `img-group cols-3:${U('ga')},${U('gb')}` && (await notes()).includes('수정되거나 삭제되어 실패했습니다'), r1b.join());
+
+    await set('<p>앞</p>'); await hold(); await btn('multiupload'); await G.waitForSelector('.ig-dlg'); await addFiles(['t3.png', 't4.png']); await G.click('[data-layout="cols-2"]'); await apply();
+    await G.click('.editor-tabs [data-mode="html"]');
+    const stay = await G.evaluate(() => document.getElementById('html-source').hidden), m2 = await notes();
+    let asked = '';
+    G.once('dialog', (d) => { asked = d.message(); d.dismiss(); });
+    await G.fill('input[name=title]', '올리는 중 등록 시험');
+    await G.evaluate(() => document.getElementById('write-form').requestSubmit());
+    await G.waitForTimeout(200);
+    const stayed = new URL(G.url()).pathname === '/write';
+    await finish();
+    const r2 = await parts(await content());
+    check('이미지 묶음 (반례 2): 올리는 동안 HTML 탭 전환과 등록을 막고, 끝나면 묶음이 글에 들어감',
+      stay && m2.includes('업로드를 마친 뒤 HTML 탭으로') && asked.includes('업로드가 끝난 뒤 등록') && stayed && r2.length === 1 && r2[0].split(',').length === 2, [stay, m2, asked, stayed, r2].join(' | '));
+
+    await set(G2 + '<p id="keep-me">다음</p>'); await edit(); await G.click('[data-layout="cols-3"]'); await G.click('.ig-ok'); await waitGroup('.cols-3');
+    check('이미지 묶음 (반례 3): 배치만 바꿔도 다음 문단의 id 가 남음', (await content()).includes('<p id="keep-me">다음</p>'), await content());
+
+    await set(G2.replace(/(<img[^>]*gb[^>]*>)/, '<a href="/x">$1</a><p>설명</p>') + '<p>뒤</p>');
+    const b4 = await content(); await selectGroup(); await btn('imggroupedit'); await G.waitForTimeout(200);
+    check('이미지 묶음 (반례 4): 링크·글이 든 묶음은 편집 창을 열지 않고 알림', await G.locator('.ig-dlg').count() === 0 && await content() === b4 && (await notes()).includes('편집할 수 없습니다'), b4);
+
+    await set('<details class="mce-accordion" open="open"><summary>접기</summary>' + G2 + '</details><p>끝</p>');
+    await edit(); await G.click('[data-layout="cols-3"]'); await G.click('.ig-ok'); await waitGroup('.cols-3');
+    const r5 = await G.evaluate(() => { const ed = tinymce.get('editor-area'); return [ed.getBody().lastElementChild.textContent, !!ed.selection.getNode().closest('details')].join(); });
+    check('이미지 묶음 (반례 5): 접기 안 마지막 묶음을 고쳐도 커서와 빈 줄이 접기 안에 있음', r5 === '끝,true', r5);
+
+    await set(G2.replace('ga.png', 'bad%E0%A4%A.png') + '<p>뒤</p>'); await edit();
+    const r6 = await names(); await G.click('.ig-cancel');
+    check('이미지 묶음 (반례 6): 파일 이름의 % 표기가 잘못돼도 편집 창이 열림', r6 === 'bad%E0%A4%A.png,gb.png', r6);
+
+    await set(G2 + '<p>뒤</p>'); await edit();
+    const inDlg = () => G.evaluate(() => !!document.activeElement.closest('.ig-dlg'));
+    await G.focus('.ig-ok'); await G.keyboard.press('Tab'); const t1 = await inDlg();
+    await G.keyboard.press('Shift+Tab'); const t2 = await inDlg();
+    await G.focus('[data-layout="cols-2"]'); await G.keyboard.press('ArrowRight');
+    const arrow = await G.evaluate(() => document.querySelector('.ig-lay [aria-checked="true"]').getAttribute('data-layout') + document.activeElement.getAttribute('data-layout'));
+    const lbl = await G.getAttribute('.ig-row:nth-child(2) [data-rm]', 'aria-label');
+    await G.click('.ig-cancel');
+    check('이미지 묶음 (반례 7): Tab 은 창 안에서 돌고, 배치는 방향키로, 버튼 이름에 번호', t1 && t2 && arrow === 'cols-3cols-3' && lbl === '2번 빼기', [t1, t2, arrow, lbl].join());
+
+    await set(G2.replace('</div>', `<img src="${U('gc')}" alt=""></div>`) + '<p>뒤</p>'); await edit();
+    const drag = async (sel) => {
+      const s = await G.locator('.ig-row').nth(2).locator(sel).boundingBox(), t = await G.locator('.ig-row').nth(0).boundingBox();
+      await G.mouse.move(s.x + s.width / 2, s.y + s.height / 2); await G.mouse.down(); await G.mouse.move(s.x + s.width / 2, t.y + 3, { steps: 10 }); await G.mouse.up();
+      return names();
+    };
+    const d1n = await drag('.ig-fn'), d2n = await drag('.ig-grip');
+    const ta = await G.evaluate(() => ['.ig-row', '.ig-grip'].map((x) => getComputedStyle(document.querySelector(x)).touchAction).join());
+    await G.click('.ig-cancel');
+    check('이미지 묶음 (반례 8): 손잡이로만 순서를 바꾸고, 줄의 나머지는 스크롤', d1n === 'ga.png,gb.png,gc.png' && d2n === 'gc.png,ga.png,gb.png' && ta === 'auto,none', [d1n, d2n, ta].join(' | '));
+
+    await set(G2 + '<p>뒤</p>');
+    await G.route('**/upload', (rt) => rt.fulfill({ status: 413, contentType: 'application/json', body: JSON.stringify({ error: '시험용 실패' }) }));
+    await edit(); await G.locator('.ig-row').nth(0).locator('[data-rm]').click(); await addFiles(['t5.png']); await G.click('.ig-ok');
+    await G.waitForSelector('.tox-notification--warning');
+    const r9 = await parts(await content()), m9 = await notes();
+    await G.unroute('**/upload');
+    check('이미지 묶음 (반례 9): 하나라도 올리지 못하면 원래 묶음 그대로', r9.join() === `img-group cols-2:${U('ga')},${U('gb')}` && m9.includes('수정하지 못했습니다') && m9.includes('실패 1장'), r9.join() + ' | ' + m9);
+
+    // 묶음을 실제로 누르고 도구 버튼도 실제로 누른 뒤 바로 키를 침 (버튼 동작만 부르면 선택 상태가 달라 못 잡음)
+    await gc.route('**/uploads/2026/01/g*.png', (rt) => rt.fulfill({ contentType: 'image/png', body: png }));
+    const wrap = { 사이: `<p>앞글</p>${G2}<p>뒷글</p>`, 맨앞: `${G2}<p>뒷글</p>`, 맨끝: `<p>앞글</p>${G2}`, 묶음만: G2,
+      접기: `<p>앞글</p><details class="mce-accordion" open="open"><summary>제목</summary>${G2}</details><p>뒷글</p>`,
+      표: `<p>앞글</p><table><tbody><tr><td>${G2}</td><td>칸</td></tr></tbody></table><p>뒷글</p>` };
+    const GF = G.frameLocator('.tox-edit-area iframe');
+    const state = () => G.evaluate(() => { const ed = tinymce.get('editor-area'), y = ed.getBody(); return y ? { text: y.textContent, html: ed.getContent() } : null; });
+    const afterTool = async (html, key, tool) => {
+      if (!(await state())) { G.once('dialog', (d) => d.accept()); await G.goto(B + '/write?cat=' + DIARY); await ready(); }
+      await G.evaluate((h) => { const ed = tinymce.get('editor-area'); ed.notificationManager.close(); ed.setContent(h); ed.undoManager.clear(); ed.undoManager.add(); }, html);
+      await GF.locator('.img-group img').first().click();
+      await tool();
+      if (key === '가') await G.keyboard.insertText('가'); else await G.keyboard.press(key);
+      const s = await state();
+      if (!s) return '편집기 본문이 없어짐';
+      // Backspace·Delete 는 옆 글자 하나까지 지울 수 있음
+      const lost = ['앞글', '뒷글', '제목', '칸'].filter((x) => html.includes(x) && !s.text.includes(x) && !(/^(Backspace|Delete)$/.test(key) && [...x].some((c) => s.text.includes(c))));
+      if (lost.length) return '없어진 글: ' + lost.join();
+      if (key === '가' && !s.html.includes('가')) return '친 글자가 안 들어감';
+      for (let i = 0; i < 3; i++) { await G.evaluate(() => tinymce.get('editor-area').undoManager.undo()); if ((await content()).includes('img-group cols-2')) return ''; }
+      return '실행 취소로 묶음이 안 돌아옴';
+    };
+    const KEYS = ['Backspace', 'Enter', 'Delete', '가'];
+    const sweep = async (places, tool) => {
+      const bad = [];
+      for (const w of places) for (const k of KEYS) { const r = await afterTool(wrap[w], k, tool); if (r) bad.push(`${w}·${k}: ${r}`); }
+      return bad;
+    };
+    const trash = await sweep(Object.keys(wrap), () => G.click('.tox-pop .tox-tbtn[aria-label="묶음 이미지 삭제"]'));
+    check('이미지 묶음: 휴지통으로 지운 직후 키를 눌러도 글이 남고, 실행 취소로 묶음이 돌아옴', !trash.length, trash.join(' | '));
+    const redo = (layout) => async () => {
+      await G.click('.tox-pop .tox-tbtn[aria-label="묶음 이미지 편집"]'); await G.click(`[data-layout="${layout}"]`); await G.click('.ig-ok');
+      await G.waitForFunction(() => !tinymce.get('editor-area').getBody().querySelector('.img-group.cols-2'));
+    };
+    const swap = [...await sweep(['사이', '묶음만', '접기'], redo('cols-3')), ...await sweep(['사이', '묶음만', '접기'], redo(''))];
+    check('이미지 묶음: 다시 편집하거나 「기본」으로 푼 직후 키를 눌러도 글이 남고, 실행 취소로 돌아옴', !swap.length, swap.join(' | '));
+
+    // 휴대폰 폭 + 긴 파일 이름: 창과 버튼이 화면 안에
+    const longName = 'Screenshot_20261223_071512_com.example.reallylonggamename.png';
+    const outside = () => G.evaluate(() => ['.ig-dlg', '.ig-ok', '[data-layout="webtoon"]', '.ig-row [data-rm]'].filter((q) => { const r = document.querySelector(q).getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; }).join());
+    const over = [];
+    for (const width of [390, 360]) {
+      await G.setViewportSize({ width, height: 800 });
+      await set('<p>글</p>'); await btn('multiupload'); await G.waitForSelector('.ig-dlg'); await addFiles([longName, 'a.png']);
+      over.push(await outside()); await G.keyboard.press('Escape');
+      await set(G2.replace('ga.png', longName) + '<p>뒤</p>'); await edit();
+      over.push(await outside()); await G.keyboard.press('Escape');
+    }
+    await G.setViewportSize({ width: 1300, height: 900 });
+    check('이미지 묶음: 파일 이름이 길어도 휴대폰에서 창과 버튼이 화면 안에 있음 (새로 넣기·다시 편집)', over.every((x) => !x), over.join(' / '));
+
+    await reset(); await gc.close();
+    d1(`DELETE FROM posts WHERE id = ${gid}; DELETE FROM post_images WHERE post_id = ${gid}`);
+  }
+
   // ---------- 23. "비밀번호를 잊었어요"로 다시 설치하면 예전 로그인은 모두 끊김 ----------
   // README 의 복구 명령을 README 순서 그대로 한 줄씩 실행. 어느 줄 뒤에 멈춰도 예전 열쇠로는 관리자 자리를 못 가짐
   const RESET = [

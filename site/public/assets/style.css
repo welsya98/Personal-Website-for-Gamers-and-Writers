@@ -374,6 +374,49 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--text-strong
 .editor-wrap { margin-top: 10px; }
 .editor-wrap .tox-tinymce { border-radius: 8px; border-color: var(--line); }
 .editor-wrap .tox .tox-tbtn--bespoke[aria-label^="글자 크기 "] .tox-tbtn__select-label { width: 4em; }
+/* 사진 여러 장 넣기 창 */
+.ig-dlg-back { position: fixed; inset: 0; z-index: 1400; background: rgba(0, 0, 0, .45); display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 16px; }
+.ig-dlg { width: 100%; max-width: 640px; max-height: calc(100vh - 32px); display: flex; flex-direction: column; background: var(--bg); color: var(--text); border-radius: 10px; box-shadow: 0 10px 40px rgba(0, 0, 0, .35); }
+.ig-hd { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: 16px; }
+.ig-x { border: 0; background: none; color: var(--text); font-size: 18px; width: 32px; height: 32px; border-radius: 6px; cursor: pointer; }
+.ig-bd { padding: 14px 16px; overflow-y: auto; }
+.ig-lbl { font-weight: 700; margin: 2px 0 8px; }
+.ig-lbl span { font-weight: 400; color: var(--sub); font-size: 13px; }
+.ig-lay { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+.ig-lay button { border: 2px solid var(--line); border-radius: 8px; padding: 10px 4px 8px; background: var(--bg); color: var(--text); font: inherit; cursor: pointer; }
+.ig-lay button[aria-checked="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); font-weight: 700; }
+.ig-ic { display: grid; gap: 3px; width: 48px; height: 32px; margin: 0 auto 6px; }
+.ig-ic i { background: var(--sub); opacity: .55; border-radius: 2px; }
+[aria-checked="true"] .ig-ic i { background: var(--accent); opacity: 1; }
+.ig-ic-one { grid-template-columns: 1fr; width: 30px; }
+.ig-ic-cols-2 { grid-template-columns: 1fr 1fr; }
+.ig-ic-cols-3 { grid-template-columns: 1fr 1fr 1fr; }
+.ig-ic-webtoon { grid-template-columns: 1fr; gap: 0; width: 22px; }
+.ig-ic-webtoon i:nth-child(2) { opacity: .8; }
+.ig-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
+.ig-row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--bg); user-select: none; }
+.ig-row:last-child { border-bottom: 0; }
+.ig-row.drag { background: color-mix(in srgb, var(--accent) 10%, var(--bg)); box-shadow: 0 2px 10px rgba(0, 0, 0, .18); cursor: grabbing; position: relative; z-index: 1; }
+/* 끌기는 손잡이에서만 (줄의 나머지는 폰에서 스크롤) */
+.ig-grip { color: var(--sub); touch-action: none; cursor: grab; padding: 10px 6px; margin: -10px -4px -10px -6px; }
+.ig-n { width: 20px; text-align: right; color: var(--sub); }
+.ig-row img { width: 80px; height: 45px; object-fit: cover; border-radius: 4px; flex: none; }
+.ig-fn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.ig-bt { display: flex; gap: 4px; flex: none; }
+.ig-bt button { width: 30px; height: 30px; border: 1px solid var(--line); background: var(--soft); color: var(--text); border-radius: 6px; cursor: pointer; }
+.ig-bt button:disabled { opacity: .35; cursor: default; }
+.ig-hint { color: var(--sub); font-size: 13px; margin: 8px 0 0; }
+.ig-ft { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.ig-ft button { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+.ig-ft .ig-ok { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 700; }
+.ig-ft .ig-ok:disabled { opacity: .5; cursor: default; }
+.ig-dlg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ig-drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 180px; border: 2px dashed var(--line); border-radius: 10px; background: var(--soft); color: var(--text-strong); font: inherit; font-size: 16px; font-weight: 700; cursor: pointer; }
+.ig-drop span { font-size: 13px; font-weight: 400; color: var(--sub); }
+.ig-drop:hover, .ig-over .ig-drop { border-color: var(--accent); }
+.ig-over { outline: 3px dashed var(--accent); outline-offset: -6px; }
+@media (max-width: 520px) { .ig-row img { width: 56px; height: 32px; } .ig-n { display: none; } }
+
 .html-source {
   width: 100%;
   min-height: 70vh;

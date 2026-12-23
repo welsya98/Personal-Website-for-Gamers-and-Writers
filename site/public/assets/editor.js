@@ -271,40 +271,306 @@
   picker.hidden = true;
   document.body.appendChild(picker);
 
-  async function insertFiles(editor, fileList) {
-    var files = Array.prototype.filter.call(fileList, function (f) { return /^image\//.test(f.type); });
-    if (!files.length) return;
-    files.sort(function (a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true }); });
-
-    var n = editor.notificationManager.open({
-      text: '이미지 준비 중… 0/' + files.length, type: 'info', progressBar: true, closeButton: false
-    });
-    var ok = 0, fails = [];
-    for (var i = 0; i < files.length; i++) {
-      var idx = i;
-      n.text('이미지 업로드 중… ' + (i + 1) + '/' + files.length);
-      setStatus('업로드 ' + (i + 1) + '/' + files.length);
+  // items: 넣기 창에서 정한 순서의 [{ file } 새로 올릴 것 | { tag } 이미 글에 있는 사진]
+  // layout: '' = 한 장씩(기본), 'cols-2' · 'cols-3' · 'webtoon' = 한 묶음(.img-group)
+  // target: 고치는 중인 묶음(있으면 그 자리를 바꿔 끼움), snap: 편집 창을 열 때의 묶음 모양
+  var groupBusy = 0; // 묶음 넣기·교체가 끝나기 전(업로드 중)에는 HTML 탭 전환·등록을 막음
+  async function insertItems(editor, items, layout, target, snap) {
+    groupBusy++;
+    try { await insertItemsNow(editor, items, layout, target, snap); } finally { groupBusy--; }
+  }
+  async function insertItemsNow(editor, items, layout, target, snap) {
+    var news = items.filter(function (it) { return it.file; }).length;
+    var n = news ? editor.notificationManager.open({ text: '이미지 준비 중… 0/' + news, type: 'info', progressBar: true, closeButton: false }) : null;
+    var ok = 0, fails = [], tags = [], k = 0;
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (!it.file) { tags.push(it.tag); continue; }
+      var idx = k++;
+      n.text('이미지 업로드 중… ' + (idx + 1) + '/' + news);
+      setStatus('업로드 ' + (idx + 1) + '/' + news);
       try {
-        var j = await processAndUpload(files[i], function (p) {
-          n.progressBar.value(Math.round((idx + p / 100) / files.length * 100));
+        var j = await processAndUpload(it.file, function (p) {
+          n.progressBar.value(Math.round((idx + p / 100) / news * 100));
         });
         var dims = j.width ? ' width="' + j.width + '" height="' + j.height + '"' : '';
         var ss = srcsetAttrs(j);
         var set = ss ? ' srcset="' + ss.srcset + '" sizes="' + ss.sizes + '"' : '';
-        editor.insertContent('<p><img src="' + j.location + '"' + dims + set + ' alt=""></p>');
+        tags.push('<img src="' + j.location + '"' + dims + set + ' alt="">');
         ok++;
       } catch (e) {
         fails.push(e.message);
       }
     }
-    n.close();
-    setStatus('');
-    editor.notificationManager.open({
-      text: ok + '장 업로드 완료' + (fails.length ? ' · 실패 ' + fails.length + '장: ' + fails.join(' / ') : ''),
-      type: fails.length ? 'warning' : 'success',
-      timeout: fails.length ? 0 : 3000,
-      closeButton: true
+    var skip = '';
+    if (target) {
+      // 교체: 업로드 중에 묶음이 지워졌거나(실행 취소 포함) 다른 편집으로 바뀌었으면, 또는 실패가 있으면 손대지 않음
+      if (fails.length) skip = '업로드에 실패한 이미지가 있어 묶음 이미지를 수정하지 못했습니다.';
+      else if (!editor.getBody().contains(target) || groupSnap(target) !== snap) skip = '편집하는 사이 묶음 이미지가 수정되거나 삭제되어 실패했습니다.';
+    }
+    if (!skip && tags.length) placeImages(editor, layout, tags, target);
+    if (n) {
+      n.close();
+      setStatus('');
+      // 묶음이 그사이 바뀌어 적용하지 않았으면 '업로드 완료'는 띄우지 않음(헷갈림). 실패가 있으면 실패 목록은 보여 줌
+      if (!skip || fails.length) editor.notificationManager.open({
+        text: ok + '장 업로드 완료' + (fails.length ? ' · 실패 ' + fails.length + '장: ' + fails.join(' / ') : ''),
+        type: fails.length ? 'warning' : 'success',
+        timeout: fails.length ? 0 : 3000,
+        closeButton: true
+      });
+    }
+    if (skip) editor.notificationManager.open({ text: skip, type: 'warning', closeButton: true });
+    editor.focus();
+  }
+  function byName(a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true }); }
+
+  // ---------- 사진 묶음 (.img-group) ----------
+  // 편집 화면에서는 한 덩어리로 다룸(눌러서 편집·삭제). 글에는 contenteditable 을 남기지 않음
+  var GROUP_LAYOUTS = ['cols-2', 'cols-3', 'webtoon'];
+  function lockGroups(root) {
+    Array.prototype.forEach.call(root.querySelectorAll('.img-group'), function (g) { g.setAttribute('contenteditable', 'false'); });
+  }
+  function groupLayout(g) {
+    for (var i = 0; i < GROUP_LAYOUTS.length; i++) if (g.classList.contains(GROUP_LAYOUTS[i])) return GROUP_LAYOUTS[i];
+    return '';
+  }
+  // 편집기 내부 표시를 뺀 묶음 모양 (편집 창을 연 뒤 바뀌었는지 비교)
+  function groupSnap(g) {
+    var c = g.cloneNode(true);
+    [c].concat(Array.prototype.slice.call(c.querySelectorAll('*'))).forEach(function (el) {
+      Array.prototype.slice.call(el.attributes).forEach(function (at) { if (at.name === 'contenteditable' || /^data-mce-/.test(at.name)) el.removeAttribute(at.name); });
     });
+    return c.outerHTML;
+  }
+  // 이미지만 든 묶음인지 (HTML 탭에서 링크·글을 넣었으면 편집 창이 그걸 지우므로 열지 않음)
+  function onlyImages(g) {
+    return Array.prototype.every.call(g.childNodes, function (n) {
+      if (n.nodeType === 3) return !n.textContent.trim();
+      return n.nodeType === 1 && (n.nodeName === 'IMG' || n.getAttribute('data-mce-bogus'));
+    });
+  }
+  function selectedGroup(editor) {
+    var node = editor.selection.getNode();
+    return node && node.closest ? node.closest('.img-group') : null;
+  }
+  function placeImages(editor, layout, tags, target) {
+    var html = layout && GROUP_LAYOUTS.indexOf(layout) >= 0
+      ? '<div class="img-group ' + layout + '">' + tags.join('') + '</div>'
+      : tags.map(function (t) { return '<p>' + t + '</p>'; }).join('');
+    editor.undoManager.transact(function () {
+      var body = editor.getBody(), after = null;
+      if (target) {
+        // 고친 묶음은 제자리에서 바꿔 끼우고, 바로 다음 줄에 커서 (접기 안이면 접기 안에 머묾)
+        var parent = target.parentNode, next = target.nextElementSibling;
+        editor.dom.setOuterHTML(target, html);
+        if (next && next.nodeName === 'P') after = next;
+        else {
+          after = editor.dom.create('p', {}, '<br>');
+          parent.insertBefore(after, next);
+        }
+      } else {
+        editor.insertContent(html + (layout ? '<p data-ig-after="1"><br></p>' : ''));
+        after = body.querySelector('[data-ig-after]');
+        if (after) after.removeAttribute('data-ig-after');
+      }
+      lockGroups(body);
+      if (after) editor.selection.setCursorLocation(after, 0);
+    });
+    editor.setDirty(true);
+    editor.nodeChanged();
+  }
+
+  // ---------- 넣기·편집 창: 배치 고르기 + 순서 바꾸기 ----------
+  var LAYOUT_CHOICES = [['', '기본'], ['cols-2', '2열'], ['cols-3', '3열'], ['webtoon', '웹툰']];
+  function openGroupDialog(editor, target) {
+    var items = [], layout = target ? groupLayout(target) : '', snap = target ? groupSnap(target) : '';
+    var back = document.createElement('div');
+    back.className = 'ig-dlg-back';
+    back.innerHTML =
+      '<div class="ig-dlg" role="dialog" aria-modal="true" aria-labelledby="ig-dlg-t">' +
+        '<div class="ig-hd"><b id="ig-dlg-t">' + (target ? '묶음 이미지 편집' : '이미지 여러 장 넣기') + '</b><button type="button" class="ig-x" aria-label="닫기">✕</button></div>' +
+        '<div class="ig-bd">' +
+          '<div class="ig-lay" role="radiogroup" aria-label="배치">' + LAYOUT_CHOICES.map(function (c) {
+            var cells = c[0] === 'cols-2' ? 4 : c[0] === 'cols-3' ? 6 : 3;
+            return '<button type="button" role="radio" data-layout="' + c[0] + '"><span class="ig-ic ig-ic-' + (c[0] || 'one') + '">' +
+              new Array(cells + 1).join('<i></i>') + '</span>' + c[1] + '</button>';
+          }).join('') + '</div>' +
+          '<div class="ig-lbl"><span>이미지 첨부 시 파일 이름순으로 정렬됩니다.</span></div>' +
+          '<button type="button" class="ig-drop">이미지 추가<span>클릭하거나 파일을 드래그하세요.</span></button>' +
+          '<ol class="ig-list"></ol>' +
+          '<p class="ig-hint">드래그나 ▲▼ 버튼으로 순서를 바꿀 수 있습니다.</p>' +
+        '</div>' +
+        '<div class="ig-ft"><button type="button" class="ig-more">이미지 추가</button><button type="button" class="ig-cancel">취소</button><button type="button" class="ig-ok"></button></div>' +
+      '</div>';
+    document.body.appendChild(back);
+    var dlg = back.querySelector('.ig-dlg'), list = back.querySelector('.ig-list'), okBtn = back.querySelector('.ig-ok');
+    var drop = back.querySelector('.ig-drop');
+    var lastFocus = document.activeElement;
+
+    function add(files) {
+      var fresh = Array.prototype.filter.call(files, function (f) { return /^image\//.test(f.type); }).sort(byName);
+      fresh.forEach(function (f) { items.push({ file: f, url: URL.createObjectURL(f), name: f.name }); });
+      render();
+    }
+    function setLayout(v) {
+      layout = v;
+      Array.prototype.forEach.call(back.querySelectorAll('[data-layout]'), function (b) {
+        b.setAttribute('aria-checked', String(b.getAttribute('data-layout') === v));
+      });
+    }
+    function render() {
+      list.innerHTML = '';
+      items.forEach(function (it, i) {
+        var li = document.createElement('li');
+        li.className = 'ig-row';
+        li.innerHTML = '<span class="ig-grip" aria-hidden="true">⋮⋮</span><span class="ig-n">' + (i + 1) + '</span><img alt=""><span class="ig-fn"></span>' +
+          '<span class="ig-bt"><button type="button" data-mv="-1" aria-label="' + (i + 1) + '번 위로">▲</button><button type="button" data-mv="1" aria-label="' + (i + 1) + '번 아래로">▼</button><button type="button" data-rm aria-label="' + (i + 1) + '번 빼기">✕</button></span>';
+        li.querySelector('img').src = it.url;
+        li.querySelector('.ig-fn').textContent = it.name;
+        li.querySelector('[data-mv="-1"]').disabled = i === 0;
+        li.querySelector('[data-mv="1"]').disabled = i === items.length - 1;
+        li.dataset.i = i;
+        list.appendChild(li);
+      });
+      var empty = !items.length;
+      drop.hidden = !empty;
+      list.hidden = empty;
+      back.querySelector('.ig-hint').hidden = empty;
+      back.querySelector('.ig-more').hidden = empty;
+      okBtn.textContent = (target ? '적용' : '첨부') + ' (' + items.length + '장)';
+      okBtn.disabled = empty;
+    }
+    function move(from, to) {
+      if (to < 0 || to >= items.length || from === to) return;
+      items.splice(to, 0, items.splice(from, 1)[0]);
+      render();
+    }
+    function close() {
+      items.forEach(function (it) { if (it.file) URL.revokeObjectURL(it.url); });
+      document.removeEventListener('keydown', onKey, true);
+      back.remove();
+      if (lastFocus && lastFocus.focus) lastFocus.focus();
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+      if (e.key === 'Tab') {
+        // 창 안에서만 돎
+        var f = Array.prototype.filter.call(dlg.querySelectorAll('button'), function (b) { return !b.disabled && b.offsetParent !== null; });
+        if (!f.length) return;
+        var i = f.indexOf(document.activeElement);
+        if (i < 0 || (e.shiftKey && i === 0) || (!e.shiftKey && i === f.length - 1)) {
+          e.preventDefault();
+          f[i < 0 ? 0 : e.shiftKey ? f.length - 1 : 0].focus();
+        }
+        return;
+      }
+      var lb = document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-layout]');
+      var step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (lb && step && dlg.contains(lb)) {
+        // 배치 고르기: 방향키로 옆 칸
+        e.preventDefault();
+        var all = Array.prototype.slice.call(dlg.querySelectorAll('[data-layout]'));
+        var nb = all[(all.indexOf(lb) + step + all.length) % all.length];
+        setLayout(nb.getAttribute('data-layout'));
+        nb.focus();
+      }
+    }
+    document.addEventListener('keydown', onKey, true);
+    function pickMore() {
+      picker.onchange = function () { add(picker.files); picker.value = ''; };
+      picker.click();
+    }
+
+    back.addEventListener('click', function (e) {
+      var t = e.target;
+      if (t === back || t.closest('.ig-x') || t.closest('.ig-cancel')) return close();
+      var lb = t.closest('[data-layout]');
+      if (lb) return setLayout(lb.getAttribute('data-layout'));
+      var row = t.closest('.ig-row');
+      if (row && t.closest('[data-mv]')) {
+        var dir = t.closest('[data-mv]').getAttribute('data-mv');
+        var from = +row.dataset.i, to = from + +dir;
+        move(from, to);
+        var again = list.children[to] && list.children[to].querySelector('[data-mv="' + dir + '"]');
+        (again && !again.disabled ? again : list.children[to] && list.children[to].querySelector('[data-mv]:not([disabled])') || okBtn).focus();
+        return;
+      }
+      if (row && t.closest('[data-rm]')) {
+        var k = +row.dataset.i;
+        if (items[k].file) URL.revokeObjectURL(items[k].url);
+        items.splice(k, 1);
+        render();
+        return (items.length ? okBtn : drop).focus();
+      }
+      if (t.closest('.ig-more') || t.closest('.ig-drop')) return pickMore();
+      if (t.closest('.ig-ok') && items.length) {
+        var picked = items.map(function (it) { return it.file ? { file: it.file } : { tag: it.tag }; }), lay = layout;
+        close();
+        editor.focus();
+        insertItems(editor, picked, lay, target, snap);
+      }
+    });
+
+    // 탐색기에서 창으로 끌어다 놓기
+    dlg.addEventListener('dragover', function (e) {
+      if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0) { e.preventDefault(); dlg.classList.add('ig-over'); }
+    });
+    dlg.addEventListener('dragleave', function (e) { if (!dlg.contains(e.relatedTarget)) dlg.classList.remove('ig-over'); });
+    dlg.addEventListener('drop', function (e) {
+      dlg.classList.remove('ig-over');
+      if (!e.dataTransfer || !e.dataTransfer.files.length) return;
+      e.preventDefault();
+      add(e.dataTransfer.files);
+    });
+
+    // 끌어서 순서 바꾸기 (마우스·터치 공통)
+    var drag = null;
+    list.addEventListener('pointerdown', function (e) {
+      // 손잡이에서만 끌기 시작 (줄의 나머지는 폰에서 스크롤되게)
+      var row = e.target.closest('.ig-grip') && e.target.closest('.ig-row');
+      if (!row || e.button > 0) return;
+      e.preventDefault();
+      drag = { row: row, from: +row.dataset.i, id: e.pointerId };
+      row.classList.add('drag');
+      try { list.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    list.addEventListener('pointermove', function (e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      var rows = Array.prototype.slice.call(list.children);
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        if (r === drag.row) continue;
+        var bx = r.getBoundingClientRect(), mid = bx.top + bx.height / 2;
+        var pos = rows.indexOf(drag.row);
+        if (i < pos && e.clientY < mid) { list.insertBefore(drag.row, r); break; }
+        if (i > pos && e.clientY > mid) { list.insertBefore(drag.row, r.nextSibling); break; }
+      }
+    });
+    function endDrag(e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      var to = Array.prototype.indexOf.call(list.children, drag.row), from = drag.from;
+      drag.row.classList.remove('drag');
+      drag = null;
+      if (to !== from) move(from, to); else render();
+    }
+    list.addEventListener('pointerup', endDrag);
+    list.addEventListener('pointercancel', endDrag);
+
+    if (target) {
+      // 이미 글에 있는 사진: 태그를 그대로 다시 씀(편집기 내부 표시는 뺌)
+      Array.prototype.forEach.call(target.querySelectorAll('img'), function (img) {
+        var c = img.cloneNode(false);
+        Array.prototype.slice.call(c.attributes).forEach(function (at) { if (/^data-mce-/.test(at.name)) c.removeAttribute(at.name); });
+        var src = c.getAttribute('src') || '';
+        var name = src.split('/').pop().split('?')[0];
+        try { name = decodeURIComponent(name); } catch (_) {}
+        items.push({ tag: c.outerHTML, url: img.currentSrc || img.src, name: name });
+      });
+    }
+    setLayout(layout);
+    render();
+    (items.length ? back.querySelector('[aria-checked="true"]') : drop).focus();
   }
 
   // ---------- 글자 굵기 ----------
@@ -558,6 +824,10 @@
         Array.prototype.forEach.call(editor.getBody().querySelectorAll('details'), function (d) {
           d.setAttribute('open', 'open');
         });
+        lockGroups(editor.getBody());
+      });
+      editor.on('PreProcess', function (e) {
+        Array.prototype.forEach.call(e.node.querySelectorAll('.img-group'), function (g) { g.removeAttribute('contenteditable'); });
       });
       editor.ui.registry.addContextToolbar('fold-tools', {
         predicate: function (node) { return !!(node.closest && node.closest('details')); },
@@ -569,13 +839,39 @@
       editor.ui.registry.addButton('multiupload', {
         icon: 'gallery',
         tooltip: '이미지 여러 장 한번에 올리기',
+        onAction: function () { openGroupDialog(editor, null); }
+      });
+      // 편집기 안의 묶음을 누르면: 편집(넣기 창을 그 사진들로 다시 엶) · 삭제
+      editor.ui.registry.addButton('imggroupedit', {
+        icon: 'edit-block',
+        tooltip: '묶음 이미지 편집',
         onAction: function () {
-          picker.onchange = function () {
-            var files = picker.files;
-            insertFiles(editor, files).finally(function () { picker.value = ''; });
-          };
-          picker.click();
+          var g = selectedGroup(editor);
+          if (!g) return;
+          if (!onlyImages(g)) {
+            editor.notificationManager.open({ text: '이미지 외 다른 내용(글·링크 등)이 든 묶음 이미지는 편집할 수 없습니다. HTML 탭에서 직접 수정해 주세요.', type: 'warning', closeButton: true });
+            return;
+          }
+          openGroupDialog(editor, g);
         }
+      });
+      editor.ui.registry.addButton('imggroupremove', {
+        icon: 'remove',
+        tooltip: '묶음 이미지 삭제',
+        onAction: function () {
+          var g = selectedGroup(editor);
+          if (!g) return;
+          // dom.remove 로 지우면 선택이 화면 밖 사본에 남아, 다음 키 입력이 편집기 본문을 통째로 지움
+          editor.undoManager.transact(function () { editor.selection.select(g); editor.execCommand('Delete'); });
+          editor.setDirty(true);
+          editor.nodeChanged();
+        }
+      });
+      editor.ui.registry.addContextToolbar('img-group-tools', {
+        predicate: function (node) { return !!(node.closest && node.closest('.img-group')); },
+        items: 'imggroupedit imggroupremove',
+        position: 'node',
+        scope: 'node'
       });
 
       editor.ui.registry.addIcon('fontweight', '<svg width="24" height="24"><path fill-rule="evenodd" d="M9.91 14.07 14.09 14.07 15.47 17.73 16.69 17.27 12.00 4.86 7.31 17.27 8.53 17.73ZM10.40 12.77 12.00 8.54 13.60 12.77ZM13.33 15.17 14.44 18.12 14.78 18.58 15.29 18.82 15.86 18.76 17.08 18.30 17.54 17.97 17.77 17.45 17.72 16.88 13.03 4.47 12.73 4.04 12.26 3.79 11.74 3.79 11.27 4.04 10.97 4.47 6.28 16.88 6.23 17.45 6.46 17.97 6.92 18.30 8.14 18.76 8.71 18.82 9.22 18.58 9.56 18.12 10.67 15.17ZM9.09 17.94 8.91 18.19 8.63 18.32 8.32 18.29 7.10 17.83 6.85 17.65 6.72 17.37 6.75 17.06 11.44 4.65 11.60 4.41 11.86 4.28 12.14 4.28 12.40 4.41 12.56 4.65 17.25 17.06 17.28 17.37 17.15 17.65 16.90 17.83 15.68 18.29 15.37 18.32 15.09 18.19 14.91 17.94 13.67 14.67 10.33 14.67ZM12.22 16.77 12.95 18.68 13.76 19.82 15.04 20.39 16.43 20.26 17.64 19.80 18.78 18.98 19.35 17.71 19.21 16.32 14.53 3.91 13.79 2.84 12.65 2.24 11.35 2.24 10.21 2.84 9.47 3.91 4.79 16.32 4.65 17.71 5.22 18.98 6.36 19.80 7.57 20.26 8.96 20.39 10.24 19.82 11.05 18.68 11.78 16.77ZM10.12 18.33 9.60 19.05 8.80 19.41 7.93 19.32 6.71 18.86 6.00 18.35 5.63 17.55 5.72 16.67 10.41 4.26 10.87 3.59 11.59 3.21 12.41 3.21 13.13 3.59 13.59 4.26 18.28 16.67 18.37 17.55 18.00 18.35 17.29 18.86 16.07 19.32 15.20 19.41 14.40 19.05 13.88 18.33 12.91 15.77 11.09 15.77Z"/></svg>');
@@ -603,6 +899,10 @@
   function setMode(mode) {
     var editor = tinymce.get('editor-area');
     if (!editor) return;
+    if (mode === 'html' && !htmlMode && groupBusy > 0) {
+      editor.notificationManager.open({ text: '이미지 업로드를 마친 뒤 HTML 탭으로 바꿀 수 있습니다.', type: 'warning', timeout: 3000, closeButton: true });
+      return;
+    }
     if (mode === 'html' && !htmlMode) {
       htmlArea.value = editor.getContent();
       editor.getContainer().style.display = 'none';
@@ -718,7 +1018,7 @@
   form.addEventListener('submit', function (e) {
     if (submittedAt && Date.now() - submittedAt < 15000) { e.preventDefault(); return; }
     var editor = tinymce.get('editor-area');
-    if (pending > 0) {
+    if (pending > 0 || groupBusy > 0) {
       e.preventDefault();
       alert('이미지 업로드가 끝난 뒤 등록해 주세요.');
       return;

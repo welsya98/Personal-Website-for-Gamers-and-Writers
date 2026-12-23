@@ -1087,6 +1087,16 @@ test('헤더 이미지(라이트·다크): 방문자에게 공개되고, 3일이
   assert.deepEqual(await Promise.all([1, 2, 3].map((d) => imageVisibility(s.env, k(d) + '.png'))), ['public', 'public', 'unused']);
 });
 
+test('이미지 묶음: 글·첫 페이지의 묶음 안 사진(중간 크기 포함)은 3일이 지나도 사진 정리 목록에 안 나옴', async () => {
+  const { postImagesStmts } = await import('../site/src/images.js');
+  const k = (d) => `2026/01/0${d}000000_aaaaabbbbb`;
+  const img = (d) => `<img src="/uploads/${k(d)}.webp" width="2000" height="1000" srcset="/uploads/${k(d)}_m.webp 1280w, /uploads/${k(d)}.webp 2000w" alt="">`;
+  const s = await cleanSetup([1, 2, 3, 4, 5].flatMap((d) => [k(d) + '.webp', k(d) + '_m.webp', k(d) + '_t.jpg']));
+  await s.env.DB.batch(postImagesStmts(s.env, 1, `<div class="img-group cols-2">${img(1)}${img(2)}</div>`, null, false));
+  s.db.prepare("INSERT INTO settings (k, v) VALUES ('home_html', ?)").run(`<div class="img-group webtoon">${img(3)}${img(4)}</div>`);
+  assert.deepEqual([...(await s.get()).matchAll(/name="pick" value="([^"]+)"/g)].map((m) => m[1]), [k(5)]);
+});
+
 test('사진 정리: 지우기 양식은 v1.5.2가 모르는 주소로 보내고, 옛 주소로 온 요청은 고른 것이 있어도 안 지움', async () => {
   const k = '2026/01/01000000_aaaaabbbbb';
   const s = await cleanSetup([k + '.jpg', k + '_t.webp']);
