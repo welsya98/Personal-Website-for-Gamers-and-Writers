@@ -342,7 +342,7 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
   </div>
 </div>`;
   return page(c, {
-    title: '설정', noIndex: true, mainClass: 'container',
+    title: '설정', noIndex: true, editPage: true, mainClass: 'container',
     extraStyles: HAND_FONTS.map((k) => `<link rel="stylesheet" href="/assets/fonts/nanum/${k}.css?v=${ASSET_VER}">`)
       .join('\n'),
     extraScripts: `<script src="/assets/settings.js?v=${ASSET_VER}"></script>`,
@@ -580,5 +580,5 @@ export async function cleanImages(c) {
     <div class="actions"><a class="btn" href="/settings#manage">돌아가기</a><button type="submit" class="btn danger" data-pick-submit>고른 사진 지우기</button></div>
   </form>`}
 </div>`;
-  return page(c, { title: '사진 정리', noIndex: true, mainClass: 'container' }, body);
+  return page(c, { title: '사진 정리', noIndex: true, editPage: true, mainClass: 'container' }, body);
 }

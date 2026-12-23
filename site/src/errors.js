@@ -110,5 +110,5 @@ export async function errorsPage(c) {
   <p class="hint error-webhook">디스코드·슬랙으로도 알림을 받으려면: Cloudflare 대시보드 → Workers 및 Pages → 이 사이트 → 설정 → 변수 및 비밀 → <b>+ 변수 추가</b>에서
     유형 <b>비밀</b>, 이름 <code>ALERT_WEBHOOK</code>, 값에 웹후크 주소를 넣고 배포하세요. (10분에 한 번까지 보냄)</p>
 </div>`;
-  return page(c, { title: '서버 오류 기록', noIndex: true, mainClass: 'container' }, body);
+  return page(c, { title: '서버 오류 기록', noIndex: true, editPage: true, mainClass: 'container' }, body);
 }

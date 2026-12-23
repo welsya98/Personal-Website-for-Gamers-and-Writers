@@ -2956,26 +2956,59 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
       const ph = [await place(vctx, '.np-box', 360, 560), await place(adctx, '#notify', 360, 560), await place(vctx, '.np-box', 390, 844)];
       check('휴대폰 알림(새 글·관리자 새 댓글): 「맨 위로」 버튼 12px 위, 위쪽 아이콘 줄을 가리지 않고 목록은 안에서 스크롤',
         ph.every((m) => m.gap === 12 && m.top >= 0 && m.items === 5 && m.scroll && m.inX) && ph[0].listH <= 196 && ph[2].listH <= 296 && ph[0].more === '외 2개', JSON.stringify(ph));
-      const pc = await (async () => { const p = await vctx.newPage(); await p.setViewportSize({ width: 1300, height: 900 }); await p.goto(B + '/list'); await p.waitForSelector('.np-box'); await p.waitForTimeout(400); const m = await p.evaluate(() => { const r = document.querySelector('.np-box').getBoundingClientRect(); return [Math.round(r.top), document.querySelector('.np-box .nt-list').clientHeight]; }); await p.close(); return m; })();
-      check('PC 새 글 알림: 자리는 그대로(위에서 76px), 목록은 330px 까지', pc[0] === 76 && pc[1] <= 330, pc.join());
-      // 글쓰기 화면: 맨 아래로 내렸을 때 댓글 알림이 취소·등록 버튼을 가리지 않음 (버튼 가운데와 네 귀퉁이 안쪽을 짚어 봄). 글 보기 화면은 아래쪽 그대로
+      const pc = await (async () => { const p = await vctx.newPage(); await p.setViewportSize({ width: 1300, height: 900 }); await p.goto(B + '/list'); await p.waitForSelector('.np-box'); await p.waitForTimeout(400); const m = await p.evaluate(() => { const r = document.querySelector('.np-box').getBoundingClientRect(); return [Math.round(innerHeight - r.bottom), document.querySelector('.np-box .nt-list').clientHeight]; }); await p.close(); return m; })();
+      check('PC 새 글 알림: 오른쪽 아래(아래에서 78px), 목록은 330px 까지', pc[0] === 78 && pc[1] <= 330, pc.join());
+      // 여러 폭에서: 보통 화면은 알림이 「맨 위로」 12px 위에 있고 위쪽 아이콘을 가리지 않음
       {
-        const p = await adctx.newPage(); watch(p, '글쓰기 화면 알림');
-        const free = [];
-        for (const hh of [844, 664]) {
-          await p.setViewportSize({ width: 390, height: hh });
-          await p.goto(B + '/write'); await p.waitForFunction(() => window.tinymce && tinymce.activeEditor && tinymce.activeEditor.initialized); await p.waitForSelector('#notify');
-          await p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await p.waitForTimeout(400);
-          free.push(await p.evaluate(() => [...document.querySelectorAll('.write-bar .actions .btn')].filter((e) => e.offsetParent).map((e) => {
-            const r = e.getBoundingClientRect();
-            const pts = [[.5, .5], [.05, .1], [.95, .1], [.05, .9], [.95, .9]].map(([x, y]) => document.elementFromPoint(r.left + r.width * x, r.top + r.height * y));
-            return e.textContent.trim() + ':' + pts.every((t) => t && e.contains(t));
-          }).join() + ' ' + Math.round(document.querySelector('.notify-stack').getBoundingClientRect().top)));
-        }
-        await p.close();
-        const view = await place(adctx, '#notify', 390, 664);
-        check('휴대폰 글쓰기 화면: 맨 아래로 내려도 댓글 알림이 「취소」「등록」을 가리지 않음, 글 보기 화면의 알림은 아래쪽 그대로',
-          free.every((x) => x === '취소:true,등록:true 140') && view.gap === 12, JSON.stringify([free, view.gap]));
+        const SIZES = [[390, 844], [820, 1180], [1024, 768], [1180, 820], [1280, 720], [1536, 864]];
+        const seriesName = '알림 자리 시험 작품';
+        const catsOld = cat;
+        const load = async (ctx, url, sel) => {
+          const p = await ctx.newPage(); watch(p, '알림 자리');
+          await p.goto(B + '/robots.txt'); await p.evaluate((n) => localStorage.setItem('np-last', String(n)), from);
+          await p.goto(B + url); await p.waitForSelector(sel);
+          return p;
+        };
+        const at = async (p, w, hh, bottom) => {
+          await p.setViewportSize({ width: w, height: hh }); await p.waitForTimeout(150);
+          await p.evaluate((x) => window.scrollTo(0, x ? document.documentElement.scrollHeight : 0), bottom); await p.waitForTimeout(350);
+          return p.evaluate(() => {
+            const s = document.querySelector('.notify-stack'), box = s.getBoundingClientRect(), top = document.querySelector('.to-top').getBoundingClientRect();
+            const seen = (q) => [...document.querySelectorAll(q)].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.top >= 0 && r.bottom <= innerHeight; });
+            const free = (e) => { const r = e.getBoundingClientRect(); return [[.5, .5], [.05, .1], [.95, .1], [.05, .9], [.95, .9]].every(([x, y]) => { const t = document.elementFromPoint(r.left + r.width * x, r.top + r.height * y); return t && !s.contains(t); }); };
+            const icons = seen('.side .icon-btn, .side-burger');
+            return { top: Math.round(box.top), gap: Math.round(innerHeight - box.bottom), toTop: document.querySelector('.to-top.show') ? Math.round(top.top - box.bottom) : null, icons: icons.length, iconsFree: icons.every(free) };
+          });
+        };
+        try {
+          d1(`UPDATE settings SET v = '${JSON.stringify([...JSON.parse(cat), { key: 'ntnv', name: '연재', game: false, novel: true }]).replace(/'/g, "''")}' WHERE k = 'categories'; INSERT INTO posts (category, title, content, excerpt, series, created_at, updated_at) VALUES ('ntnv', '1화', '<p>글</p>', '글', '${seriesName}', '2024-01-01 00:00:00', '2024-01-01 00:00:00')`);
+          const bad = [];
+          let seenTop = 0;
+          for (const [who, ctx, sel] of [['관리자', adctx, '#notify'], ['방문자', vctx, '.np-box']]) for (const url of ['/list', '/post?id=' + pid]) {
+            const p = await load(ctx, url, sel);
+            for (const [w, hh] of SIZES) for (const bottom of [false, true]) {
+              const m = await at(p, w, hh, bottom);
+              if (m.toTop !== null) seenTop++;
+              if (m.gap !== (w <= 760 ? 72 : 78) || (m.toTop !== null && m.toTop !== 12) || !m.iconsFree || (!bottom && !m.icons)) bad.push([who, url, w, bottom, JSON.stringify(m)].join(' '));
+            }
+            await p.close();
+          }
+          check('알림 자리(폭 390~1536, 맨 위·맨 아래, 관리자·방문자): 글 목록·글 보기에서 「맨 위로」 12px 위, 위쪽 아이콘을 가리지 않음', !bad.length && seenTop >= 12, bad.slice(0, 4).join(' | ') || String(seenTop));
+          // 편집 화면에는 새 댓글·새 버전·서버 오류 알림이 모두 없고, 그 뒤 글 목록에서는 다시 나옴
+          d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('update_notice', '{"at":${Date.now()},"latest":"9.9.9"}'), ('error_unseen', '1')`);
+          const p = await adctx.newPage(); watch(p, '편집 화면 알림');
+          const badEdit = [];
+          for (const [url, title] of [['/settings', '설정'], ['/about/edit', '프로필 페이지 편집'], ['/home/edit', '첫 페이지 편집'], ['/write', '새 글'], ['/write?id=' + pid, '글 수정'],
+            ['/series/edit?cat=ntnv&series=' + encodeURIComponent(seriesName), '작품 정보 편집'], ['/settings/images', '사진 정리'], ['/settings/errors', '서버 오류 기록']]) {
+            const res = await p.goto(B + url); await p.waitForTimeout(200);
+            const onEdit = await p.locator('.notify, .notify-stack').count(), right = res.status() === 200 && (await p.title()).includes(title);
+            await p.goto(B + '/list');
+            const onList = await p.evaluate(() => [...document.querySelectorAll('.notify')].map((e) => e.id).join());
+            if (!right || onEdit || onList !== 'notify-error,notify-update,notify') badEdit.push([title, right, onEdit, onList].join(' '));
+          }
+          await p.close();
+          check('편집 화면 8곳에는 알림 세 가지가 뜨지 않고, 그 뒤 글 목록에서는 다시 나옴', !badEdit.length, badEdit.join(' | '));
+        } finally { d1(`DELETE FROM settings WHERE k IN ('update_notice', 'error_unseen'); DELETE FROM posts WHERE category = 'ntnv'; UPDATE settings SET v = '${catsOld.replace(/'/g, "''")}' WHERE k = 'categories'`); }
       }
       // 관리자 알림이 겹칠 때(새 버전 + 새 댓글, 서버 오류까지 세 개): 댓글 목록이 줄어 맨 위 알림이 아이콘 줄을 덮거나 화면 밖으로 나가지 않음
       {
@@ -2992,14 +3025,14 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
         };
         try {
           d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('update_notice', '{"at":${Date.now()},"latest":"9.9.9"}')`);
-          for (const [w, hh] of [[390, 780], [360, 560]]) stacked.push(await see(w, hh));
+          for (const [w, hh] of [[390, 780], [360, 560], [1024, 768], [1366, 657]]) stacked.push(await see(w, hh));
           d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('error_unseen', '1')`);
-          for (const [w, hh] of [[390, 780], [390, 664], [360, 560], [1300, 900]]) stacked.push(await see(w, hh));
+          for (const [w, hh] of [[390, 780], [390, 664], [360, 560], [1300, 900], [1024, 768], [1366, 657]]) stacked.push(await see(w, hh));
         } finally { d1("DELETE FROM settings WHERE k IN ('update_notice', 'error_unseen')"); await p.close(); }
-        const [a2, b2, a3, b3, c3, pc3] = stacked;
-        check('휴대폰 관리자 알림 두 개·세 개: 아이콘 줄을 덮지 않고, 아주 작은 화면에서 세 개여도 제목과 버튼이 모두 보임. PC는 그대로',
-          a2.n === 2 && b2.n === 2 && [a3, b3, c3, pc3].every((m) => m.n === 3) && [a2, b2, a3, b3].every((m) => m.top >= m.bar) && stacked.every((m) => m.seen)
-          && a2.list === 273 && c3.list >= 90 && pc3.list === 330 && pc3.top === 76, JSON.stringify(stacked));
+        const [a2, b2, t2, n2, a3, b3, c3, pc3, t3, n3] = stacked;
+        check('관리자 알림 두 개·세 개(휴대폰·태블릿·노트북·PC): 아이콘 줄을 덮지 않고, 작은 화면에서 세 개여도 제목과 버튼이 모두 보임. 화면이 높으면 목록은 330px 그대로',
+          [a2, b2, t2, n2].every((m) => m.n === 2) && [a3, b3, c3, pc3, t3, n3].every((m) => m.n === 3) && [a2, b2, t2, a3, b3, t3].every((m) => m.top >= m.bar) && stacked.every((m) => m.seen)
+          && a2.list === 273 && c3.list >= 90 && pc3.list === 330, JSON.stringify(stacked));
       }
       await vctx.close();
       d1(`DELETE FROM comments WHERE id > ${cmtFrom}`);

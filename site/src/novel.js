@@ -284,7 +284,7 @@ export async function seriesEdit(c) {
   </form>
 </div>`;
   return page(c, {
-    title: '작품 정보 편집', noIndex: true, mainClass: 'container',
+    title: '작품 정보 편집', noIndex: true, editPage: true, mainClass: 'container',
     extraScripts: `<script src="/assets/novel.js?v=${ASSET_VER}"></script>`,
   }, body);
 }

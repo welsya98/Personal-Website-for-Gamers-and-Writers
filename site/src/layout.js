@@ -160,7 +160,7 @@ ${body}
   </div>
 </footer>
 </div>
-${c.notify || c.updateNotify || c.errorNotify ? `<div class="notify-stack">${c.errorNotify || ''}${c.updateNotify || ''}${c.notify || ''}</div>\n<script src="/assets/notify.js?v=${ASSET_VER}"></script>` : ''}
+${!o.editPage && (c.notify || c.updateNotify || c.errorNotify) ? `<div class="notify-stack">${c.errorNotify || ''}${c.updateNotify || ''}${c.notify || ''}</div>\n<script src="/assets/notify.js?v=${ASSET_VER}"></script>` : ''}
 <script src="/assets/site.js?v=${ASSET_VER}"></script>
 ${!admin && site.newPostNotify && !o.noNewPosts ? `<script src="/assets/newposts.js?v=${ASSET_VER}" defer></script>
 ` : ''}${o.extraScripts || ''}

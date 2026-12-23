@@ -191,7 +191,7 @@ export async function profileForm(c, errors = []) {
   </form>
 </div>`;
   return page(c, {
-    title: '프로필 페이지 편집', noIndex: true, mainClass: 'container',
+    title: '프로필 페이지 편집', noIndex: true, editPage: true, mainClass: 'container',
     extraScripts: `<script src="/assets/profile-edit.js?v=${ASSET_VER}"></script>`,
   }, body);
 }

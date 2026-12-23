@@ -126,7 +126,7 @@ export async function writeForm(c, post = null, errors = []) {
 </form>`;
 
   return page(c, {
-    title: id ? '글 수정' : '새 글', noIndex: true, bodyClass: 'page-write', mainClass: 'container wide',
+    title: id ? '글 수정' : '새 글', noIndex: true, editPage: true, bodyClass: 'page-write', mainClass: 'container wide',
     extraScripts: editorScripts(),
   }, body);
 }
