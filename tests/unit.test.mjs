@@ -273,6 +273,24 @@ test('닫히지 않은 < 가 많은 글도 태그 지우기가 느려지지 않�
   }
 });
 
+test('이미지 묶음 비율: 2열·3열 묶음에만 폭을 붙이고, 묶음이 없는 글은 그대로', async () => {
+  const { renderContent } = await import('../site/src/lib.js');
+  const I = (n, w, h, more = '') => `<img src="/${n}.png" width="${w}" height="${h}"${more} alt="">`;
+  const strip = (s) => s.replace(/ loading="lazy" decoding="async"/g, '');
+  for (const same of [`<p>${I('a', 1500, 1000)}</p>`, `<div class="img-group webtoon">${I('a', 900, 900)}</div>`, `<div class="my-img-group cols-2">${I('a', 900, 900)}</div>`,
+    `<div class="img-group cols-2">${I('a', 900, 900)}<p>글</p></div>`, '<div class="img-group cols-2"><img src="/a.png"><img src="/b.png"></div>', `<div class="img-group cols-2">${I('a', 1500, 1000)}`]) assert.equal(strip(renderContent(same)), same);
+  const two = strip(renderContent(`<div class="img-group cols-2">${I('a', 1500, 1000)}${I('b', 1000, 1500)}</div>`));
+  assert.ok(two.startsWith('<div data-fit class="img-group cols-2"><img style="--w:calc((100% - 6px) * 0.69231 - .02px);--m:0px;'), two);
+  // 사진에 직접 넣은 style 은 뒤에 이어 붙이고, 그 안의 따옴표로 태그를 벗어나지 못함
+  const own = strip(renderContent(`<div class="img-group cols-2">${I('a', 9, 9)}${I('b', 9, 9)}${I('c', 9, 9, ` style='color:red;"x'`)}</div><div class="img-group cols-2">${I('d', 9, 9)}${I('e', 9, 9)}${I('f', 9, 9)}${I('g', 9, 9, ` style='color:red;"x'`)}</div>`));
+  assert.equal((own.match(/;color:red;&quot;x"/g) || []).length, 2, own);
+  // 닫히지 않은 태그가 많아도 느려지지 않음
+  const open = '<div class="img-group cols-2">';
+  for (const s of [open.repeat(20000), (open + '<img src="/a.png" width="9" height="9">').repeat(10000), '<div '.repeat(100000)]) {
+    const t0 = performance.now(); renderContent(s); assert.ok(performance.now() - t0 < 500, Math.round(performance.now() - t0) + 'ms');
+  }
+});
+
 test('plainText·excerpt: 태그·유튜브 표시를 빼고 글자만', () => {
   assert.equal(plainText('<p>안녕&nbsp;<b>하세요</b></p><p>#https://youtu.be/abcdefghijk</p><span style="color:red">끝</span>'), '안녕 하세요 끝');
   assert.equal(excerpt('가'.repeat(5), 3), '가가가…');

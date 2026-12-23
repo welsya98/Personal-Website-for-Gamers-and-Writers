@@ -1,5 +1,6 @@
 // 공통 함수: HTML 이스케이프, 날짜, 요약문, DB 설정값
 import { DEFAULT_SITE } from './config.js';
+import { imgSize, fitStyles } from '../public/assets/img-fit.js';
 
 // ---------- 문자열 ----------
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' };
@@ -194,8 +195,32 @@ export function firstImageSrc(html) {
   return m ? decodeEntities(m[1]) : null;
 }
 
+// 2열·3열 사진 묶음에 사진별 폭을 붙임 (사진만 든 묶음만). [^<>] 는 닫히지 않은 태그가 많은 글에서 느려지지 않게
+const GROUP_RE = /<div\b([^<>]*\bimg-group\b[^<>]*)>((?:\s|<img\b[^<>]*>)*)<\/div>/gi;
+function tagAttrs(s) {
+  const out = {};
+  for (const m of s.matchAll(/([\w:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) out[m[1].toLowerCase()] ??= m[2] ?? m[3] ?? m[4] ?? '';
+  return out;
+}
+function fitGroups(html) {
+  return html.replace(GROUP_RE, (all, attrs, inner) => {
+    const cls = (tagAttrs(attrs).class || '').split(/\s+/);
+    const cols = !cls.includes('img-group') ? 0 : cls.includes('cols-2') ? 2 : cls.includes('cols-3') ? 3 : 0;
+    if (!cols) return all;
+    const sizes = [...inner.matchAll(/<img\b([^<>]*)>/gi)].map((m) => { const a = tagAttrs(m[1]); return imgSize(a.width, a.height, a.style); });
+    const styles = fitStyles(sizes, cols);
+    if (!styles) return all;
+    let i = 0;
+    // 원래 style 이 있으면 뒤의 style 은 브라우저가 버리므로 앞에 넣고 이어 붙임
+    return `<div data-fit${attrs}>${inner.replace(/<img\b([^<>]*)>/gi, (tag, a) => {
+      const own = tagAttrs(a).style;
+      return `<img style="${styles[i++]}${own ? ';' + own.replace(/"/g, '&quot;') : ''}"${a}>`;
+    })}</div>`;
+  });
+}
+
 export function renderContent(html) {
-  const s = String(html).replace(/<img\b(?![^>]*\bloading\s*=)/gi, '<img loading="lazy" decoding="async"');
+  const s = fitGroups(String(html)).replace(/<img\b(?![^>]*\bloading\s*=)/gi, '<img loading="lazy" decoding="async"');
   return wrapPlainUrls(embedYouTube(s));
 }
 

@@ -2502,6 +2502,142 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     d1(`DELETE FROM posts WHERE id = ${gid}; DELETE FROM post_images WHERE post_id = ${gid}`);
   }
 
+  // ---------- 22-4. 이미지 묶음: 비율대로 폭 나누기 ----------
+  {
+    const gc = await b.newContext({ storageState: await A.context().storageState(), userAgent: UA, viewport: { width: 1300, height: 900 } });
+    const G = await gc.newPage(); watch(G, '이미지 묶음 비율 편집기');
+    const chk = (ok, name, detail) => check(name, ok, detail);
+    const rows = (q) => JSON.parse(d1(q))[0].results;
+    const pic = (w, h, size = true) => `<img src="/uploads/2026/01/r-${w}x${h}.png"${size ? ` width="${w}" height="${h}"` : ''} alt="">`;
+    const fake = (ctx) => ctx.route('**/uploads/2026/01/r-*', (rt) => {
+      const [, w, h] = /r-(\d+)x(\d+)/.exec(rt.request().url());
+      return rt.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="teal"/></svg>` });
+    });
+    const L = pic(1500, 1000), T = pic(1000, 1500), S = pic(1000, 1000), X = pic(300, 2000), N = pic(1500, 1000, false), M = pic(260, 180);
+    const grp = (cols, ...p) => `<div class="img-group cols-${cols}">${p.join('')}</div>`;
+    const LIST = [grp(2, L, T), grp(2, T, L, L), grp(2, L, S, M), grp(3, L, T, S), grp(3, T, L, S, T), grp(3, S, T, L, L, T), grp(2, L, X), grp(2, N, T),
+      grp(2, L, T, N), `<div class="img-group webtoon">${L}${L}</div>`, grp(2, L, `<a href="/x">${T}</a>`)];
+    const BODY = LIST.join('\n') + '<p>끝</p>';
+    const put = (title, body) => { d1(`INSERT INTO posts (category, title, content, excerpt, created_at, updated_at) VALUES ('${DIARY}', '${title}', '${body.replace(/'/g, "''")}', '', '2024-01-01 00:00:00', '2024-01-01 00:00:00')`); return rows('SELECT MAX(id) AS id FROM posts')[0].id; };
+    const saved = (id) => rows(`SELECT content FROM posts WHERE id = ${id}`)[0].content;
+    const id = put('이미지 묶음 비율', BODY);
+    // 묶음마다 줄(위치 y 가 같은 사진)별로 [왼쪽, 폭, 높이] 와 묶음 폭
+    const measure = (root) => Array.from(root.querySelectorAll('.img-group')).map((g) => {
+      const o = g.getBoundingClientRect(), by = {};
+      g.querySelectorAll('img').forEach((m) => { const c = m.getBoundingClientRect(); (by[Math.round(c.top - o.top)] ||= []).push([c.left - o.left, c.width, c.height]); });
+      return { W: o.width, rows: Object.keys(by).sort((x, y) => x - y).map((k) => by[k]) };
+    });
+    const near = (x, y, d = 0.6) => Math.abs(x - y) <= d;
+    const full = (g, i, n) => { // 한 줄이 높이가 같고 폭을 꽉 채움
+      const q = g.rows[i];
+      return !!q && q.length === n && q.every((c) => near(c[2], q[0][2])) && near(q.reduce((s, c) => s + c[1], 0) + 6 * (n - 1), g.W);
+    };
+    const ratio = (g, i, k, v) => near(g.rows[i][k][1] / g.rows[i][k][2], v, 0.02); // 찌그러지지 않음
+    const one = (g, i, w, h) => { // 남은 한 장: 본문 폭 안에서 원래 크기, 가운데
+      const q = g.rows[i], ew = Math.min(w, g.W);
+      return !!q && q.length === 1 && near(q[0][1], ew) && near(q[0][2], ew * h / w) && near(q[0][0], (g.W - ew) / 2);
+    };
+    const same = (g, i, n) => g.rows[i].length === n && g.rows[i].every((c) => near(c[1], (g.W - 6) / 2)); // 지금까지의 똑같은 폭
+    const common = (m) => ({
+      '2열 2장': m[0].rows.length === 1 && full(m[0], 0, 2) && ratio(m[0], 0, 0, 1.5) && ratio(m[0], 0, 1, 2 / 3),
+      '2열 3장': m[1].rows.length === 2 && full(m[1], 0, 2) && one(m[1], 1, 1500, 1000),
+      '작은 사진': full(m[2], 0, 2) && one(m[2], 1, 260, 180),
+      '너무 좁은 줄': same(m[6], 0, 2),
+      '크기 정보 없음': same(m[7], 0, 2),
+      '크기 없는 한 장': full(m[8], 0, 2) && near(m[8].rows[1][0][1], (m[8].W - 6) / 2) && near(m[8].rows[1][0][0], 0),
+      '웹툰': m[9].rows.length === 2 && near(m[9].rows[0][0][1], Math.min(560, m[9].W)),
+      '링크 든 묶음': near(m[10].rows[0][0][1], (m[10].W - 6) / 2),
+    });
+    const pcCheck = (m) => ({ ...common(m),
+      '3열 3장': m[3].rows.length === 1 && full(m[3], 0, 3) && ratio(m[3], 0, 1, 2 / 3),
+      '3열 4장': m[4].rows.length === 2 && full(m[4], 0, 3) && one(m[4], 1, 1000, 1500),
+      '3열 5장': m[5].rows.length === 2 && full(m[5], 0, 3) && full(m[5], 1, 2) });
+    const phoneCheck = (m) => ({ ...common(m),
+      '3열 3장': m[3].rows.length === 2 && full(m[3], 0, 2) && one(m[3], 1, 1000, 1000),
+      '3열 4장': m[4].rows.length === 2 && full(m[4], 0, 2) && full(m[4], 1, 2),
+      '3열 5장': m[5].rows.length === 3 && full(m[5], 0, 2) && full(m[5], 1, 2) && one(m[5], 2, 1000, 1500) });
+    const bad = (o) => Object.keys(o).filter((k) => !o[k]).join(', ');
+    const loadAll = (p) => p.evaluate(() => Promise.all(Array.from(document.images).map((m) => { m.loading = 'eager'; return m.decode().catch(() => {}); })));
+    const views = {};
+    for (const [name, width, check] of [['PC', 1280, pcCheck], ['휴대폰', 390, phoneCheck]]) {
+      const ctx = await b.newContext({ viewport: { width, height: 900 }, userAgent: UA });
+      await fake(ctx);
+      const p = await ctx.newPage(); watch(p, '이미지 묶음 비율 ' + name);
+      await p.goto(B + '/post?id=' + id);
+      await loadAll(p);
+      const m = await p.evaluate(`(${measure})(document.querySelector('.entry'))`);
+      views[name] = m;
+      chk(m.length === 11 && !bad(check(m)), `이미지 묶음 비율(${name}): 한 줄은 높이가 같고 폭을 꽉 채움, 남은 한 장은 한 장 첨부 크기로 가운데, 좁은 줄·크기 없는 사진·웹툰은 그대로`, bad(check(m)));
+      if (name === 'PC') {
+        await p.locator('.img-group img').nth(1).click();
+        chk(await p.locator('.lightbox.open .lb-count').textContent() === '2 / 30', '이미지 묶음 비율: 눌러서 크게 보기는 그대로', await p.locator('.lightbox .lb-count').textContent());
+      }
+      await ctx.close();
+    }
+    chk(saved(id) === BODY, '이미지 묶음 비율: 글을 봐도 저장된 본문은 그대로');
+
+    // 첫 페이지에 넣은 묶음도 같은 규칙
+    {
+      const old = rows("SELECT v FROM settings WHERE k = 'home_html'")[0]?.v ?? '';
+      d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('home_html', '${BODY.replace(/'/g, "''")}')`);
+      const ctx = await b.newContext({ viewport: { width: 1280, height: 900 }, userAgent: UA });
+      await fake(ctx);
+      const p = await ctx.newPage(); watch(p, '이미지 묶음 비율 첫 페이지');
+      await p.goto(B + '/'); await loadAll(p);
+      const m = await p.evaluate(`(${measure})(document.querySelector('.home-page .entry'))`);
+      chk(m.length === 11 && !bad(pcCheck(m)), '이미지 묶음 비율: 첫 페이지에서도 같은 규칙', bad(pcCheck(m)));
+      await ctx.close();
+      d1(`UPDATE settings SET v = '${old.replace(/'/g, "''")}' WHERE k = 'home_html'`);
+    }
+
+    // 편집기: 같은 모양으로 보이고, 계산값은 저장본·실행 취소·임시저장에 남지 않음
+    await fake(gc);
+    await G.goto(B + '/write?id=' + id);
+    await G.waitForFunction(() => window.tinymce && tinymce.activeEditor && tinymce.activeEditor.initialized && tinymce.activeEditor.getBody().querySelector('.img-group[data-fit]'), null, { timeout: 20000 });
+    const em = await G.evaluate(`(${measure})(tinymce.activeEditor.getBody())`);
+    const st = await G.evaluate(() => { const ed = tinymce.activeEditor; return { dirty: ed.isDirty(), undo: ed.undoManager.hasUndo(), raw: ed.getContent({ format: 'raw' }), html: ed.getContent() }; });
+    chk(em.length === 11 && !bad(pcCheck(em)), '이미지 묶음 비율(편집기): 글 화면과 같은 규칙으로 보임', bad(pcCheck(em)));
+    chk(!st.dirty && !st.undo && !/data-fit|--w/.test(st.raw + st.html), '이미지 묶음 비율(편집기): 열기만 하면 고친 글로 치지 않고, 꺼낸 본문에 계산값 없음', JSON.stringify({ dirty: st.dirty, undo: st.undo }));
+    const edit = async (i, act) => {
+      await G.evaluate((i) => { const ed = tinymce.activeEditor; ed.selection.select(ed.getBody().querySelectorAll('.img-group')[i]); ed.ui.registry.getAll().buttons.imggroupedit.onAction(); }, i);
+      await G.waitForSelector('.ig-dlg');
+      await act();
+      await G.click('.ig-ok');
+      await G.waitForSelector('.ig-dlg', { state: 'detached' });
+    };
+    await edit(3, () => G.click('[data-layout="cols-2"]')); // 3열 3장 → 2열
+    await G.waitForFunction(() => tinymce.activeEditor.getBody().querySelectorAll('.img-group')[3].classList.contains('cols-2'));
+    const e2 = (await G.evaluate(`(${measure})(tinymce.activeEditor.getBody())`))[3];
+    await G.evaluate(() => tinymce.activeEditor.undoManager.undo());
+    const e3 = (await G.evaluate(`(${measure})(tinymce.activeEditor.getBody())`))[3];
+    chk(e2.rows.length === 2 && full(e2, 0, 2) && one(e2, 1, 1000, 1000) && e3.rows.length === 1 && full(e3, 0, 3), '이미지 묶음 비율(편집기): 배치를 바꾸면 바로 다시 나누고, 실행 취소하면 돌아옴', JSON.stringify([e2, e3]));
+    await edit(3, () => G.click('[data-layout="cols-2"]'));
+    await edit(0, () => G.click('[data-layout=""]')); // 묶음 풀기
+    await Promise.all([G.waitForNavigation(), G.evaluate(() => document.querySelector('#editor-area').closest('form').requestSubmit())]);
+    const after = saved(id);
+    chk(!/data-fit|--p?[wm]:|contenteditable|data-mce|style=/.test(after) && after.includes('<div class="img-group cols-2">') && !after.includes(LIST[0]) && (after.match(/<img /g) || []).length === 31,
+      '이미지 묶음 비율(편집기): 묶음을 다시 편집해 저장해도 계산값이 글에 남지 않음', after.slice(0, 300));
+    await G.goto(B + '/write');
+    await G.waitForFunction(() => window.tinymce && tinymce.activeEditor && tinymce.activeEditor.initialized, null, { timeout: 20000 });
+    // iframe 이 든 글은 실행 취소·다시 실행 때 SetContent 가 오지 않음
+    await G.evaluate((g) => {
+      const ed = tinymce.activeEditor;
+      ed.setContent('<p>앞</p>' + g + '<p><iframe src="about:blank"></iframe></p>');
+      ed.undoManager.clear(); ed.undoManager.add();
+      ed.undoManager.transact(() => { ed.getBody().querySelector('p').textContent = '고침'; });
+    }, grp(2, L, T));
+    const im = [];
+    for (const k of ['undo', 'redo']) {
+      const text = await G.evaluate((k) => { const ed = tinymce.activeEditor; ed.undoManager[k](); return ed.getBody().querySelector('p').textContent; }, k);
+      im.push({ text, g: (await G.evaluate(`(${measure})(tinymce.activeEditor.getBody())`))[0] });
+    }
+    const clean = await G.evaluate(() => !/data-fit/.test(tinymce.activeEditor.getContent() + tinymce.activeEditor.getContent({ format: 'raw' })));
+    chk(im[0].text === '앞' && im[1].text === '고침' && im.every((x) => full(x.g, 0, 2) && ratio(x.g, 0, 1, 2 / 3)) && clean, '이미지 묶음 비율(편집기): iframe 이 든 글에서 실행 취소·다시 실행해도 새 모양 그대로', JSON.stringify(im));
+    await G.evaluate(() => { tinymce.activeEditor.setContent(''); tinymce.activeEditor.setDirty(false); });
+    d1(`DELETE FROM posts WHERE id = ${id}; DELETE FROM post_images WHERE post_id = ${id}`);
+    await gc.close();
+  }
+
   // ---------- 23. "비밀번호를 잊었어요"로 다시 설치하면 예전 로그인은 모두 끊김 ----------
   // README 의 복구 명령을 README 순서 그대로 한 줄씩 실행. 어느 줄 뒤에 멈춰도 예전 열쇠로는 관리자 자리를 못 가짐
   const RESET = [

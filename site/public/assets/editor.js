@@ -331,6 +331,34 @@
   function lockGroups(root) {
     Array.prototype.forEach.call(root.querySelectorAll('.img-group'), function (g) { g.setAttribute('contenteditable', 'false'); });
   }
+  // 글 화면과 같은 폭으로 보여 줌. 사진엔 저장되지 않는 임시 표시(data-fit)만 달고 폭은 편집 창 <head> 의 style 에 둠
+  var fitMod = null, fitKeys = {}, fitCount = 0;
+  function fitGroups(editor) {
+    if (!fitMod || !editor || !editor.getBody()) return;
+    var doc = editor.getDoc(), sheet = doc.getElementById('img-fit-css');
+    if (!sheet) {
+      sheet = doc.createElement('style');
+      sheet.id = 'img-fit-css';
+      doc.head.appendChild(sheet);
+      fitKeys = {};
+    }
+    Array.prototype.forEach.call(editor.getBody().querySelectorAll('.img-group'), function (g) {
+      var imgs = Array.prototype.slice.call(g.querySelectorAll('img')), cols = { 'cols-2': 2, 'cols-3': 3 }[groupLayout(g)];
+      var styles = cols && onlyImages(g) ? fitMod.fitStyles(imgs.map(function (m) {
+        return fitMod.imgSize(m.getAttribute('width'), m.getAttribute('height'), m.getAttribute('style'));
+      }), cols) : null;
+      if (styles) g.setAttribute('data-fit', ''); else g.removeAttribute('data-fit');
+      imgs.forEach(function (m, i) {
+        if (!styles) { m.removeAttribute('data-fit'); return; }
+        var css = styles[i];
+        if (!fitKeys[css]) {
+          fitKeys[css] = String(++fitCount);
+          sheet.appendChild(doc.createTextNode('img[data-fit="' + fitKeys[css] + '"]{' + css + '}'));
+        }
+        m.setAttribute('data-fit', fitKeys[css]);
+      });
+    });
+  }
   function groupLayout(g) {
     for (var i = 0; i < GROUP_LAYOUTS.length; i++) if (g.classList.contains(GROUP_LAYOUTS[i])) return GROUP_LAYOUTS[i];
     return '';
@@ -339,7 +367,7 @@
   function groupSnap(g) {
     var c = g.cloneNode(true);
     [c].concat(Array.prototype.slice.call(c.querySelectorAll('*'))).forEach(function (el) {
-      Array.prototype.slice.call(el.attributes).forEach(function (at) { if (at.name === 'contenteditable' || /^data-mce-/.test(at.name)) el.removeAttribute(at.name); });
+      Array.prototype.slice.call(el.attributes).forEach(function (at) { if (at.name === 'contenteditable' || at.name === 'data-fit' || /^data-mce-/.test(at.name)) el.removeAttribute(at.name); });
     });
     return c.outerHTML;
   }
@@ -375,6 +403,7 @@
         if (after) after.removeAttribute('data-ig-after');
       }
       lockGroups(body);
+      fitGroups(editor);
       if (after) editor.selection.setCursorLocation(after, 0);
     });
     editor.setDirty(true);
@@ -561,7 +590,7 @@
       // 이미 글에 있는 사진: 태그를 그대로 다시 씀(편집기 내부 표시는 뺌)
       Array.prototype.forEach.call(target.querySelectorAll('img'), function (img) {
         var c = img.cloneNode(false);
-        Array.prototype.slice.call(c.attributes).forEach(function (at) { if (/^data-mce-/.test(at.name)) c.removeAttribute(at.name); });
+        Array.prototype.slice.call(c.attributes).forEach(function (at) { if (at.name === 'data-fit' || /^data-mce-/.test(at.name)) c.removeAttribute(at.name); });
         var src = c.getAttribute('src') || '';
         var name = src.split('/').pop().split('?')[0];
         try { name = decodeURIComponent(name); } catch (_) {}
@@ -708,6 +737,12 @@
       editor.on('PreInit', function () {
         editor.getDoc().documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
       });
+      editor.on('PreInit', function () { editor.serializer.addTempAttr('data-fit'); });
+      import('/assets/img-fit.js' + (/\?v=[^&]*/.exec(form.dataset.contentCss || '') || [''])[0])
+        .then(function (m) { fitMod = m; if (editor.initialized) fitGroups(editor); }, function () {});
+      editor.on('init', function () { fitGroups(editor); });
+      // iframe 이 든 글은 실행 취소·다시 실행 때 SetContent 가 오지 않음
+      editor.on('Undo Redo', function () { fitGroups(editor); });
       // 달 버튼: 편집기 색·도구 모양도 새로고침 없이 따라 바꿈
       editor.on('init', function () {
         new MutationObserver(function () {
@@ -825,6 +860,7 @@
           d.setAttribute('open', 'open');
         });
         lockGroups(editor.getBody());
+        fitGroups(editor);
       });
       editor.on('PreProcess', function (e) {
         Array.prototype.forEach.call(e.node.querySelectorAll('.img-group'), function (g) { g.removeAttribute('contenteditable'); });
