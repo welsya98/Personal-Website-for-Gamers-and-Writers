@@ -3,7 +3,7 @@
   --text: #222222;
   --text-strong: #111111;
   --sub: #8a8a8a;
-  --line: #ececec;
+  --line: #dcdcdc;
   --soft: #f6f6f6;
   --accent: #7044c4; /* 명암비 6.3:1 (흰 배경의 작은 글씨) */
   --link: #2f6fde;
@@ -17,7 +17,7 @@
     --text: #d9dadd;
     --text-strong: #f2f2f3;
     --sub: #8b8e95;
-    --line: #2a2c31;
+    --line: #3a3b40;
     --soft: #1f2125;
     --accent: #a98bf0;
     --link: #7aa7ff;
@@ -31,7 +31,7 @@
   --text: #d9dadd;
   --text-strong: #f2f2f3;
   --sub: #8b8e95;
-  --line: #2a2c31;
+  --line: #3a3b40;
   --soft: #1f2125;
   --accent: #a98bf0;
   --link: #7aa7ff;

@@ -88,7 +88,7 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
   const tab = SETTINGS_TABS.some(([k]) => k === s.tab) ? s.tab : SETTINGS_TABS[0][0];
   const tabBtn = ([k, label]) => `<button type="button" role="tab" id="tab-${k}" aria-controls="panel-${k}" data-tab="${k}"
         aria-selected="${k === tab}" ${k === tab ? '' : 'tabindex="-1"'}>${label}</button>`;
-  const body = `<div class="form-page settings-page" data-settings-tabs data-tab="${tab}">
+  const body = `<div class="form-page settings-page set-main" data-settings-tabs data-tab="${tab}">
   <h1>설정</h1>
   ${saved ? '<p class="notice">저장했습니다.</p>' : ''}
   ${errorList(errors)}
@@ -101,10 +101,10 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
     <input type="hidden" name="tab" value="${tab}" data-tab-input>
 
     <div class="set-site">
-      <label>사이트 제목
+      <label><b>사이트 제목</b>
         <input type="text" name="site_title" value="${h(s.title)}" maxlength="60" required>
       </label>
-      <label>사이트 설명 <small>검색 결과·링크 미리보기에 쓰입니다.</small>
+      <label><b>사이트 설명</b> <small>검색 결과·링크 미리보기에 쓰입니다.</small>
         <input type="text" name="site_desc" value="${h(s.desc)}" maxlength="160">
       </label>
     </div>
@@ -119,18 +119,18 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
     <div class="sub-panel" id="subpanel-sitename" role="tabpanel" aria-labelledby="sub-sitename" data-subpanel="sitename">
     <section class="set-group" id="site-name">
       <h2 class="nojs-only">사이트 이름</h2>
-      <p class="hint">헤더에 표시되는 사이트 이름의 모양입니다. 이름은 맨 위 <b>사이트 제목</b>에서 변경합니다.</p>
-      <label>사이트 이름 정렬
+      <p class="hint lead">헤더에 표시되는 사이트 이름의 모양입니다. 이름은 맨 위 <b>사이트 제목</b>에서 변경합니다.</p>
+      <label><b>사이트 이름 정렬</b>
         <select name="title_align">
           ${opt('left', s.titleAlign, '왼쪽')}${opt('center', s.titleAlign, '가운데')}${opt('right', s.titleAlign, '오른쪽')}
         </select>
       </label>
-      <label>사이트 이름 글꼴
+      <label class="mt20"><b>사이트 이름 글꼴</b>
         <select name="title_font" data-tf-select data-hand="${HAND_FONTS.join(' ')}">
           ${TITLE_FONTS.map(([k, label]) => opt(k, s.titleFont, label)).join('')}
         </select>
       </label>
-      <label class="check"><input type="checkbox" name="title_bold" value="1" data-tb-check ${s.titleBold ? 'checked' : ''}> 굵게</label>
+      <label class="check mt20"><input type="checkbox" name="title_bold" value="1" data-tb-check ${s.titleBold ? 'checked' : ''}> 굵게</label>
       <div class="tw-row">
         <label class="check"><input type="checkbox" name="title_wave" value="1" data-tw-check ${s.titleWave ? 'checked' : ''}> 물결 밑줄</label>
         <select name="title_wave_color" data-twc-select aria-label="물결 밑줄 색">
@@ -138,64 +138,66 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
         </select>
       </div>
       <p class="tf-sample${titleFontClass(s.titleFont, s.titleBold, s.titleWave, s.titleWaveColor)}" data-tf-sample aria-label="사이트 이름 미리보기"><em data-tf-text>${h(s.title)}</em></p>
-      <p class="hint">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
+      <p class="hint save-note">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
     </section>
     </div>
 
     <div class="sub-panel" id="subpanel-header" role="tabpanel" aria-labelledby="sub-header" data-subpanel="header">
     <section class="set-group" id="header-image">
       <h2 class="nojs-only">헤더 이미지</h2>
-      <p class="hint">사이트 최상단에 표시되는 이미지입니다. <b>채우기</b>는 가로 폭에 맞추어 이미지를 늘립니다. <b>원본 크기</b>는 늘리지 않고 화면 왼쪽 상단에 붙입니다.<br>
+      <p class="hint lead">사이트 최상단에 표시되는 이미지입니다. <b>채우기</b>는 가로 폭에 맞추어 이미지를 늘립니다. <b>원본 크기</b>는 늘리지 않고 화면 왼쪽 상단에 붙입니다.<br>
         움직이는 이미지(움짤, GIF)는 재생되지 않습니다.</p>
       ${hdUploader('header_image', s.headerImage, s, '')}
-      <label class="check"><input type="checkbox" name="header_dark_on" value="1" data-hd-dark-on ${s.headerDarkOn ? 'checked' : ''}> 다크 모드에서는 다른 이미지 쓰기</label>
+      <label class="check mt20"><input type="checkbox" name="header_dark_on" value="1" data-hd-dark-on ${s.headerDarkOn ? 'checked' : ''}> 다크 모드에서는 다른 이미지 쓰기</label>
       <div class="hd-dark-box" data-hd-dark-box ${s.headerDarkOn ? '' : 'hidden'}>
         <p class="hint">다크 모드에서 기본 헤더 이미지 대신 표시될 이미지입니다.<br>
           기능을 켠 채로 새로운 이미지를 등록하지 않을 시, 다크 모드에서는 모서리 장식이 표시됩니다. 모서리 장식을 꺼 두면 아무것도 표시되지 않습니다.</p>
         ${hdUploader('header_image_dark', s.headerImageDark, s, ' dark')}
       </div>
-      <label>크기
+      <label class="mt28"><b>크기</b>
         <select name="header_fit" data-hd-fit>
           ${opt('cover', s.headerFit, '채우기 (가로 폭에 맞춤)')}${opt('orig', s.headerFit, '원본 크기 (왼쪽 상단에 붙임)')}
         </select>
       </label>
-      <div class="hd-h-row">
-        <label>높이 · PC
+      <div class="hd-h-row mt20">
+        <label><b>높이 · PC</b>
           <span class="px-input"><input type="number" name="header_h_pc" value="${h(s.headerHPc)}" min="20" max="1000" step="1" inputmode="numeric" data-hd-hpc><span>px</span></span>
         </label>
-        <label>높이 · 모바일
+        <label><b>높이 · 모바일</b>
           <span class="px-input"><input type="number" name="header_h_m" value="${h(s.headerHM)}" min="20" max="1000" step="1" inputmode="numeric"><span>px</span></span>
         </label>
       </div>
       <p class="hint">20~1000 사이의 숫자를 입력해 주세요. 비워 두면 헤더 이미지의 비율 그대로 표시되고, 헤더 이미지가 없을 시 PC ${HEADER_H.pc}px · 모바일 ${HEADER_H.m}px로 설정됩니다.<br>
         너무 작은 값을 입력 시 사이트 이름이 잘릴 수 있습니다. (PC 70px · 모바일 45px 권장)</p>
-      <label data-hd-pos-row ${s.headerFit === 'orig' ? 'hidden' : ''}>사진 표시 위치 <small>높이에 맞추어 잘릴 때 남길 부분</small>
+      <label class="mt28" data-hd-pos-row ${s.headerFit === 'orig' ? 'hidden' : ''}><b>사진 표시 위치</b> <small>높이에 맞추어 잘릴 때 남길 부분</small>
         <select name="header_pos" data-hd-pos>
           ${opt('top', s.headerPos, '위쪽')}${opt('center', s.headerPos, '가운데')}${opt('bottom', s.headerPos, '아래쪽')}
         </select>
       </label>
-      <p class="hint">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
+      <p class="hint save-note">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
     </section>
     </div>
 
     <div class="sub-panel" id="subpanel-corner" role="tabpanel" aria-labelledby="sub-corner" data-subpanel="corner">
     <section class="set-group" id="corner">
       <h2 class="nojs-only">모서리 장식</h2>
-      <p class="hint">화면 왼쪽 위 구석에 붙는 접힌 종이 모양 장식입니다. 라이트 모드와 다크 모드에서 각각 어울리는 그림이 나옵니다. 헤더 이미지를 등록 시 장식 대신 등록한 이미지가 표시됩니다.</p>
+      <p class="hint lead">화면 왼쪽 위 구석에 붙는 접힌 종이 모양 장식입니다. 라이트 모드와 다크 모드에서 각각 어울리는 그림이 나옵니다.<br>
+        헤더 이미지를 등록 시 장식 대신 등록한 이미지가 표시됩니다.</p>
       <label class="check"><input type="checkbox" name="header_corner" value="1" ${s.headerCorner ? 'checked' : ''}> 왼쪽 위 모서리 장식 표시</label>
       <div class="corner-preview" aria-label="모서리 장식 미리보기">
         <span class="corner-box"><img src="/assets/header/transparent.png?v=${ASSET_VER}" alt="" width="100" height="100"><small>라이트 모드</small></span>
         <span class="corner-box dark"><img src="/assets/header/dark.png?v=${ASSET_VER}" alt="" width="100" height="100"><small>다크 모드</small></span>
       </div>
-      <p class="hint">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
+      <p class="hint save-note">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
     </section>
     </div>
 
     <div class="sub-panel" id="subpanel-favicon" role="tabpanel" aria-labelledby="sub-favicon" data-subpanel="favicon">
     <section class="set-group" id="favicon">
       <h2 class="nojs-only">파비콘</h2>
-      <p class="hint">브라우저 탭·즐겨찾기·휴대폰 홈 화면 등에 표시되는 아이콘입니다. 정사각형이 아닌 이미지는 가운데를 잘라 등록합니다.
-        192x192 PNG(투명 배경 유지)로 변환되며, 192px 이상의 이미지가 가장 선명합니다.</p>
+      <p class="hint lead">브라우저 탭·즐겨찾기·휴대폰 홈 화면에 표시되는 아이콘입니다.<br>
+        정사각형이 아닌 이미지는 가운데를 잘라 등록합니다. 192x192 PNG로 변환되며, 192px 이상의 이미지가 가장 선명합니다.<br><br>
+        ⚠️ 변경 뒤 브라우저에 예전 아이콘이 남을 수 있습니다. 바로 바뀌지 않을 시 새로고침하거나, 새 탭으로 접속해 주세요.</p>
       <input type="hidden" name="favicon" value="${h(s.favicon || '')}">
       <div class="fav-preview" data-fav-preview>
         <span class="fav-tab"><img src="${h(s.favicon)}" alt="" width="16" height="16" data-fav-img ${s.favicon ? '' : 'hidden'}><span>${h(c.site.title)}</span></span>
@@ -207,15 +209,16 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
         <button type="button" class="btn sm danger" data-fav-clear ${s.favicon ? '' : 'hidden'}>파비콘 삭제</button>
         <span class="hint" data-fav-status></span>
       </div>
-      <p class="hint">변경 뒤 브라우저에 예전 아이콘이 남을 수 있습니다. 바로 바뀌지 않으면 새로고침하거나 새 탭으로 접속해 주세요.</p>
+      <p class="hint save-note">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
     </section>
     </div>
 
     <div class="sub-panel" id="subpanel-accent" role="tabpanel" aria-labelledby="sub-accent" data-subpanel="accent">
     <section class="set-group" id="accent-color">
       <h2 class="nojs-only">포인트 색상</h2>
-      <p class="hint">카테고리 이름·글 수·링크 등 사이트 곳곳에 적용되는 강조 색입니다. 다크 모드에서는 조금 더 밝게 표시됩니다.</p>
+      <p class="hint lead">카테고리 이름·글 수·링크 등 사이트 곳곳에 적용되는 강조 색입니다. 다크 모드에서는 조금 더 밝게 표시됩니다.</p>
       ${colorField('accent_color', s.accentColor || DEFAULT_ACCENT, DEFAULT_ACCENT)}
+      <p class="hint save-note">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
     </section>
     </div>
     </div>
@@ -223,30 +226,33 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
     <div class="tab-panel" id="panel-profile" role="tabpanel" aria-labelledby="tab-profile" data-panel="profile">
     <section class="set-group">
       <h2 class="nojs-only">프로필 페이지</h2>
+      <p class="hint lead pf-note">프로필 페이지의 모든 항목이 비어 있을 시, 방문자에게는 프로필 메뉴 버튼이 보이지 않습니다. (관리자에게는 보입니다)<br>
+        프로필 내용은 <a href="/about">프로필 페이지</a> 오른쪽 상단의 <a class="btn sm" href="/about/edit">프로필 페이지 편집</a> 버튼으로 수정합니다.</p>
       <label class="check"><input type="checkbox" name="profile_enabled" value="1" ${s.profileEnabled ? 'checked' : ''}> 카테고리 위 프로필 메뉴 표시</label>
-      <label>메뉴 이름
+      <label class="mt20"><b>메뉴 이름</b>
         <input type="text" name="profile_label" value="${h(s.profileLabel)}" maxlength="20" placeholder="프로필">
       </label>
-      <p class="hint">프로필 페이지의 모든 항목이 비어 있으면 방문자에게는 프로필 메뉴 버튼이 보이지 않습니다. 관리자에게는 항시 보입니다.</p>
-      <p class="hint">프로필 내용은 <a href="/about">프로필 페이지</a> 오른쪽 상단의 <b>「프로필 페이지 편집」</b> 버튼으로 수정합니다.</p>
+      <p class="hint save-note">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
     </section>
     </div>
 
     <div class="tab-panel" id="panel-category" role="tabpanel" aria-labelledby="tab-category" data-panel="category">
     <section class="set-group">
       <h2 class="nojs-only">카테고리</h2>
-      <label>전체 글 메뉴 이름
+      <label><b>전체 글 메뉴 이름</b>
         <input type="text" name="all_label" value="${h(s.allLabel)}" maxlength="20" placeholder="전체">
       </label>
+      <h3 class="cat-h mt28">카테고리 편집</h3>
       <ul class="cat-list" id="cat-list" data-removed="${s.removed || 0}" data-move="${Number.isInteger(s.moveTo) ? s.moveTo : ''}">${rows}
       </ul>
       <button type="button" class="btn" id="cat-add">+ 카테고리 추가</button>
       <p class="hint"><b>게임 정보</b>에 체크한 카테고리는 글 작성 시 게임명·플랫폼·플레이 시간·평점을 입력할 수 있습니다.<br>
         <b>소설 연재</b>에 체크한 카테고리는 작품 목록 → 목차 → 회차 순으로 표시되며, 글 작성 시 작품명·화수를 입력할 수 있습니다.</p>
-      <label id="move-wrap">카테고리 삭제 시 글을 옮길 곳
+      <label id="move-wrap"><b>카테고리 삭제 시 글을 옮길 곳</b>
         <select name="move_to" id="move-to"></select>
       </label>
       ${orphan ? `<p class="hint orphan-note">카테고리가 없는 글이 ${orphan}개 있습니다. 저장하면 위에서 선택한 카테고리로 옮겨집니다.</p>` : ''}
+      <p class="hint save-note">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
     </section>
     </div>
 
@@ -266,24 +272,24 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
   <div class="sub-panel" id="subpanel-images" role="tabpanel" aria-labelledby="sub-images" data-subpanel="images">
   <section class="set-group" id="images">
     <h2 class="nojs-only">사진 정리</h2>
-    <p class="hint">게시물을 삭제하거나 본문에서 뺀 사진도 저장소(R2)에는 남습니다. 어느 페이지에서도 쓰지 않는 사진을 찾아 삭제할 수 있습니다.</p>
-    <p><a class="btn" href="/settings/images">안 쓰는 사진 찾기</a></p>
+    <p class="hint lead">게시물을 삭제하거나 본문에서 뺀 사진도 저장소(R2)에는 남습니다. 어느 페이지에서도 쓰지 않는 사진을 찾아 삭제할 수 있습니다.</p>
+    <p class="set-btns"><a class="btn" href="/settings/images">안 쓰는 사진 찾기</a></p>
   </section>
   </div>
 
   <div class="sub-panel" id="subpanel-update" role="tabpanel" aria-labelledby="sub-update" data-subpanel="update">
   <section class="set-group" id="update">
     <h2 class="nojs-only">업데이트</h2>
-    <p class="hint">지금 버전: <b>${h(VERSION)}</b>. 새 버전이 나왔는지 확인하고, 버튼 하나로 설치할 수 있습니다. 글·사진·설정은 그대로 남습니다.</p>
-    <p><a class="btn" href="/settings/update">업데이트 확인</a> <a class="btn" href="/settings/errors">서버 오류 기록</a></p>
+    <p class="hint lead">지금 버전: <b>${h(VERSION)}</b>. 새 버전이 나왔는지 확인하고, 버튼 하나로 설치할 수 있습니다. 글·사진·설정은 그대로 남습니다.</p>
+    <p class="set-btns"><a class="btn" href="/settings/update">업데이트 확인</a> <a class="btn" href="/settings/errors">서버 오류 기록</a></p>
   </section>
   </div>
 
   <div class="sub-panel" id="subpanel-security" role="tabpanel" aria-labelledby="sub-security" data-subpanel="security">
   <section class="set-group" id="security">
-    <h2 class="nojs-only">보안</h2>
+    <h2>로그아웃</h2>
     ${c.url.searchParams.has('loggedout') ? '<p class="notice">다른 모든 기기에서 로그아웃되었습니다. 이 기기는 로그인 상태가 유지됩니다.</p>' : ''}
-    <p class="hint">PC방·타인의 기기 등에서 로그인해 두고 잊었을 때 사용해 주세요.</p>
+    <p class="hint lead">PC방·타인의 기기 등에서 로그인해 두고 잊었을 때 사용하세요.</p>
     <noscript><form method="post" action="/logout" class="logout-all"><input type="hidden" name="csrf" value="${h(c.csrf)}"><button type="submit" class="btn">이 브라우저에서만 로그아웃</button></form></noscript>
     <form method="post" action="/settings/logout-all" class="logout-all">
       <input type="hidden" name="csrf" value="${h(c.csrf)}">
@@ -293,23 +299,23 @@ export async function settingsForm(c, form = null, errors = [], saved = false) {
   </section>
   <section class="set-group" id="password">
     <h2>비밀번호 변경</h2>
+    <p class="hint lead">비밀번호 변경 시 다른 모든 기기가 로그아웃되고, 이 기기만 로그인 상태가 유지됩니다.<br><br>
+      ⚠️ 현재 비밀번호를 10분 안에 5번 틀릴 시 10분 동안 변경할 수 없습니다.</p>
     ${c.url.searchParams.has('pwchanged') ? '<p class="notice">비밀번호를 변경했습니다. 다른 기기는 모두 로그아웃되었고, 이 기기는 로그인 상태가 유지됩니다.</p>' : ''}
     ${pwError(c.url.searchParams.get('pwerr')) ? `<p class="error">${pwError(c.url.searchParams.get('pwerr'))}</p>` : ''}
     <form method="post" action="/settings/password" class="stack pw-form">
       <input type="hidden" name="csrf" value="${h(c.csrf)}">
-      <label>현재 비밀번호
+      <label><b>현재 비밀번호</b>
         <input type="password" name="current" required autocomplete="current-password">
       </label>
-      <label>새 비밀번호 <small>8자 이상</small>
+      <label><b>새 비밀번호</b> <small>8자 이상</small>
         <input type="password" name="password" required minlength="8" autocomplete="new-password">
       </label>
-      <label>새 비밀번호 확인
+      <label><b>새 비밀번호 확인</b>
         <input type="password" name="password2" required minlength="8" autocomplete="new-password">
       </label>
       <div><button type="submit" class="btn">비밀번호 변경</button></div>
     </form>
-    <p class="hint">비밀번호 변경 시 다른 모든 기기가 로그아웃되고, 이 기기만 로그인 상태가 유지됩니다.
-      현재 비밀번호를 10분 안에 5번 틀릴 시 10분 동안 변경할 수 없습니다.</p>
   </section>
   </div>
   </div>

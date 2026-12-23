@@ -671,9 +671,9 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   }
 
   // ---------- 8. 프로필·첫 페이지·파비콘 ----------
-  // 프로필 페이지 편집 버튼: 첫 페이지처럼 프로필 페이지 오른쪽 위에 (설정 화면에는 안내만)
+  // 프로필 페이지 편집 버튼: 첫 페이지처럼 프로필 페이지 오른쪽 위에. 설정 화면의 안내 문장에도 같은 곳으로 가는 작은 버튼
   await A.goto(B + '/settings');
-  check('설정 → 프로필 탭에는 편집 버튼 대신 안내', await A.locator('#panel-profile a[href="/about/edit"]').count() === 0 && await A.locator('#panel-profile a[href="/about"]').count() === 1);
+  check('설정 → 프로필 탭 맨 위: 안내 문장 안에 프로필 페이지·편집 화면으로 가는 링크', await A.locator('#panel-profile .hint').first().locator('a[href="/about"], a.btn.sm[href="/about/edit"]').count() === 2);
   await A.goto(B + '/about');
   check('관리자: 프로필 페이지 오른쪽 위 편집 버튼', await A.locator('main .home-tools a[href="/about/edit"]').count() === 1);
   // 방금 도배 시험으로 생긴 새 댓글 알림이 오른쪽 위 버튼을 덮으므로, 사람처럼 ×로 닫고 누름

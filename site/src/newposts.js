@@ -45,12 +45,14 @@ export function newPostsSection(c) {
   return `<section class="set-group" id="new-posts">
     <h2>새 글 알림</h2>
     ${saved ? '<p class="notice">저장했습니다.</p>' : ''}
+    <p class="hint lead">새로운 게시물을 올리면 방문자의 화면에 팝업 알림이 뜹니다.<br>
+      처음 방문한 사람과 관리자에게는 표시되지 않습니다.<br><br>
+      ⚠️ 비공개 글을 공개로 전환할 시 새 글 알림에 나타나지 않을 수 있습니다.</p>
     <form method="post" action="/settings/new-posts" class="stack">
       <input type="hidden" name="csrf" value="${h(c.csrf)}">
-      <label class="check"><input type="checkbox" name="on" value="1" ${c.site.newPostNotify ? 'checked' : ''}> 체크 시 새로운 게시물을 올리면 방문자의 화면에 팝업 알림이 뜹니다.</label>
-      <p class="hint">처음 방문한 사람과 관리자에게는 표시되지 않습니다.</p>
-      <p class="hint">비공개 글을 공개로 전환할 시 새 글 알림에 나타나지 않을 수 있습니다.</p>
-      <div class="cmt-row"><button type="submit" class="btn sm primary">저장</button></div>
+      <label class="check"><input type="checkbox" name="on" value="1" ${c.site.newPostNotify ? 'checked' : ''}> 새 글 알림 사용</label>
+      <p class="hint save-note">변경 뒤 <b>저장</b> 버튼을 눌러야 사이트에 적용됩니다.</p>
+      <div class="actions"><button type="submit" class="btn primary">저장</button></div>
     </form>
   </section>`;
 }
