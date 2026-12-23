@@ -647,7 +647,7 @@ html:not(.js) .cmt-btns { display: none; }
 .nt-head strong { font-size: 14px; color: var(--text-strong); }
 .nt-head strong::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 7px; vertical-align: 2px; }
 .nt-close { border: 0; background: none; font-size: 20px; line-height: 1; color: var(--sub); cursor: pointer; padding: 2px 4px; }
-.nt-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 50vh; overflow-y: auto; }
+.nt-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: min(330px, 50vh); overflow-y: auto; }
 .nt-list a { display: grid; gap: 1px; padding: 8px; border-radius: 8px; text-decoration: none; }
 .nt-list a:hover { background: var(--soft); }
 .nt-post { font-size: 11px; color: var(--accent); }
@@ -667,7 +667,12 @@ html:not(.js) .cmt-btns { display: none; }
 .error-log li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 .error-log li.new { border-color: var(--accent); }
 @media (max-width: 760px) {
-  .notify-stack { top: 140px; right: 12px; width: min(320px, calc(100vw - 24px)); }
+  /* 「맨 위로」 버튼 바로 위 */
+  .notify-stack { top: auto; bottom: calc(72px + env(safe-area-inset-bottom, 0px)); right: 12px; width: min(320px, calc(100vw - 24px)); }
+  .nt-list { max-height: min(330px, 35vh); }
+  /* 관리자 알림이 겹치면(오류·새 버전 아래에 댓글) 맨 위 알림이 화면 밖으로 나가지 않게 댓글 목록을 줄임. 410·540px = 다른 알림의 높이와 여백 */
+  .notify + .notify .nt-list { max-height: min(330px, 35vh, max(92px, calc(100dvh - 410px))); }
+  .notify + .notify + .notify .nt-list { max-height: min(330px, 35vh, max(92px, calc(100dvh - 540px))); }
 }
 
 .post-item .title .cmt-n { margin-left: 9px; font-size: .70em; font-weight: 500; color: #636363; vertical-align: .12em; letter-spacing: 0; }

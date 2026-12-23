@@ -2834,7 +2834,7 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     }
   }
 
-  // ---------- 22-6. 설정 화면: 버튼 글자색·미리보기 ----------
+  // ---------- 22-6. 설정 화면: 버튼 글자색·미리보기, 휴대폰 알림 자리 ----------
   {
     const adctx = await b.newContext({ userAgent: UA, storageState: await A.context().storageState() }), nctx = await b.newContext({ userAgent: UA });
     let made = '';
@@ -2922,6 +2922,62 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
       const stored = JSON.parse(d1("SELECT k, v FROM settings WHERE k LIKE 'btn_ink_%' ORDER BY k"))[0].results.map((r) => r.v).join();
       check('버튼 글자색: 저장이 실패해도 고른 값이 남고, 이상한 값은 기본값으로 저장', kept[0] && kept[1] === 'dark,light' && /^ffffff ff0000 ff0000 16171a \| 16171a ff6666 ff6666 ffffff$/.test(kept[2]) && stored === 'dark,light', JSON.stringify([kept, stored]));
       d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('accent_color', '${accentOrig}')`); setInk(null);
+
+      // 휴대폰: 새 글 7개·댓글 7개 알림이 위쪽 아이콘과 「맨 위로」 버튼을 가리지 않음
+      const csrf = (await ad.goto(B + '/settings'), await ad.getAttribute('input[name=csrf]', 'value'));
+      const cat = JSON.parse(d1("SELECT v FROM settings WHERE k = 'categories'"))[0].results[0].v;
+      const key = JSON.parse(cat)[0].key;
+      const from = JSON.parse(d1('SELECT COALESCE(MAX(id), 0) AS n FROM posts'))[0].results[0].n;
+      for (let i = 1; i <= 7; i++) await adctx.request.post(B + '/write', { form: { csrf, category: key, title: `휴대폰 알림 시험 ${i} 제목이 두 줄로 넘어갈 만큼 긴 글입니다`, content: '<p>' + '본문입니다 '.repeat(20) + '</p>' + '<p>줄</p>'.repeat(60), created_at: '', submit_id: String(i).padStart(32, 'd') }, maxRedirects: 0 });
+      made = `id > ${from}`;
+      const pid = JSON.parse(d1('SELECT MAX(id) AS n FROM posts'))[0].results[0].n;
+      const cmtFrom = JSON.parse(d1('SELECT COALESCE(MAX(id), 0) AS n FROM comments'))[0].results[0].n;
+      d1(Array.from({ length: 7 }, (_, i) => `INSERT INTO comments (post_id, name, content, created_at) VALUES (${pid}, '손님${i}', '${'댓글 내용입니다 '.repeat(8)}', '2026-01-01 00:00:0${i}')`).join('; '));
+      const vctx = await b.newContext({ userAgent: UA }); // 앞에서 받아 둔 「새 글 없음」 응답(1분 저장)을 쓰지 않는 새 방문자
+      const place = async (ctx, sel, w, hh) => {
+        const p = await ctx.newPage(); watch(p, '휴대폰 알림'); await p.setViewportSize({ width: w, height: hh });
+        await p.goto(B + '/robots.txt'); await p.evaluate((n) => localStorage.setItem('np-last', String(n)), from);
+        await p.goto(B + '/post?id=' + pid); await p.waitForSelector(sel);
+        await p.evaluate(() => window.scrollTo(0, 900)); await p.waitForSelector('.to-top.show'); await p.waitForTimeout(500);
+        const m = await p.evaluate((sel) => {
+          const r = (q) => document.querySelector(q).getBoundingClientRect();
+          const n = r(sel), t = r('.to-top'), head = r('.side'), l = document.querySelector(sel + ' .nt-list');
+          return { gap: Math.round(t.top - n.bottom), top: Math.round(n.top - head.bottom), items: l.children.length, scroll: l.scrollHeight > l.clientHeight, listH: Math.round(l.clientHeight), more: (document.querySelector(sel + ' .nt-more') || {}).textContent, inX: n.left >= 0 && n.right <= innerWidth };
+        }, sel);
+        await p.close();
+        return m;
+      };
+      const ph = [await place(vctx, '.np-box', 360, 560), await place(adctx, '#notify', 360, 560), await place(vctx, '.np-box', 390, 844)];
+      check('휴대폰 알림(새 글·관리자 새 댓글): 「맨 위로」 버튼 12px 위, 위쪽 아이콘 줄을 가리지 않고 목록은 안에서 스크롤',
+        ph.every((m) => m.gap === 12 && m.top >= 0 && m.items === 5 && m.scroll && m.inX) && ph[0].listH <= 196 && ph[2].listH <= 296 && ph[0].more === '외 2개', JSON.stringify(ph));
+      const pc = await (async () => { const p = await vctx.newPage(); await p.setViewportSize({ width: 1300, height: 900 }); await p.goto(B + '/list'); await p.waitForSelector('.np-box'); await p.waitForTimeout(400); const m = await p.evaluate(() => { const r = document.querySelector('.np-box').getBoundingClientRect(); return [Math.round(r.top), document.querySelector('.np-box .nt-list').clientHeight]; }); await p.close(); return m; })();
+      check('PC 새 글 알림: 자리는 그대로(위에서 76px), 목록은 330px 까지', pc[0] === 76 && pc[1] <= 330, pc.join());
+      // 관리자 알림이 겹칠 때(새 버전 + 새 댓글, 서버 오류까지 세 개): 댓글 목록이 줄어 맨 위 알림이 아이콘 줄을 덮거나 화면 밖으로 나가지 않음
+      {
+        const stacked = [];
+        const p = await adctx.newPage(); watch(p, '겹친 알림');
+        const see = async (w, hh) => {
+          await p.setViewportSize({ width: w, height: hh }); await p.goto(B + '/post?id=' + pid);
+          await p.waitForSelector('#notify'); await p.evaluate(() => window.scrollTo(0, 900)); await p.waitForTimeout(400);
+          return p.evaluate(() => {
+            const all = [...document.querySelectorAll('.notify')]; const y = (e) => e.getBoundingClientRect();
+            const btns = all.flatMap((n) => [...n.querySelectorAll('.nt-head strong, button, .nt-go')]).map(y);
+            return { n: all.length, top: Math.round(y(all[0]).top), bar: Math.round(y(document.querySelector('.side')).bottom), list: document.querySelector('#notify .nt-list').clientHeight, seen: btns.every((r) => r.top >= 0 && r.bottom <= innerHeight) };
+          });
+        };
+        try {
+          d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('update_notice', '{"at":${Date.now()},"latest":"9.9.9"}')`);
+          for (const [w, hh] of [[390, 780], [360, 560]]) stacked.push(await see(w, hh));
+          d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('error_unseen', '1')`);
+          for (const [w, hh] of [[390, 780], [390, 664], [360, 560], [1300, 900]]) stacked.push(await see(w, hh));
+        } finally { d1("DELETE FROM settings WHERE k IN ('update_notice', 'error_unseen')"); await p.close(); }
+        const [a2, b2, a3, b3, c3, pc3] = stacked;
+        check('휴대폰 관리자 알림 두 개·세 개: 아이콘 줄을 덮지 않고, 아주 작은 화면에서 세 개여도 제목과 버튼이 모두 보임. PC는 그대로',
+          a2.n === 2 && b2.n === 2 && [a3, b3, c3, pc3].every((m) => m.n === 3) && [a2, b2, a3, b3].every((m) => m.top >= m.bar) && stacked.every((m) => m.seen)
+          && a2.list === 273 && c3.list >= 90 && pc3.list === 330 && pc3.top === 76, JSON.stringify(stacked));
+      }
+      await vctx.close();
+      d1(`DELETE FROM comments WHERE id > ${cmtFrom}`);
 
       // 카테고리: 글 수가 없음·한 자리~세 자리여도 이름 칸 폭이 같음
       await ad.setViewportSize({ width: 1300, height: 900 }); await ad.goto('about:blank'); await ad.goto(B + '/settings#category');
