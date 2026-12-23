@@ -2389,6 +2389,34 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const r1b = await parts(await content());
     check('이미지 묶음 (반례 1-2): 올리는 동안 바뀐 묶음은 바뀐 그대로 둠', r1b.join() === `img-group cols-3:${U('ga')},${U('gb')}` && (await notes()).includes('수정되거나 삭제되어 실패했습니다'), r1b.join());
 
+    // 새로 넣는 사진은 올리는 동안 골라 둔 글을 지우지 않고 그 뒤에 들어감
+    const pickText = (how) => G.evaluate((how) => {
+      const ed = tinymce.get('editor-area'); ed.focus();
+      if (how === 'all') { ed.execCommand('SelectAll'); return; }
+      if (how === 'group') { ed.selection.select(ed.getBody().querySelector('.img-group')); return; }
+      const t = ed.getBody().querySelectorAll('p')[1].firstChild, r = ed.dom.createRng();
+      r.setStart(t, 0); r.setEnd(t, t.data.indexOf('.') + 1); ed.selection.setRng(r);
+    }, how);
+    for (const [how, layout, name] of [['text', '', '문장·기본'], ['text', 'cols-2', '문장·2열'], ['all', '', '글 전체·기본'], ['all', 'cols-2', '글 전체·2열'], ['group', 'cols-2', '다른 묶음·2열']]) {
+      const base = (how === 'group' ? G2 : '') + '<p>첫째 줄.</p><p>고른 문장. 남은 문장.</p><p>셋째 줄.</p>';
+      await set(base); await G.evaluate(() => { const ed = tinymce.get('editor-area'); ed.undoManager.clear(); ed.undoManager.add(); });
+      const before = await content();
+      await hold(); await btn('multiupload'); await G.waitForSelector('.ig-dlg'); await addFiles(['s1.png', 's2.png']); await G.click(`[data-layout="${layout}"]`); await apply();
+      await pickText(how);
+      const picked = await G.evaluate(() => tinymce.get('editor-area').selection.isCollapsed());
+      await finish();
+      const got = await content();
+      const seq = await G.evaluate((html) => { // 글과 사진이 놓인 차례
+        const d = new DOMParser().parseFromString(html, 'text/html'), w = d.createTreeWalker(d.body, 5), out = [];
+        while (w.nextNode()) { const n = w.currentNode; if (n.nodeName === 'IMG') out.push(/\/g[ab]\.png/.test(n.getAttribute('src')) ? '옛' : '새'); else if (n.nodeType === 3 && n.data.trim()) out.push(n.data.trim()); }
+        return out.join('|');
+      }, got);
+      const want = how === 'text' ? '첫째 줄.|고른 문장.|새|새|남은 문장.|셋째 줄.' : how === 'all' ? '첫째 줄.|고른 문장. 남은 문장.|셋째 줄.|새|새' : '옛|옛|새|새|첫째 줄.|고른 문장. 남은 문장.|셋째 줄.';
+      await G.evaluate(() => tinymce.get('editor-area').undoManager.undo());
+      const undone = await content();
+      check(`이미지 여러 장 넣기: 올리는 동안 고른 글이 남고 사진은 그 뒤에 들어감, 실행 취소도 됨 (${name})`, !picked && seq === want && undone === before, `${seq} | 취소 뒤 ${undone === before} ${undone === before ? '' : undone}`);
+    }
+
     await set('<p>앞</p>'); await hold(); await btn('multiupload'); await G.waitForSelector('.ig-dlg'); await addFiles(['t3.png', 't4.png']); await G.click('[data-layout="cols-2"]'); await apply();
     await G.click('.editor-tabs [data-mode="html"]');
     const stay = await G.evaluate(() => document.getElementById('html-source').hidden), m2 = await notes();

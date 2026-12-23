@@ -398,6 +398,7 @@
           parent.insertBefore(after, next);
         }
       } else {
+        editor.selection.collapse(false); // 올리는 동안 골라 둔 글을 지우지 않고 그 뒤에 넣음
         editor.insertContent(html + (layout ? '<p data-ig-after="1"><br></p>' : ''));
         after = body.querySelector('[data-ig-after]');
         if (after) after.removeAttribute('data-ig-after');
