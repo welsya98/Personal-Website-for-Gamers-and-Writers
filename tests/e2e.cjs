@@ -2013,9 +2013,55 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
       tb === 'spoiler:spoiler::스포일러 내용을 회색 막대로 가리고, 클릭 시 보입니다.:true | fold:accordion-toggle::내용 접기/펼치기:true | multiupload:gallery::이미지 여러 장 한번에 올리기:true | fontweight:fontweight::글자 굵기:true', tb);
     const fw = await A.evaluate(() => {
       const w = (sel) => { const el = document.querySelector(sel); return el ? el.getBoundingClientRect().width : -1; };
-      return [w('.editor-wrap .tox-tbtn--bespoke[aria-label^="Font size"] .tox-tbtn__select-label'), w('.editor-wrap .tox-tbtn--bespoke[aria-label^="Font "]:not([aria-label^="Font size"]) .tox-tbtn__select-label')];
+      return [w('.editor-wrap .tox-tbtn--bespoke[aria-label^="글자 크기 "] .tox-tbtn__select-label'), w('.editor-wrap .tox-tbtn--bespoke[aria-label^="글꼴 "] .tox-tbtn__select-label')];
     });
     check('툴바: 글자 크기 칸이 글꼴 칸보다 좁음', fw[0] > 0 && fw[1] > 0 && fw[0] < fw[1] * 0.7, fw.join(' / '));
+
+    // 편집기 안내 문구: 언어 팩 + 덮어쓴 문구. 글쓰기와 첫 페이지 편집 모두
+    const koOf = (p) => p.evaluate(() => {
+      const I = tinymce.util.I18n;
+      return [I.getCode(), I.translate('Redo'), I.translate('Insert/Edit Image'), I.translate('Source'), document.querySelector('.editor-wrap .tox-tbtn[aria-label="다시 실행"]') ? '버튼' : '없음'].join('|');
+    });
+    const koWrite = await koOf(A);
+    const kc = await b.newContext({ storageState: await A.context().storageState(), userAgent: UA, viewport: { width: 1300, height: 900 } });
+    const K = await kc.newPage(); watch(K, '한국어');
+    const kReady = () => K.waitForFunction(() => window.tinymce && tinymce.get('editor-area') && tinymce.get('editor-area').initialized, null, { timeout: 20000 });
+    await K.goto(B + '/home/edit'); await kReady();
+    const koHome = await koOf(K);
+    check('편집기 안내 문구가 한국어 (글쓰기·첫 페이지 편집)', koWrite === 'ko_KR|다시 실행|이미지 삽입/편집|주소|버튼' && koHome === koWrite, koWrite + ' / ' + koHome);
+    // 접기를 누르면 나오는 버튼과 표 크기 칸
+    await K.goto(B + '/write'); await kReady();
+    await K.evaluate(() => tinymce.get('editor-area').setContent('<details class="mce-accordion" open="open"><summary>제목</summary><p>속</p></details><p>끝</p>'));
+    await K.frameLocator('.tox-edit-area iframe').locator('details p').click();
+    await K.waitForSelector('.tox-pop .tox-tbtn');
+    const foldBtns = await K.$$eval('.tox-pop .tox-tbtn', (l) => l.map((x) => x.getAttribute('aria-label')).join('|'));
+    if (!(await K.locator('.tox-tbtn[aria-label="표"]').isVisible().catch(() => false))) await K.click('.tox-tbtn[aria-label="도구 더 보기"]');
+    await K.click('.tox-tbtn[aria-label="표"]');
+    await K.locator('.tox-collection__item', { hasText: '표' }).first().hover();
+    await K.waitForSelector('.tox-insert-table-picker');
+    const cell = await K.evaluate(() => { const c = document.querySelectorAll('.tox-insert-table-picker > [role="button"]')[12]; const id = c.getAttribute('aria-labelledby'); return c.getAttribute('aria-label') || (id && document.getElementById(id) || {}).textContent; });
+    check('편집기: 접기 버튼·표 크기 칸 이름도 한국어', foldBtns === '접기 / 펼치기|접기 영역 삭제' && cell === '3열 2행', foldBtns + ' / ' + cell);
+    // 색 버튼과 색 직접 고르기 창
+    await K.keyboard.press('Escape'); await K.keyboard.press('Escape');
+    const colorBtns = await K.$$eval('.tox-split-button', (l) => l.map((x) => x.getAttribute('aria-label') || (x.querySelector('[aria-label]') || x).getAttribute('aria-label')).filter((x) => /색|color/i.test(x)).join('|'));
+    await K.locator('.tox-split-button__chevron').first().click();
+    await K.click('.tox-swatches__picker-btn');
+    const sv = await K.locator('.tox-dialog [aria-valuetext]').first().getAttribute('aria-valuetext');
+    check('편집기: 색 버튼·색 고르기 창 이름도 한국어', colorBtns === '글자 색 검은색|배경 색 검은색' && /^채도 [\d.]+%, 밝기 [\d.]+%$/.test(sv), colorBtns + ' / ' + sv);
+    await K.click('.tox-dialog [aria-label="닫기"]');
+    await K.evaluate(() => { const ed = tinymce.get('editor-area'); ed.setContent(''); ed.setDirty(false); });
+    await kc.route('**/langs/ko_KR.js*', (route) => route.abort());
+    await K.goto(B + '/write'); await kReady().catch(() => {});
+    const noPack = await K.evaluate(() => {
+      const ed = tinymce.get('editor-area');
+      if (!ed || !ed.initialized) return '안 열림';
+      ed.setContent('<p>글</p>');
+      const r = ed.getContent() + '|' + tinymce.util.I18n.translate('Redo') + '|' + tinymce.util.I18n.translate('Bold');
+      ed.setContent(''); ed.setDirty(false);
+      return r;
+    });
+    check('언어 팩을 못 불러와도 편집기는 열림', noPack === '<p>글</p>|다시 실행|Bold', noPack);
+    await kc.close();
 
     const iA = (await upload(FX('clean.png'), 'image/png')).j.location;
     const iB = (await upload(FX('clean.jpg'), 'image/jpeg')).j.location;

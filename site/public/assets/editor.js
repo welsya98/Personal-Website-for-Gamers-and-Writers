@@ -323,8 +323,49 @@
 
   var phone = window.matchMedia('(max-width: 767px)').matches;
 
+  // ---------- 편집기 안내 문구: 한국어 ----------
+  // TinyMCE 한국어 팩(vendor/tinymce/langs/ko_KR.js, 먼저 불러옴)의 번역을 아래 문구가 덮어씀
+  tinymce.addI18n('ko_KR', {
+    'Undo': '실행 취소',
+    'Redo': '다시 실행',
+    'Cut': '잘라내기',
+    'Copy': '복사',
+    'Paste': '붙여넣기',
+    'Select all': '모두 선택',
+    'Ok': '확인',
+    'Cancel': '취소',
+    'Paragraph': '본문',
+    'Source': '주소',
+    'Alternative description': '대체 텍스트',
+    'Image is decorative': '꾸밈용 이미지 (설명 읽지 않음)',
+    'Advanced': '고급',
+    'Paste or type a link': '링크를 붙여넣거나 입력하세요',
+    'Open link in...': '링크 여는 곳',
+    'Replace with': '바꿀 내용',
+    '{0} words': '{0}단어',
+    'Word count': '글자 수',
+    'Words': '단어',
+    'Characters': '글자',
+    'Characters (no spaces)': '글자 (공백 제외)',
+    'Fullscreen': '전체 화면',
+    'Restore last draft': '임시저장 복원',
+    'Reveal or hide additional toolbar items': '도구 더 보기',
+    'Toggle accordion': '접기 / 펼치기',
+    'Delete accordion': '접기 영역 삭제',
+    '{0} columns, {1} rows': '{0}열 {1}행',
+    'Text color {0}': '글자 색 {0}',
+    'Background color {0}': '배경 색 {0}',
+    'Saturation {0}%, Brightness {1}%': '채도 {0}%, 밝기 {1}%',
+    'Block {0}': '문단 {0}',
+    'Font {0}': '글꼴 {0}',
+    'Font size {0}': '글자 크기 {0}',
+    'Press the Up and Down arrow keys to resize the editor.': '위아래 화살표 키로 편집기 크기를 바꿀 수 있습니다.',
+    'Press the arrow keys to resize the editor.': '화살표 키로 편집기 크기를 바꿀 수 있습니다.'
+  });
+
   tinymce.init({
     selector: '#editor-area',
+    language: 'ko_KR',
     promotion: false,
     cache_suffix: '?v=' + tinymce.majorVersion + '.' + tinymce.minorVersion,
     branding: false,
