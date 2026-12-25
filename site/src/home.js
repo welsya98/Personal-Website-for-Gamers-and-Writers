@@ -47,7 +47,7 @@ export async function homeForm(c, draft = null, errors = []) {
   </div>
 </form>`;
   return page(c, {
-    title: '첫 페이지 편집', noIndex: true, bodyClass: 'page-write', mainClass: 'container wide',
+    title: '첫 페이지 편집', noIndex: true, editPage: true, bodyClass: 'page-write', mainClass: 'container wide',
     extraScripts: editorScripts(),
   }, body);
 }

@@ -326,6 +326,26 @@
     });
   }
 
+  // ---------- 포인트 색상·버튼 글자색 미리보기 ----------
+  var acPrev = form.querySelector('[data-ac-prev]');
+  if (acPrev) {
+    var acSec = document.getElementById('accent-color');
+    var acField = acSec.querySelector('[data-color-field]');
+    var INK = JSON.parse(acPrev.dataset.inks);
+    var acShow = function () {
+      var hex = acField.querySelector('[data-color-pick]').value.toLowerCase();
+      var set = function (box, color, ink) {
+        box.style.setProperty('--ac', color);
+        box.style.setProperty('--ac-ink', INK[ink]);
+      };
+      set(acPrev.children[0], hex, acSec.querySelector('[data-ink-light]').value);
+      set(acPrev.children[1], hex === acField.dataset.default ? acPrev.dataset.defaultDark : 'color-mix(in srgb,' + hex + ' 60%,#fff)',
+        acSec.querySelector('[data-ink-dark]').value);
+    };
+    // 색 칸(site.js)이 값을 맞춘 뒤에 이 상자까지 올라온 신호를 받음
+    ['input', 'change', 'click'].forEach(function (ev) { acSec.addEventListener(ev, acShow); });
+  }
+
   // ---------- 저장하지 못한 내용 되살리기 ----------
   if (window.siteUnsaved) {
     var knownKeys = rows().map(function (r) { return r.dataset.key; }).filter(Boolean);

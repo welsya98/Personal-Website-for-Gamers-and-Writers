@@ -671,9 +671,9 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
   }
 
   // ---------- 8. 프로필·첫 페이지·파비콘 ----------
-  // 프로필 페이지 편집 버튼: 첫 페이지처럼 프로필 페이지 오른쪽 위에 (설정 화면에는 안내만)
+  // 프로필 페이지 편집 버튼: 첫 페이지처럼 프로필 페이지 오른쪽 위에. 설정 화면의 안내 문장에도 같은 곳으로 가는 작은 버튼
   await A.goto(B + '/settings');
-  check('설정 → 프로필 탭에는 편집 버튼 대신 안내', await A.locator('#panel-profile a[href="/about/edit"]').count() === 0 && await A.locator('#panel-profile a[href="/about"]').count() === 1);
+  check('설정 → 프로필 탭 맨 위: 안내 문장 안에 프로필 페이지·편집 화면으로 가는 링크', await A.locator('#panel-profile .hint').first().locator('a[href="/about"], a.btn.sm[href="/about/edit"]').count() === 2);
   await A.goto(B + '/about');
   check('관리자: 프로필 페이지 오른쪽 위 편집 버튼', await A.locator('main .home-tools a[href="/about/edit"]').count() === 1);
   // 방금 도배 시험으로 생긴 새 댓글 알림이 오른쪽 위 버튼을 덮으므로, 사람처럼 ×로 닫고 누름
@@ -2383,7 +2383,12 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     // 다른 조작과 겹치는 경우
     const U = (n) => `/uploads/2026/01/${n}.png`;
     const G2 = `<div class="img-group cols-2"><img src="${U('ga')}" alt=""><img src="${U('gb')}" alt=""></div>`;
-    const set = (html) => G.evaluate((h) => { const ed = tinymce.get('editor-area'); ed.notificationManager.close(); ed.setContent(h); ed.selection.setCursorLocation(ed.getBody().lastChild, 0); }, html);
+    // 앞 시험이 띄운 알림이 남아 도구 버튼을 가리지 않게 모두 닫고, 화면에서 사라질 때까지 기다림 (notificationManager.close() 는 한 번에 하나만 닫음)
+    const closeNotes = async () => {
+      await G.evaluate(() => { const m = tinymce.get('editor-area').notificationManager; while (m.getNotifications().length) m.close(); });
+      await G.waitForFunction(() => !document.querySelector('.tox-notification'));
+    };
+    const set = async (html) => { await closeNotes(); await G.evaluate((h) => { const ed = tinymce.get('editor-area'); ed.setContent(h); ed.selection.setCursorLocation(ed.getBody().lastChild, 0); }, html); };
     const notes = () => G.$$eval('.tox-notification', (l) => l.map((n) => n.textContent).join(' / '));
     let release;
     const hold = async () => { const gate = new Promise((res) => { release = res; }); await G.route('**/upload', async (rt) => { await gate; await rt.continue(); }); };
@@ -2498,7 +2503,8 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
     const state = () => G.evaluate(() => { const ed = tinymce.get('editor-area'), y = ed.getBody(); return y ? { text: y.textContent, html: ed.getContent() } : null; });
     const afterTool = async (html, key, tool) => {
       if (!(await state())) { G.once('dialog', (d) => d.accept()); await G.goto(B + '/write?cat=' + DIARY); await ready(); }
-      await G.evaluate((h) => { const ed = tinymce.get('editor-area'); ed.notificationManager.close(); ed.setContent(h); ed.undoManager.clear(); ed.undoManager.add(); }, html);
+      await closeNotes();
+      await G.evaluate((h) => { const ed = tinymce.get('editor-area'); ed.setContent(h); ed.undoManager.clear(); ed.undoManager.add(); }, html);
       await GF.locator('.img-group img').first().click();
       await tool();
       if (key === '가') await G.keyboard.insertText('가'); else await G.keyboard.press(key);
@@ -2831,6 +2837,213 @@ let liveServer = null; // (도중에 오류로 끝나도 시험 서버를 끄려
       if (made.length) d1(`DELETE FROM posts WHERE id IN (${made.map(Number).join(',')}); DELETE FROM post_images WHERE post_id IN (${made.map(Number).join(',')}); DELETE FROM settings WHERE k = 'post_counts'`);
       if (catsOrig !== null) d1(`UPDATE settings SET v = '${catsOrig.replace(/'/g, "''")}' WHERE k = 'categories'; DELETE FROM series_info WHERE category = 'npnv'`);
       await nctx.close(); await adctx.close();
+    }
+  }
+
+  // ---------- 22-6. 설정 화면: 버튼 글자색·미리보기, 휴대폰 알림 자리 ----------
+  {
+    const adctx = await b.newContext({ userAgent: UA, storageState: await A.context().storageState() }), nctx = await b.newContext({ userAgent: UA });
+    let made = '';
+    try {
+      const ad = await adctx.newPage(); watch(ad, '버튼 글자색 관리자');
+      const openAccent = async () => { await ad.goto('about:blank'); await ad.goto(B + '/settings#design'); await ad.click('#sub-accent'); }; // (# 뒤만 다르면 화면을 새로 받지 않으므로)
+      const V6 = await nctx.newPage(); watch(V6, '버튼 글자색 방문자');
+      // 포인트 색 버튼 세 곳(프로필 메뉴·이미지 넣기 창 확인·오늘 하루 안 보기)의 글자색을 라이트·다크에서 읽음
+      const inks = async () => {
+        await V6.goto(B + '/list');
+        const out = [];
+        for (const how of ['light', 'dark', 'os-dark']) {
+          await V6.emulateMedia({ colorScheme: how === 'os-dark' ? 'dark' : 'light' });
+          out.push(await V6.evaluate((how) => {
+            const d = document.documentElement;
+            if (how === 'os-dark') d.removeAttribute('data-theme'); else d.setAttribute('data-theme', how);
+            const box = document.createElement('div');
+            box.innerHTML = '<a class="profile-link">가</a><div class="ig-ft"><button class="ig-ok">가</button></div><div class="nt-btns"><button class="btn nt-snooze">가</button></div>';
+            document.body.appendChild(box);
+            const c = [...box.querySelectorAll('.profile-link, .ig-ok, .nt-snooze')].map((e) => getComputedStyle(e).color);
+            box.remove();
+            return new Set(c).size === 1 ? { 'rgb(255, 255, 255)': '밝게', 'rgb(22, 23, 26)': '어둡게' }[c[0]] || c[0] : c.join('/');
+          }, how));
+        }
+        await V6.emulateMedia({ colorScheme: null });
+        return out.join();
+      };
+      const setInk = (l, d) => d1(`DELETE FROM settings WHERE k IN ('btn_ink_light', 'btn_ink_dark')${l === null ? '' : `; INSERT INTO settings (k, v) VALUES ('btn_ink_light', '${l}'), ('btn_ink_dark', '${d}')`}`);
+      const accentOrig = JSON.parse(d1("SELECT v FROM settings WHERE k = 'accent_color'"))[0].results[0]?.v || '';
+      d1("DELETE FROM settings WHERE k = 'accent_color'");
+      setInk(null);
+      const asIs = await inks();
+      const noStyle = !(await V6.content()).includes('--btn-ink');
+      setInk('zzz', '<b>');
+      const odd = await inks();
+      check('버튼 글자색: 설정값이 없거나 이상하면 예전과 같은 색 (라이트 밝게, 다크 어둡게)', asIs === '밝게,어둡게,어둡게' && noStyle && odd === asIs, `${asIs} | ${odd}`);
+
+      // 설정 화면에서 고르기: 미리보기가 바로 따라오고, 보고 있는 모드와 상관없이 두 상자의 색이 각각 맞음
+      setInk(null);
+      await openAccent();
+      const prev = () => ad.$$eval('[data-ac-prev] .ac-box', (bs) => {
+        const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const hex = (s) => { cv.fillStyle = s; cv.fillRect(0, 0, 1, 1); return [...cv.getImageData(0, 0, 1, 1).data].slice(0, 3).map((x) => x.toString(16).padStart(2, '0')).join(''); };
+        return bs.map((x) => { const t = x.querySelector('.ac-btn'); const g = (e, k) => hex(getComputedStyle(e)[k]); return [g(x, 'backgroundColor'), g(x.querySelector('.ac-cat'), 'color'), g(t, 'backgroundColor'), g(t, 'color')].join(' '); }).join(' | ');
+      });
+      const seen = [await prev()];
+      await ad.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark')); seen.push(await prev());
+      await ad.selectOption('[name=btn_ink_light]', 'dark'); await ad.selectOption('[name=btn_ink_dark]', 'light'); seen.push(await prev());
+      await ad.fill('[name=accent_color]', '#ff0000'); seen.push(await prev());
+      await ad.locator('[data-color-pick]').first().evaluate((e) => { e.value = '#0000ff'; e.dispatchEvent(new Event('input', { bubbles: true })); }); seen.push(await prev());
+      await ad.click('#accent-color [data-color-reset]'); seen.push(await prev());
+      const D = 'ffffff 7044c4 7044c4 ffffff | 16171a a98bf0 a98bf0 16171a', S2 = 'ffffff 7044c4 7044c4 16171a | 16171a a98bf0 a98bf0 ffffff';
+      check('포인트 색상 미리보기: 기본색·글자색·코드 입력·색 고르기·기본값 버튼을 바로 따라옴 (보는 모드와 무관)',
+        JSON.stringify(seen) === JSON.stringify([D, D, S2, 'ffffff ff0000 ff0000 16171a | 16171a ff6666 ff6666 ffffff', 'ffffff 0000ff 0000ff 16171a | 16171a 6666ff 6666ff ffffff', S2]), seen.join(' // '));
+
+      // 포인트 색상은 기본값 그대로, 글자색만 바꿔 저장
+      const save = () => Promise.all([ad.waitForNavigation(), ad.click('[data-save-actions] button[type=submit]')]);
+      const picked = () => ad.$$eval('[name=btn_ink_light], [name=btn_ink_dark]', (l) => l.map((x) => x.value).join());
+      const got = [];
+      for (const [l, d] of [['dark', 'light'], ['dark', 'dark'], ['light', 'light'], ['light', 'dark']]) {
+        await openAccent();
+        await ad.selectOption('[name=btn_ink_light]', l); await ad.selectOption('[name=btn_ink_dark]', d);
+        await save();
+        await ad.goto(B + '/settings');
+        got.push(`${await picked()}=${await inks()}`);
+      }
+      const accentRow = JSON.parse(d1("SELECT v FROM settings WHERE k = 'accent_color'"))[0].results[0].v;
+      check('버튼 글자색: 네 가지 조합이 저장되고 버튼 세 곳에 맞게 나옴 (포인트 색상은 기본값 그대로)',
+        got.join(' ') === 'dark,light=어둡게,밝게,밝게 dark,dark=어둡게,어둡게,어둡게 light,light=밝게,밝게,밝게 light,dark=밝게,어둡게,어둡게' && accentRow === '', got.join(' '));
+      // 포인트 색상도 함께 바꾼 경우
+      d1("INSERT OR REPLACE INTO settings (k, v) VALUES ('accent_color', '#ff0000')"); setInk('dark', 'light');
+      const both = await inks();
+      const accents = await V6.evaluate(() => ['light', 'dark'].map((t) => { document.documentElement.setAttribute('data-theme', t); const e = document.createElement('a'); e.className = 'profile-link'; document.body.appendChild(e); const c = getComputedStyle(e).backgroundColor; e.remove(); return c; }).join(' '));
+      check('버튼 글자색: 포인트 색상과 함께 바꿔도 둘 다 적용', both === '어둡게,밝게,밝게' && accents.startsWith('rgb(255, 0, 0) ') && !accents.endsWith('rgb(255, 0, 0)'), `${both} ${accents}`);
+      // 저장이 실패해 다시 그린 화면에도 고른 값이 남음. 목록에 없는 값은 기본값으로 저장
+      setInk('light', 'dark');
+      await openAccent();
+      await ad.selectOption('[name=btn_ink_light]', 'dark'); await ad.selectOption('[name=btn_ink_dark]', 'light');
+      await ad.evaluate(() => { document.querySelector('input[name=site_title]').required = false; document.querySelector('input[name=site_title]').value = ' '; });
+      await save();
+      const kept = [(await ad.content()).includes('사이트 제목을 입력하세요'), await picked(), await prev()];
+      await openAccent();
+      await ad.evaluate(() => document.querySelectorAll('[name=btn_ink_light], [name=btn_ink_dark]').forEach((s) => { s.options[0].value = '"><i>'; s.selectedIndex = 0; }));
+      await save();
+      const stored = JSON.parse(d1("SELECT k, v FROM settings WHERE k LIKE 'btn_ink_%' ORDER BY k"))[0].results.map((r) => r.v).join();
+      check('버튼 글자색: 저장이 실패해도 고른 값이 남고, 이상한 값은 기본값으로 저장', kept[0] && kept[1] === 'dark,light' && /^ffffff ff0000 ff0000 16171a \| 16171a ff6666 ff6666 ffffff$/.test(kept[2]) && stored === 'dark,light', JSON.stringify([kept, stored]));
+      d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('accent_color', '${accentOrig}')`); setInk(null);
+
+      // 휴대폰: 새 글 7개·댓글 7개 알림이 위쪽 아이콘과 「맨 위로」 버튼을 가리지 않음
+      const csrf = (await ad.goto(B + '/settings'), await ad.getAttribute('input[name=csrf]', 'value'));
+      const cat = JSON.parse(d1("SELECT v FROM settings WHERE k = 'categories'"))[0].results[0].v;
+      const key = JSON.parse(cat)[0].key;
+      const from = JSON.parse(d1('SELECT COALESCE(MAX(id), 0) AS n FROM posts'))[0].results[0].n;
+      for (let i = 1; i <= 7; i++) await adctx.request.post(B + '/write', { form: { csrf, category: key, title: `휴대폰 알림 시험 ${i} 제목이 두 줄로 넘어갈 만큼 긴 글입니다`, content: '<p>' + '본문입니다 '.repeat(20) + '</p>' + '<p>줄</p>'.repeat(60), created_at: '', submit_id: String(i).padStart(32, 'd') }, maxRedirects: 0 });
+      made = `id > ${from}`;
+      const pid = JSON.parse(d1('SELECT MAX(id) AS n FROM posts'))[0].results[0].n;
+      const cmtFrom = JSON.parse(d1('SELECT COALESCE(MAX(id), 0) AS n FROM comments'))[0].results[0].n;
+      d1(Array.from({ length: 7 }, (_, i) => `INSERT INTO comments (post_id, name, content, created_at) VALUES (${pid}, '손님${i}', '${'댓글 내용입니다 '.repeat(8)}', '2026-01-01 00:00:0${i}')`).join('; '));
+      const vctx = await b.newContext({ userAgent: UA }); // 앞에서 받아 둔 「새 글 없음」 응답(1분 저장)을 쓰지 않는 새 방문자
+      const place = async (ctx, sel, w, hh) => {
+        const p = await ctx.newPage(); watch(p, '휴대폰 알림'); await p.setViewportSize({ width: w, height: hh });
+        await p.goto(B + '/robots.txt'); await p.evaluate((n) => localStorage.setItem('np-last', String(n)), from);
+        await p.goto(B + '/post?id=' + pid); await p.waitForSelector(sel);
+        await p.evaluate(() => window.scrollTo(0, 900)); await p.waitForSelector('.to-top.show'); await p.waitForTimeout(500);
+        const m = await p.evaluate((sel) => {
+          const r = (q) => document.querySelector(q).getBoundingClientRect();
+          const n = r(sel), t = r('.to-top'), head = r('.side'), l = document.querySelector(sel + ' .nt-list');
+          return { gap: Math.round(t.top - n.bottom), top: Math.round(n.top - head.bottom), items: l.children.length, scroll: l.scrollHeight > l.clientHeight, listH: Math.round(l.clientHeight), more: (document.querySelector(sel + ' .nt-more') || {}).textContent, inX: n.left >= 0 && n.right <= innerWidth };
+        }, sel);
+        await p.close();
+        return m;
+      };
+      const ph = [await place(vctx, '.np-box', 360, 560), await place(adctx, '#notify', 360, 560), await place(vctx, '.np-box', 390, 844)];
+      check('휴대폰 알림(새 글·관리자 새 댓글): 「맨 위로」 버튼 12px 위, 위쪽 아이콘 줄을 가리지 않고 목록은 안에서 스크롤',
+        ph.every((m) => m.gap === 12 && m.top >= 0 && m.items === 5 && m.scroll && m.inX) && ph[0].listH <= 196 && ph[2].listH <= 296 && ph[0].more === '외 2개', JSON.stringify(ph));
+      const pc = await (async () => { const p = await vctx.newPage(); await p.setViewportSize({ width: 1300, height: 900 }); await p.goto(B + '/list'); await p.waitForSelector('.np-box'); await p.waitForTimeout(400); const m = await p.evaluate(() => { const r = document.querySelector('.np-box').getBoundingClientRect(); return [Math.round(innerHeight - r.bottom), document.querySelector('.np-box .nt-list').clientHeight]; }); await p.close(); return m; })();
+      check('PC 새 글 알림: 오른쪽 아래(아래에서 78px), 목록은 330px 까지', pc[0] === 78 && pc[1] <= 330, pc.join());
+      // 여러 폭에서: 보통 화면은 알림이 「맨 위로」 12px 위에 있고 위쪽 아이콘을 가리지 않음
+      {
+        const SIZES = [[390, 844], [820, 1180], [1024, 768], [1180, 820], [1280, 720], [1536, 864]];
+        const seriesName = '알림 자리 시험 작품';
+        const catsOld = cat;
+        const load = async (ctx, url, sel) => {
+          const p = await ctx.newPage(); watch(p, '알림 자리');
+          await p.goto(B + '/robots.txt'); await p.evaluate((n) => localStorage.setItem('np-last', String(n)), from);
+          await p.goto(B + url); await p.waitForSelector(sel);
+          return p;
+        };
+        const at = async (p, w, hh, bottom) => {
+          await p.setViewportSize({ width: w, height: hh }); await p.waitForTimeout(150);
+          await p.evaluate((x) => window.scrollTo(0, x ? document.documentElement.scrollHeight : 0), bottom); await p.waitForTimeout(350);
+          return p.evaluate(() => {
+            const s = document.querySelector('.notify-stack'), box = s.getBoundingClientRect(), top = document.querySelector('.to-top').getBoundingClientRect();
+            const seen = (q) => [...document.querySelectorAll(q)].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.top >= 0 && r.bottom <= innerHeight; });
+            const free = (e) => { const r = e.getBoundingClientRect(); return [[.5, .5], [.05, .1], [.95, .1], [.05, .9], [.95, .9]].every(([x, y]) => { const t = document.elementFromPoint(r.left + r.width * x, r.top + r.height * y); return t && !s.contains(t); }); };
+            const icons = seen('.side .icon-btn, .side-burger');
+            return { top: Math.round(box.top), gap: Math.round(innerHeight - box.bottom), toTop: document.querySelector('.to-top.show') ? Math.round(top.top - box.bottom) : null, icons: icons.length, iconsFree: icons.every(free) };
+          });
+        };
+        try {
+          d1(`UPDATE settings SET v = '${JSON.stringify([...JSON.parse(cat), { key: 'ntnv', name: '연재', game: false, novel: true }]).replace(/'/g, "''")}' WHERE k = 'categories'; INSERT INTO posts (category, title, content, excerpt, series, created_at, updated_at) VALUES ('ntnv', '1화', '<p>글</p>', '글', '${seriesName}', '2024-01-01 00:00:00', '2024-01-01 00:00:00')`);
+          const bad = [];
+          let seenTop = 0;
+          for (const [who, ctx, sel] of [['관리자', adctx, '#notify'], ['방문자', vctx, '.np-box']]) for (const url of ['/list', '/post?id=' + pid]) {
+            const p = await load(ctx, url, sel);
+            for (const [w, hh] of SIZES) for (const bottom of [false, true]) {
+              const m = await at(p, w, hh, bottom);
+              if (m.toTop !== null) seenTop++;
+              if (m.gap !== (w <= 760 ? 72 : 78) || (m.toTop !== null && m.toTop !== 12) || !m.iconsFree || (!bottom && !m.icons)) bad.push([who, url, w, bottom, JSON.stringify(m)].join(' '));
+            }
+            await p.close();
+          }
+          check('알림 자리(폭 390~1536, 맨 위·맨 아래, 관리자·방문자): 글 목록·글 보기에서 「맨 위로」 12px 위, 위쪽 아이콘을 가리지 않음', !bad.length && seenTop >= 12, bad.slice(0, 4).join(' | ') || String(seenTop));
+          // 편집 화면에는 새 댓글·새 버전·서버 오류 알림이 모두 없고, 그 뒤 글 목록에서는 다시 나옴
+          d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('update_notice', '{"at":${Date.now()},"latest":"9.9.9"}'), ('error_unseen', '1')`);
+          const p = await adctx.newPage(); watch(p, '편집 화면 알림');
+          const badEdit = [];
+          for (const [url, title] of [['/settings', '설정'], ['/about/edit', '프로필 페이지 편집'], ['/home/edit', '첫 페이지 편집'], ['/write', '새 글'], ['/write?id=' + pid, '글 수정'],
+            ['/series/edit?cat=ntnv&series=' + encodeURIComponent(seriesName), '작품 정보 편집'], ['/settings/images', '사진 정리'], ['/settings/errors', '서버 오류 기록']]) {
+            const res = await p.goto(B + url); await p.waitForTimeout(200);
+            const onEdit = await p.locator('.notify, .notify-stack').count(), right = res.status() === 200 && (await p.title()).includes(title);
+            await p.goto(B + '/list');
+            const onList = await p.evaluate(() => [...document.querySelectorAll('.notify')].map((e) => e.id).join());
+            if (!right || onEdit || onList !== 'notify-error,notify-update,notify') badEdit.push([title, right, onEdit, onList].join(' '));
+          }
+          await p.close();
+          check('편집 화면 8곳에는 알림 세 가지가 뜨지 않고, 그 뒤 글 목록에서는 다시 나옴', !badEdit.length, badEdit.join(' | '));
+        } finally { d1(`DELETE FROM settings WHERE k IN ('update_notice', 'error_unseen'); DELETE FROM posts WHERE category = 'ntnv'; UPDATE settings SET v = '${catsOld.replace(/'/g, "''")}' WHERE k = 'categories'`); }
+      }
+      // 관리자 알림이 겹칠 때(새 버전 + 새 댓글, 서버 오류까지 세 개): 댓글 목록이 줄어 맨 위 알림이 아이콘 줄을 덮거나 화면 밖으로 나가지 않음
+      {
+        const stacked = [];
+        const p = await adctx.newPage(); watch(p, '겹친 알림');
+        const see = async (w, hh) => {
+          await p.setViewportSize({ width: w, height: hh }); await p.goto(B + '/post?id=' + pid);
+          await p.waitForSelector('#notify'); await p.evaluate(() => window.scrollTo(0, 900)); await p.waitForTimeout(400);
+          return p.evaluate(() => {
+            const all = [...document.querySelectorAll('.notify')]; const y = (e) => e.getBoundingClientRect();
+            const btns = all.flatMap((n) => [...n.querySelectorAll('.nt-head strong, button, .nt-go')]).map(y);
+            return { n: all.length, top: Math.round(y(all[0]).top), bar: Math.round(y(document.querySelector('.side')).bottom), list: document.querySelector('#notify .nt-list').clientHeight, seen: btns.every((r) => r.top >= 0 && r.bottom <= innerHeight) };
+          });
+        };
+        try {
+          d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('update_notice', '{"at":${Date.now()},"latest":"9.9.9"}')`);
+          for (const [w, hh] of [[390, 780], [360, 560], [1024, 768], [1366, 657]]) stacked.push(await see(w, hh));
+          d1(`INSERT OR REPLACE INTO settings (k, v) VALUES ('error_unseen', '1')`);
+          for (const [w, hh] of [[390, 780], [390, 664], [360, 560], [1300, 900], [1024, 768], [1366, 657]]) stacked.push(await see(w, hh));
+        } finally { d1("DELETE FROM settings WHERE k IN ('update_notice', 'error_unseen')"); await p.close(); }
+        const [a2, b2, t2, n2, a3, b3, c3, pc3, t3, n3] = stacked;
+        check('관리자 알림 두 개·세 개(휴대폰·태블릿·노트북·PC): 아이콘 줄을 덮지 않고, 작은 화면에서 세 개여도 제목과 버튼이 모두 보임. 화면이 높으면 목록은 330px 그대로',
+          [a2, b2, t2, n2].every((m) => m.n === 2) && [a3, b3, c3, pc3, t3, n3].every((m) => m.n === 3) && [a2, b2, t2, a3, b3, t3].every((m) => m.top >= m.bar) && stacked.every((m) => m.seen)
+          && a2.list === 273 && c3.list >= 90 && pc3.list === 330, JSON.stringify(stacked));
+      }
+      await vctx.close();
+      d1(`DELETE FROM comments WHERE id > ${cmtFrom}`);
+
+      // 카테고리: 글 수가 없음·한 자리~세 자리여도 이름 칸 폭이 같음
+      await ad.setViewportSize({ width: 1300, height: 900 }); await ad.goto('about:blank'); await ad.goto(B + '/settings#category');
+      const ws = await ad.evaluate(() => { const r = document.querySelector('.cat-row'); return ['글 없음', '글 3개', '글 12개', '글 123개', '글 999개'].map((t) => { r.querySelector('.cat-count').textContent = t; return r.querySelector('.cat-name').getBoundingClientRect().width; }); });
+      check('카테고리: 글 수가 달라도 이름 칸 폭이 같음 (PC, 세 자리까지)', new Set(ws).size === 1, ws.join());
+    } finally {
+      if (made) d1(`DELETE FROM comments WHERE post_id IN (SELECT id FROM posts WHERE ${made}); DELETE FROM post_images WHERE post_id IN (SELECT id FROM posts WHERE ${made}); DELETE FROM posts WHERE ${made}; DELETE FROM settings WHERE k = 'post_counts'`);
+      await adctx.close(); await nctx.close();
     }
   }
 
